@@ -1,0 +1,5 @@
+- [x] Update `accessibility_service_config.xml` with additional flags.
+- [x] Implement `dispatchGesture` fallback for notifications in `JarvisAccessibilityService.kt`.
+- [x] Implement generic "Send" button detection and clicking.
+- [x] Update `processCommand` to handle "Send the message".
+- [x] Verify build.

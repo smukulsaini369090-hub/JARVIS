@@ -1,0 +1,9 @@
+- [x] Update categories and command list in `CommandsLibraryScreen.kt`
+- [/] **Perfection Pass: Reliability & Intelligence**
+    - [ ] Implement Recursive Math Evaluator in `ProductivityRepository.kt`
+    - [ ] Add Language Identification to Translation logic
+    - [ ] Implement Reading Mode Noise Filter in `MaxAiAccessibilityService.kt`
+    - [ ] Harden Phonetic Matching for Indian names
+    - [ ] Migrate Sleep Timer to `WorkManager` for reliability
+- [ ] Verify final build and perform end-to-end reliability tests
+- [ ] Create final walkthrough

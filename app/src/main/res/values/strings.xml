@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">MAX AI Assistant</string>
+    <string name="accessibility_service_description">MAX AI Assistant provides hands-free voice control and UI automation to help you interact with your device using natural language commands.</string>
+
+    <!-- Prominent Disclosure Strings (Google Play Compliant) -->
+    <string name="disclosure_title">Prominent Disclosure</string>
+    <string name="disclosure_intro">To enable hands-free OS automation, MAX AI Assistant requires the following permissions. Please review how we use your data.</string>
+    <string name="disclosure_mic_title">Microphone API</string>
+    <string name="disclosure_mic_desc">Required for wake-word detection and voice command parsing. All audio processing is 100% offline and stays on your device.</string>
+    <string name="disclosure_a11y_title">AccessibilityService API</string>
+    <string name="disclosure_a11y_desc">Essential for performing clicks, scrolls, and navigation across other applications on your behalf. This API is only used to execute your specific voice commands and is never used for background data collection or monitoring.</string>
+    <string name="disclosure_data_title">Offline-First Privacy</string>
+    <string name="disclosure_data_desc">MAX AI does not have a central server for your personal data. All AI inference and automation logic happens locally to ensure maximum security and privacy.</string>
+    <string name="agree_continue">Agree &amp; Continue</string>
+    <string name="exit_app">Exit</string>
+</resources>

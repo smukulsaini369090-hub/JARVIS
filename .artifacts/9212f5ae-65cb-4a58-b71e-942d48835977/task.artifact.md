@@ -1,0 +1,17 @@
+- [x] Update `libs.versions.toml` with LiteRT artifacts
+- [x] Update `app/build.gradle.kts` to use LiteRT
+- [x] Add `android.uniquePackageNames=false` to `gradle.properties`
+- [x] Verify build with `./gradlew assembleDebug`
+- [x] Implement `ImageProxy` to `MPImage` conversion in `VisionXEngine.kt`
+- [x] Integrate `detectAsync` for Face and Hand landmarkers
+- [x] Add basic swipe gesture detection logic
+- [x] Handle camera mirroring and rotation
+- [x] Verify functionality via Logcat
+- [x] Add `google-datatransport-runtime` to `libs.versions.toml`
+- [x] Force `transport-runtime` version in `app/build.gradle.kts`
+- [x] Verify fix by running the app and checking logs
+- [ ] Update DataTransport libraries to `3.3.0` and force all 3 components
+- [ ] Refactor `handlePendingAction` to return `Boolean` in `MaxAiAccessibilityService.kt`
+- [ ] Fix `forceStartListening` to remove proactive interruption
+- [ ] Add `visionXEnabled` preference collector in `MaxAiAccessibilityService.kt`
+- [ ] Verify build and command execution

@@ -1,0 +1,521 @@
+package com.maxai.jarvis.util
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.view.WindowManager
+import com.maxai.jarvis.data.repository.*
+import com.maxai.jarvis.overlay.MaxAiOverlayManager
+import com.maxai.jarvis.overlay.MaxAiStatus
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import timber.log.Timber
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+@Singleton
+class VoiceAssistantController @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val speechRepository: SpeechRepository,
+    private val aiRepository: AiRepository,
+    private val systemRepository: SystemRepository,
+    private val accessibilityRepository: AccessibilityRepository,
+    private val preferenceManager: PreferenceManager
+) {
+    private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val _status = MutableStateFlow<MaxAiStatus>(MaxAiStatus.Idle)
+    val status = _status.asStateFlow()
+
+    private var overlayManager: MaxAiOverlayManager? = null
+    private var isProcessingCommand = false
+    private var isDictationMode = false
+    private var lastCopiedText: String? = null
+    private var lastMediaActionTime = 0L
+    private var mediaMonitorJob: Job? = null
+
+    companion object {
+        private const val MEDIA_COOLDOWN_MS = 6000L // 6 seconds immunity after playing music
+    }
+    
+    // Reference to the Accessibility Service if active
+    private var accessibilityServiceReference: com.maxai.jarvis.MaxAiAccessibilityService? = null
+    private var isSessionActive = false
+
+    init {
+        setupSpeechObservers()
+        startMediaMonitoring()
+    }
+
+    private fun startMediaMonitoring() {
+        mediaMonitorJob?.cancel()
+        mediaMonitorJob = serviceScope.launch {
+            while (true) {
+                // If music is actually playing, force the mic to close to prevent noise interference
+                if (systemRepository.isMusicActive()) {
+                    val currentStatus = _status.value
+                    if (currentStatus is MaxAiStatus.Listening || currentStatus is MaxAiStatus.Processing) {
+                        Timber.d("VoiceAssistantController: Music active during session. Forcing Idle.")
+                        speechRepository.cancelListening()
+                        _status.value = MaxAiStatus.Idle
+                    }
+                }
+                delay(2000.milliseconds)
+            }
+        }
+    }
+
+    private fun setupSpeechObservers() {
+        serviceScope.launch {
+            speechRepository.recognitionResults.collect { result ->
+                result?.let { command ->
+                    if (isDictationMode) {
+                        accessibilityServiceReference?.handleDictation(command)
+                        startListening()
+                    } else {
+                        if (!isProcessingCommand) {
+                            processCommand(command)
+                        } else {
+                            Timber.w("VoiceAssistantController: Ignored command '$command' - already processing.")
+                        }
+                    }
+                }
+            }
+        }
+
+        serviceScope.launch {
+            speechRepository.isMicActive.collect { isActive ->
+                if (isActive) {
+                    _status.value = if (isDictationMode) MaxAiStatus.Dictating() else MaxAiStatus.Listening()
+                } else {
+                    val current = _status.value
+                    if (current is MaxAiStatus.Listening || current is MaxAiStatus.Dictating) {
+                        if (!isProcessingCommand) {
+                            _status.value = MaxAiStatus.Idle
+                        }
+                    }
+                }
+            }
+        }
+
+        serviceScope.launch {
+            var errorCount = 0
+            speechRepository.recognitionError.collect { error ->
+                if (error != null) {
+                    val isTimeout = error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || 
+                                   error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    
+                    if (isTimeout) {
+                        Timber.d("VoiceAssistantController: Speech Timeout/No-Match")
+                        _status.value = MaxAiStatus.Idle
+                    } else {
+                        errorCount++
+                        Timber.e("VoiceAssistantController: Speech Error ($errorCount): $error")
+                        
+                        val errorMessage = when (error) {
+                            android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Permission Denied"
+                            android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Mic Busy"
+                            android.speech.SpeechRecognizer.ERROR_NETWORK, android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network Error"
+                            android.speech.SpeechRecognizer.ERROR_CLIENT -> "Client Error"
+                            android.speech.SpeechRecognizer.ERROR_SERVER -> "Server Error"
+                            10 -> "Too Many Requests (Rate Limit)"
+                            else -> "Speech Error ($error)"
+                        }
+                        _status.value = MaxAiStatus.Error(errorMessage)
+                    }
+                    
+                    if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        return@collect
+                    }
+
+                    // --- MEDIA AWARE RETRY BLOCK ---
+                    if (systemRepository.isMusicActive() || systemRepository.isMediaAppForeground()) {
+                        Timber.w("VoiceAssistantController: Error during media playback. Aborting auto-retry loop.")
+                        _status.value = MaxAiStatus.Idle
+                        return@collect
+                    }
+
+                    // Special handling for rate limit (Error 10)
+                    val baseDelay = if (error == 10) 3000L else if (isTimeout) 500L else 1000L
+                    val delayTime = if (isTimeout) baseDelay else baseDelay * (1 shl (errorCount.coerceAtMost(5)))
+                    delay(delayTime.milliseconds)
+                    
+                    if (!isTimeout && errorCount > 10) {
+                        delay(30.seconds)
+                        errorCount = 0
+                    }
+                    
+                    startListening()
+                } else {
+                    errorCount = 0
+                }
+            }
+        }
+
+        serviceScope.launch {
+            speechRepository.rms.collect { rmsdB ->
+                val currentStatus = _status.value
+                if (currentStatus is MaxAiStatus.Listening) {
+                    _status.value = MaxAiStatus.Listening(rms = rmsdB)
+                } else if (currentStatus is MaxAiStatus.Dictating) {
+                    _status.value = MaxAiStatus.Dictating(rms = rmsdB)
+                }
+            }
+        }
+
+        serviceScope.launch {
+            speechRepository.isSpeaking.collect { isSpeaking ->
+                if (isSpeaking) {
+                    speechRepository.cancelListening()
+                } else {
+                    // Speech finished, auto-resume listening smoothly
+                    autoResumeListening(delayBeforeStartMs = 500L)
+                }
+            }
+        }
+    }
+
+    fun updateStatus(newStatus: MaxAiStatus) {
+        _status.value = newStatus
+    }
+
+    fun handleClipboardChange(text: String) {
+        if (!isSessionActive) return
+        lastCopiedText = text
+        
+        serviceScope.launch {
+            val chips = mutableListOf<com.maxai.jarvis.overlay.ClipboardChip>()
+            
+            // 1. Contextual Classification
+            val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }.size
+            if (words > 8) {
+                chips.add(com.maxai.jarvis.overlay.ClipboardChip("Summarize", "summarize copied text"))
+            }
+            
+            // Detection: Address/Name/Email/Key
+            val lower = text.lowercase()
+            if (lower.contains("@") || lower.contains("pincode") || lower.contains("sector") || lower.contains("road")) {
+                chips.add(com.maxai.jarvis.overlay.ClipboardChip("Save Memory", "save to memory: $text"))
+            }
+            
+            chips.add(com.maxai.jarvis.overlay.ClipboardChip("Translate", "translate copied text"))
+            chips.add(com.maxai.jarvis.overlay.ClipboardChip("Analyze", "search for $text"))
+
+            val snippet = if (text.length > 20) text.take(17) + "..." else text
+            _status.value = com.maxai.jarvis.overlay.MaxAiStatus.Clipboard(snippet, chips)
+            
+            // Auto-dismiss after 10 seconds
+            delay(10.seconds)
+            if (_status.value is com.maxai.jarvis.overlay.MaxAiStatus.Clipboard) {
+                _status.value = com.maxai.jarvis.overlay.MaxAiStatus.Idle
+                if (!systemRepository.isMusicActive() && !systemRepository.isMediaAppForeground()) {
+                    startListening()
+                }
+            }
+        }
+    }
+
+    fun notifyMediaStarting() {
+        Timber.d("VoiceAssistantController: Notified that media is starting. Triggering immunity.")
+        lastMediaActionTime = System.currentTimeMillis()
+    }
+
+    fun registerAccessibilityService(service: com.maxai.jarvis.MaxAiAccessibilityService) {
+        Timber.d("VoiceAssistantController: Accessibility Service Registered")
+        this.accessibilityServiceReference = service
+        this.overlayManager = service.overlayManager
+    }
+
+    fun unregisterAccessibilityService() {
+        Timber.d("VoiceAssistantController: Accessibility Service Unregistered")
+        this.accessibilityServiceReference = null
+        this.isSessionActive = false
+        speechRepository.cancelListening()
+        overlayManager?.hide()
+    }
+
+    fun startSession() {
+        serviceScope.launch {
+            Timber.d("VoiceAssistantController: Starting Session")
+            isSessionActive = true
+            
+            // Check if overlay is already shown
+            if (overlayManager == null && accessibilityServiceReference != null) {
+                overlayManager = accessibilityServiceReference?.overlayManager
+            }
+            
+            if (overlayManager == null) {
+                overlayManager = MaxAiOverlayManager(context)
+            }
+            
+            val isA11yEnabled = ServiceUtils.isAccessibilityServiceEnabled(context)
+            val windowType = if (isA11yEnabled) {
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            }
+
+            overlayManager?.show(
+                statusFlow = status,
+                windowType = windowType,
+                onClick = {
+                    handlePillTap()
+                },
+                onLongClick = {
+                    if (_status.value !is MaxAiStatus.ActionHub) {
+                        val foregroundApp = accessibilityRepository.getCurrentPackageName() ?: "System"
+                        val appLabel = foregroundApp.substringAfterLast(".").replaceFirstChar { it.uppercase() }
+                        _status.value = MaxAiStatus.ActionHub(appLabel)
+                    }
+                },
+                onProactiveAction = { command ->
+                    if (command == "listen") startListening()
+                    else if (command == "toggle jarvis voice") toggleJarvisVoice()
+                    else processCommand(command)
+                },
+                onCloseHub = {
+                    _status.value = MaxAiStatus.Idle
+                }
+            )
+            
+            startListening()
+        }
+    }
+
+    /**
+     * Floating Pill Tap Handler:
+     * - If AI is speaking or executing -> Immediately stop/mute speech, reset state, and open mic for next command.
+     * - If AI is listening or dictating -> Stop listening and deactivate to Idle state (Toggle OFF).
+     * - If AI is Idle or Error -> Activate listening (Toggle ON).
+     */
+    fun handlePillTap() {
+        val currentStatus = _status.value
+        val isSpeaking = speechRepository.isSpeaking.value
+
+        if (isSpeaking || currentStatus is MaxAiStatus.Executing || currentStatus is MaxAiStatus.Processing) {
+            Timber.d("VoiceAssistantController: Pill tapped during speech/execution -> Interrupting TTS & activating listening for next command.")
+            speechRepository.stopSpeaking()
+            speechRepository.cancelListening()
+            isProcessingCommand = false
+            autoResumeListening(delayBeforeStartMs = 150L)
+        } else if (currentStatus is MaxAiStatus.Listening || currentStatus is MaxAiStatus.Dictating) {
+            Timber.d("VoiceAssistantController: Pill tapped while listening -> Deactivating to Idle.")
+            speechRepository.cancelListening()
+            _status.value = MaxAiStatus.Idle
+        } else {
+            Timber.d("VoiceAssistantController: Pill tapped while idle -> Activating listening.")
+            speechRepository.stopSpeaking()
+            speechRepository.cancelListening()
+            startListening(force = true)
+        }
+    }
+
+    private fun toggleJarvisVoice() {
+        serviceScope.launch {
+            val current = preferenceManager.isJarvisVoiceEnabled.first()
+            val next = !current
+            preferenceManager.setJarvisVoiceEnabled(next)
+            
+            val statusMsg = if (next) "Jarvis voice protocol active." else "Standard voice restored."
+            speechRepository.speak("Sir, $statusMsg")
+            
+            // Briefly show status
+            _status.value = MaxAiStatus.Executing(statusMsg)
+            delay(2000.milliseconds)
+            _status.value = MaxAiStatus.Idle
+        }
+    }
+
+    fun autoResumeListening(delayBeforeStartMs: Long = 400L) {
+        serviceScope.launch {
+            var attempts = 0
+            while (speechRepository.isSpeaking.value && attempts < 30) {
+                delay(200.milliseconds)
+                attempts++
+            }
+            delay(delayBeforeStartMs)
+            if (isSessionActive && !isProcessingCommand && !systemRepository.isMusicActive()) {
+                Timber.d("VoiceAssistantController: Auto-resuming listening.")
+                startListening(force = true)
+            }
+        }
+    }
+
+    fun startListening(force: Boolean = false) {
+        if (!isSessionActive) {
+            Timber.w("VoiceAssistantController: startListening ignored - Session not active.")
+            return
+        }
+        if (speechRepository.isSpeaking.value && !force) return
+        
+        // --- PROACTIVE MEDIA BLOCKING ---
+        if (systemRepository.isMusicActive() || systemRepository.isMediaAppForeground()) {
+            val timeSinceMedia = System.currentTimeMillis() - lastMediaActionTime
+            if (timeSinceMedia < MEDIA_COOLDOWN_MS) {
+                Timber.d("VoiceAssistantController: Strict media block active. Blocking auto-listening loop.")
+                _status.value = MaxAiStatus.Idle
+                return
+            }
+        }
+
+        // Don't interrupt proactive suggestions with "Starting..." state
+        if (_status.value is MaxAiStatus.Proactive) return
+
+        serviceScope.launch {
+            if (!systemRepository.hasMicrophonePermission()) {
+                Timber.e("VoiceAssistantController: Microphone permission missing")
+                _status.value = MaxAiStatus.Error("Permission Denied")
+                speechRepository.speak("Sir, I need microphone permission to hear your commands.")
+                return@launch
+            }
+            
+            // Set temporary "Starting..." state if repository isn't active yet
+            if (!speechRepository.isMicActive.value) {
+                _status.value = MaxAiStatus.Processing(0f)
+            }
+            
+            speechRepository.startListening()
+        }
+    }
+
+    fun processCommand(command: String) {
+        if (!isSessionActive) {
+            Timber.w("VoiceAssistantController: processCommand ignored - Session not active.")
+            return
+        }
+        serviceScope.launch {
+            if (isProcessingCommand) return@launch
+            isProcessingCommand = true
+            
+            val cleanCommand = command.trim()
+                .replace(Regex("^max ai\\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^max\\s+", RegexOption.IGNORE_CASE), "")
+                .trim()
+            
+            var processedCommand = accessibilityServiceReference?.preprocessSpelling(cleanCommand) ?: cleanCommand
+                
+            // Clipboard Substitution
+            if (processedCommand.lowercase().contains("copied text") && lastCopiedText != null) {
+                processedCommand = processedCommand.lowercase().replace("copied text", lastCopiedText!!)
+            }
+
+            if (processedCommand.isEmpty()) {
+                isProcessingCommand = false
+                startListening()
+                return@launch
+            }
+
+            try {
+                _status.value = MaxAiStatus.Executing("Executing $processedCommand")
+                Timber.d("VoiceAssistantController: Processing Command: '$processedCommand'")
+
+                // 1. Try Rule-Based Fast Execution (Sync)
+                val ruleHandled = accessibilityServiceReference?.executeRuleBasedCommand(processedCommand) ?: false
+                if (ruleHandled) {
+                    Timber.d("VoiceAssistantController: Command handled by rules.")
+                    isProcessingCommand = false
+                    autoResumeListening(delayBeforeStartMs = 600L)
+                    return@launch
+                }
+
+                // 2. Complex AI Parsing (LLM)
+                _status.value = MaxAiStatus.Executing("Thinking...")
+                
+                val history = ConversationManager.getContextSummary()
+                val visualContext = if (accessibilityServiceReference != null) {
+                    accessibilityRepository.useRootNode { root ->
+                        VisionEngine.buildScreenDescription(
+                            root,
+                            context.resources.displayMetrics.widthPixels,
+                            context.resources.displayMetrics.heightPixels,
+                        )
+                    }
+                } else "Accessibility Disabled"
+
+                val entityCtx = """{"accessibilityEnabled": ${accessibilityServiceReference != null}, "visualContext": "${visualContext.replace("\n", " ").replace("\"", "'")}", "clipboard": "${lastCopiedText?.take(1000)?.replace("\n", " ")?.replace("\"", "'")}"}"""
+                
+                val aiAction = aiRepository.parseCommand(cleanCommand, history, entityCtx)
+                
+                if (aiAction != null) {
+                    Timber.d("VoiceAssistantController: Executing AI Action: ${aiAction.type}")
+                    if (aiAction.type == "MEDIA") {
+                        lastMediaActionTime = System.currentTimeMillis()
+                    }
+                    val success = executeAction(aiAction)
+                    if (!success && aiAction.type != "CHAT") {
+                        accessibilityServiceReference?.handleTeachingFailure(processedCommand)
+                    }
+                    ConversationManager.record(cleanCommand, aiAction, context)
+                } else {
+                    speechRepository.speakAndWait("Sir, I didn't quite get that.")
+                    accessibilityServiceReference?.handleTeachingFailure(processedCommand)
+                }
+            } catch (e: Exception) {
+                Timber.e(e, "Error processing command in Controller")
+                speechRepository.speakAndWait("Sir, I encountered an error processing that.")
+                accessibilityServiceReference?.handleTeachingFailure(processedCommand)
+            } finally {
+                Timber.d("VoiceAssistantController: Command processing finished.")
+                isProcessingCommand = false
+                _status.value = MaxAiStatus.Idle
+                autoResumeListening(delayBeforeStartMs = 500L)
+            }
+        }
+    }
+
+    private suspend fun executeAction(action: AiAction): Boolean {
+        val isA11yRequired = when (action.type) {
+            "MESSAGING", "AUTOMATION", "OPEN_APP", "SEARCH", "VISION", "MEDIA", "CALENDAR" -> true
+            else -> false
+        }
+
+        if (isA11yRequired && accessibilityServiceReference == null) {
+            speechRepository.speakAndWait("Sir, I need Accessibility permission to perform this task. Please enable it in settings.")
+            return false
+        }
+
+        return if (accessibilityServiceReference != null && isA11yRequired) {
+            accessibilityServiceReference!!.handleAiAction(action)
+        } else {
+            when (action.type) {
+                "SYSTEM_CONTROL" -> {
+                    handleSystemControl(action)
+                    true
+                }
+                "CHAT" -> {
+                    val resp = action.response ?: "Yes, sir?"
+                    _status.value = MaxAiStatus.Executing(resp)
+                    speechRepository.speakAndWait(resp)
+                    true
+                }
+                "DICTATION" -> {
+                    speechRepository.speakAndWait("Sir, dictation requires Accessibility to type.")
+                    false
+                }
+                else -> {
+                    val resp = action.response ?: "Task completed, sir."
+                    _status.value = MaxAiStatus.Executing(resp)
+                    speechRepository.speakAndWait(resp)
+                    true
+                }
+            }
+        }
+    }
+
+    private fun handleSystemControl(action: AiAction) {
+        val target = action.target ?: ""
+        val value = action.value ?: ""
+        when (target) {
+            "flashlight" -> systemRepository.toggleFlashlight(value == "on")
+            "volume" -> {
+                val percentage = value.filter { it.isDigit() }.toIntOrNull() ?: 50
+                systemRepository.setVolume(percentage)
+            }
+            "battery" -> speechRepository.speak(systemRepository.getBatteryStatus())
+        }
+    }
+}

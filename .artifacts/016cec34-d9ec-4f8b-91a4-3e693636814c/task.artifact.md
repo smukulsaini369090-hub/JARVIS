@@ -1,0 +1,6 @@
+- `[/]` Add `sherpa-onnx` dependencies
+- `[ ]` Update `ModelDownloader.kt` for SenseVoiceSmall model
+- `[ ]` Create `SherpaSttManager.kt` for offline recognition
+- `[ ]` Integrate `SherpaSttManager` into `MaxAiAccessibilityService.kt`
+- `[ ]` Update `AdaptiveSettingsScreen.kt` with Offline Brain UI
+- `[ ]` Verify offline functionality

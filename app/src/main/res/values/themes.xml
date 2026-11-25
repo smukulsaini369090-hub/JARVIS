@@ -1,0 +1,4 @@
+<resources>
+
+    <style name="Theme.MAXAI" parent="Theme.MaterialComponents.Light" />
+</resources>

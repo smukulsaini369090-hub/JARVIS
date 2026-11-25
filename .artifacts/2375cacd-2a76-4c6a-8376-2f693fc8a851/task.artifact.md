@@ -1,0 +1,5 @@
+- `[/]` Fix Sherpa-ONNX Dependency and Integration
+    - `[ ]` Update `libs.versions.toml` with correct coordinates and version
+    - `[ ]` Update `app/build.gradle.kts` to use version catalog
+    - `[ ]` Migrate `SherpaSttManager.kt` to official API
+    - `[ ]` Verify build success
