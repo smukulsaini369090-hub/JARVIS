@@ -32,7 +32,8 @@ class SettingsViewModel @Inject constructor(
         val hasOverlayPermission: Boolean = false,
         val hasWriteSettings: Boolean = false,
         val isIgnoringBatteryOptimizations: Boolean = false,
-        val isWakeWordEnabled: Boolean = false
+        val isWakeWordEnabled: Boolean = false,
+        val isDynamicColorEnabled: Boolean = false
     )
 
     private val _status = MutableStateFlow(SystemStatus())
@@ -47,7 +48,7 @@ class SettingsViewModel @Inject constructor(
             val current = preferenceManager.isWakeWordEnabled.first()
             val next = !current
             preferenceManager.setWakeWordEnabled(next)
-            
+
             val intent = Intent(context, com.maxai.jarvis.service.MaxWakeWordService::class.java)
             if (next) {
                 if (systemRepository.hasMicrophonePermission()) {
@@ -56,32 +57,41 @@ class SettingsViewModel @Inject constructor(
             } else {
                 context.stopService(intent)
             }
+            refreshStatusNow()
+        }
+    }
+
+    fun toggleDynamicColor() {
+        viewModelScope.launch {
+            val current = preferenceManager.isDynamicColorEnabled.first()
+            preferenceManager.setDynamicColorEnabled(!current)
+            refreshStatusNow()
+        }
+    }
+
+    private suspend fun refreshStatusNow() {
+        runCatching {
+            val current = _status.value
+            val next = SystemStatus(
+                isServiceEnabled = systemRepository.isAccessibilityEnabled(),
+                hasNotificationAccess = systemRepository.hasNotificationAccess(),
+                hasMicrophonePermission = systemRepository.hasMicrophonePermission(),
+                hasOverlayPermission = systemRepository.hasOverlayPermission(),
+                hasWriteSettings = systemRepository.hasWriteSettingsPermission(),
+                isIgnoringBatteryOptimizations = systemRepository.isIgnoringBatteryOptimizations(),
+                isWakeWordEnabled = preferenceManager.isWakeWordEnabled.first(),
+                isDynamicColorEnabled = preferenceManager.isDynamicColorEnabled.first()
+            )
+            if (current != next) {
+                _status.value = next
+            }
         }
     }
 
     private fun startPolling() {
         viewModelScope.launch {
             while (true) {
-                runCatching {
-                    val current = _status.value
-                    val next = SystemStatus(
-                        isServiceEnabled = systemRepository.isAccessibilityEnabled(),
-                        hasNotificationAccess = systemRepository.hasNotificationAccess(),
-                        hasMicrophonePermission = systemRepository.hasMicrophonePermission(),
-                        hasOverlayPermission = systemRepository.hasOverlayPermission(),
-                        hasWriteSettings = systemRepository.hasWriteSettingsPermission(),
-                        isIgnoringBatteryOptimizations = systemRepository.isIgnoringBatteryOptimizations(),
-                        isWakeWordEnabled = preferenceManager.isWakeWordEnabled.first()
-                    )
-                    
-                    if (current != next) {
-                        _status.value = next
-                    }
-                }.onFailure { e ->
-                    // Log but don't crash the loop
-                    // Timber.e(e, "Settings polling failed")
-                }
-                
+                refreshStatusNow()
                 delay(5000.milliseconds)
             }
         }

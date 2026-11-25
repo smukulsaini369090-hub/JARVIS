@@ -1,0 +1,94 @@
+package com.maxai.jarvis.ui.theme
+
+import android.content.Context
+import android.provider.Settings
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.maxai.jarvis.util.ThermalMonitor
+
+/**
+ * Shared motion timings and easing tokens with live reduced-motion and thermal-throttling gates.
+ */
+object MotionSpecs {
+    const val FeedbackDurationMs = 150
+    const val TransitionDurationMs = 240
+    const val EmphasisDurationMs = 360
+
+    val StandardEasing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+    fun durationMs(normalMs: Int, reducedMotion: Boolean): Int {
+        return if (reducedMotion) 0 else normalMs
+    }
+
+    fun <T> standardTween(
+        durationMs: Int = TransitionDurationMs,
+        reducedMotion: Boolean = false
+    ): FiniteAnimationSpec<T> {
+        return tween(
+            durationMillis = durationMs(durationMs, reducedMotion),
+            easing = StandardEasing
+        )
+    }
+
+    fun <T> settleSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<T> {
+        return if (reducedMotion) {
+            tween(durationMillis = 0)
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        }
+    }
+
+    fun isSystemReducedMotion(context: Context): Boolean {
+        val scale = runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            )
+        }.getOrDefault(1f)
+        return scale <= 0f
+    }
+}
+
+@Composable
+fun rememberReducedMotion(): Boolean {
+    if (LocalInspectionMode.current) return false
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isThrottling by ThermalMonitor.isThrottling.collectAsState()
+    var systemReduced by remember(context) { mutableStateOf(MotionSpecs.isSystemReducedMotion(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_START) {
+                systemReduced = MotionSpecs.isSystemReducedMotion(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    return systemReduced || isThrottling
+}
+
+val LocalReducedMotion = staticCompositionLocalOf { false }

@@ -9,6 +9,9 @@ sealed interface Route : NavKey {
     data object Splash : Route
 
     @Serializable
+    data object Chat : Route
+
+    @Serializable
     data object Settings : Route
     
     @Serializable

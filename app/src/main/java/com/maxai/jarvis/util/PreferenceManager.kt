@@ -27,6 +27,7 @@ class PreferenceManager @Inject constructor(
         private val BANNED_PHRASES = stringSetPreferencesKey("banned_phrases")
         private val IS_WAKE_WORD_ENABLED = booleanPreferencesKey("is_wake_word_enabled")
         private val IS_JARVIS_VOICE_ENABLED = booleanPreferencesKey("is_jarvis_voice_enabled")
+        private val IS_DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("is_dynamic_color_enabled")
         
         // Keys for EncryptedSharedPreferences
         private const val KEY_USER_NAME = "secure_user_name"
@@ -50,6 +51,15 @@ class PreferenceManager @Inject constructor(
     suspend fun setJarvisVoiceEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[IS_JARVIS_VOICE_ENABLED] = enabled
+        }
+    }
+
+    val isDynamicColorEnabled: Flow<Boolean> = context.dataStore.data
+        .map { preferences -> preferences[IS_DYNAMIC_COLOR_ENABLED] ?: false }
+
+    suspend fun setDynamicColorEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[IS_DYNAMIC_COLOR_ENABLED] = enabled
         }
     }
 

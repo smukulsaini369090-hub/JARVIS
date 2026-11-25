@@ -9,66 +9,146 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
-    primary = PrimaryBlue,
-    secondary = SecondaryGray,
-    tertiary = AccentViolet,
-    background = BackgroundDark,
-    surface = SurfaceDark,
-    onPrimary = Color.White,
-    onSecondary = Color.Black,
-    onBackground = TextPrimary,
-    onSurface = TextPrimary,
-    error = ErrorRed,
-    surfaceContainerLowest = SurfaceContainerLowestDark,
-    surfaceContainerLow = SurfaceContainerLowDark,
-    surfaceContainer = SurfaceContainerDark,
-    surfaceContainerHigh = SurfaceContainerHighDark,
-    surfaceContainerHighest = SurfaceContainerHighestDark
+    primary = MaxPalette.Cobalt600,
+    onPrimary = MaxPalette.Paper000,
+    primaryContainer = MaxPalette.Cobalt900,
+    onPrimaryContainer = MaxPalette.Cobalt100,
+    secondary = MaxPalette.Slate300,
+    onSecondary = MaxPalette.Obsidian950,
+    secondaryContainer = MaxPalette.Obsidian800,
+    onSecondaryContainer = MaxPalette.Slate50,
+    tertiary = MaxPalette.Emerald400,
+    onTertiary = MaxPalette.Obsidian950,
+    tertiaryContainer = MaxPalette.Emerald900,
+    onTertiaryContainer = MaxPalette.Emerald100,
+    background = MaxPalette.Obsidian950,
+    onBackground = MaxPalette.Slate50,
+    surface = MaxPalette.Obsidian900,
+    onSurface = MaxPalette.Slate50,
+    surfaceVariant = MaxPalette.Obsidian850,
+    onSurfaceVariant = MaxPalette.Slate300,
+    outline = MaxPalette.Slate50.copy(alpha = 0.18f),
+    outlineVariant = MaxPalette.Slate50.copy(alpha = 0.08f),
+    error = MaxPalette.Crimson400,
+    onError = MaxPalette.Obsidian950,
+    errorContainer = MaxPalette.Crimson900,
+    onErrorContainer = MaxPalette.Crimson100,
+    surfaceContainerLowest = MaxPalette.Obsidian950,
+    surfaceContainerLow = MaxPalette.Obsidian900,
+    surfaceContainer = MaxPalette.Obsidian850,
+    surfaceContainerHigh = MaxPalette.Obsidian800,
+    surfaceContainerHighest = MaxPalette.Obsidian750
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = PrimaryBlue,
-    secondary = SecondaryGray,
-    tertiary = AccentViolet,
-    background = Color.White,
-    surface = Color(0xFFF1F5F9),
-    onPrimary = Color.White,
-    onSecondary = Color.Black,
-    onBackground = Color(0xFF1E293B),
-    onSurface = Color(0xFF1E293B),
-    error = ErrorRed,
-    surfaceContainerLowest = SurfaceContainerLowestLight,
-    surfaceContainerLow = SurfaceContainerLowLight,
-    surfaceContainer = SurfaceContainerLight,
-    surfaceContainerHigh = SurfaceContainerHighLight,
-    surfaceContainerHighest = SurfaceContainerHighestLight
+    primary = MaxPalette.Cobalt600,
+    onPrimary = MaxPalette.Paper000,
+    primaryContainer = MaxPalette.Cobalt100,
+    onPrimaryContainer = MaxPalette.Cobalt800,
+    secondary = MaxPalette.Ink600,
+    onSecondary = MaxPalette.Paper000,
+    secondaryContainer = MaxPalette.Paper200,
+    onSecondaryContainer = MaxPalette.Ink900,
+    tertiary = MaxPalette.Emerald700,
+    onTertiary = MaxPalette.Paper000,
+    tertiaryContainer = MaxPalette.Emerald100,
+    onTertiaryContainer = MaxPalette.Emerald700,
+    background = MaxPalette.Paper000,
+    onBackground = MaxPalette.Ink900,
+    surface = MaxPalette.Paper050,
+    onSurface = MaxPalette.Ink900,
+    surfaceVariant = MaxPalette.Paper100,
+    onSurfaceVariant = MaxPalette.Ink700,
+    outline = MaxPalette.Ink900.copy(alpha = 0.18f),
+    outlineVariant = MaxPalette.Ink900.copy(alpha = 0.08f),
+    error = MaxPalette.Crimson700,
+    onError = MaxPalette.Paper000,
+    errorContainer = MaxPalette.Crimson100,
+    onErrorContainer = MaxPalette.Crimson700,
+    surfaceContainerLowest = MaxPalette.Paper000,
+    surfaceContainerLow = MaxPalette.Paper050,
+    surfaceContainer = MaxPalette.Paper100,
+    surfaceContainerHigh = MaxPalette.Paper200,
+    surfaceContainerHighest = MaxPalette.Paper300
 )
+
+object MaxTheme {
+    val colors: MaxColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalMaxColors.current
+
+    val reducedMotion: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalReducedMotion.current
+}
 
 @Composable
 fun MAXAITheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
+    val baseMaxColors = if (darkTheme) DarkMaxColors else LightMaxColors
+
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        shapes = Shapes,
-        content = content
-    )
+    val resolvedMaxColors = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        baseMaxColors.copy(
+            background = colorScheme.background,
+            surface = colorScheme.surface,
+            surfaceRaised = colorScheme.surfaceContainer,
+            surfaceElevated = colorScheme.surfaceContainerHigh,
+            textPrimary = colorScheme.onSurface,
+            textSecondary = colorScheme.onSurfaceVariant,
+            accent = colorScheme.primary,
+            onAccent = colorScheme.onPrimary,
+            accentText = colorScheme.primary,
+            accentSubtle = colorScheme.primaryContainer,
+            onAccentSubtle = colorScheme.onPrimaryContainer,
+            borderHairline = colorScheme.outlineVariant,
+            borderStrong = colorScheme.outline
+        )
+    } else {
+        baseMaxColors
+    }
+
+    val reducedMotion = rememberReducedMotion()
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !darkTheme
+            controller.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalMaxColors provides resolvedMaxColors,
+        LocalReducedMotion provides reducedMotion
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            shapes = Shapes,
+            content = content
+        )
+    }
 }

@@ -111,6 +111,7 @@ class MainActivity : FragmentActivity() {
             val isAgreed by preferenceManager.isDisclosureAgreed.collectAsState(initial = null)
             val isLoggedIn by preferenceManager.isLoggedIn.collectAsState(initial = null)
             val savedEmail by preferenceManager.userEmail.collectAsState(initial = null)
+            val useDynamicColor by preferenceManager.isDynamicColorEnabled.collectAsState(initial = false)
             val coroutineScope = rememberCoroutineScope()
             
             // Environment-Aware Security Check (Async off main thread)
@@ -137,7 +138,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
             
-            MAXAITheme {
+            MAXAITheme(dynamicColor = useDynamicColor) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -211,14 +212,19 @@ fun AuthNavigation(
     val coroutineScope = rememberCoroutineScope()
     var authError by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
+    val reducedMotion = com.maxai.jarvis.ui.theme.MaxTheme.reducedMotion
 
     NavDisplay(
         backStack = backStack,
         onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
         transitionSpec = {
-            fadeIn(animationSpec = tween(500, easing = LinearOutSlowInEasing)) +
-                    slideInHorizontally(animationSpec = tween(500, easing = LinearOutSlowInEasing)) { it / 10 } togetherWith
-                    fadeOut(animationSpec = tween(300))
+            if (reducedMotion) {
+                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+            } else {
+                fadeIn(animationSpec = tween(240, easing = LinearOutSlowInEasing)) +
+                        slideInHorizontally(animationSpec = tween(240, easing = LinearOutSlowInEasing)) { it / 12 } togetherWith
+                        fadeOut(animationSpec = tween(180))
+            }
         }
     ) { route ->
         NavEntry(key = route) {
@@ -331,26 +337,35 @@ fun MainContent(geminiKeyManager: GeminiKeyManager, preferenceManager: Preferenc
 
     val backStack = rememberNavBackStack(Route.Settings)
     val isHeavySkin = remember { OEMManager.isHeavySkin() }
+    val reducedMotion = com.maxai.jarvis.ui.theme.MaxTheme.reducedMotion
     
     NavDisplay(
         backStack = backStack,
         onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
         transitionSpec = {
-            if (isHeavySkin) {
-                // Simplified animations for problematic OEM skins (MIUI, ColorOS, etc.)
-                fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(300))
+            if (reducedMotion || isHeavySkin) {
+                val dur = com.maxai.jarvis.ui.theme.MotionSpecs.durationMs(240, reducedMotion)
+                fadeIn(animationSpec = tween(dur)) togetherWith fadeOut(animationSpec = tween(dur))
             } else {
                 val emphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-                fadeIn(animationSpec = tween(600, easing = emphasizedEasing)) +
-                        scaleIn(initialScale = 0.92f, animationSpec = tween(600, easing = emphasizedEasing)) togetherWith
-                        fadeOut(animationSpec = tween(400))
+                fadeIn(animationSpec = tween(300, easing = emphasizedEasing)) +
+                        scaleIn(initialScale = 0.96f, animationSpec = tween(300, easing = emphasizedEasing)) togetherWith
+                        fadeOut(animationSpec = tween(220))
             }
         }
     ) { route ->
         NavEntry(key = route) {
             when (route) {
+                is Route.Chat -> {
+                    ChatScreen(
+                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
+                        onOpenCommandLibrary = { backStack.add(Route.CommandsLibrary) },
+                        onOpenGeminiSetup = { backStack.add(Route.GeminiSetup) }
+                    )
+                }
                 is Route.Settings -> {
                     AdaptiveSettingsScreen(
+                        onNavigateToChat = { backStack.add(Route.Chat) },
                         onNavigateToLibrary = { backStack.add(Route.CommandsLibrary) },
                         onNavigateToGemini = { backStack.add(Route.GeminiSetup) },
                         onNavigateToKnowledgeBase = { backStack.add(Route.KnowledgeBase) },
