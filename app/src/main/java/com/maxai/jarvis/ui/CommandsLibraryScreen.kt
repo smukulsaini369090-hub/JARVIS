@@ -1,31 +1,136 @@
 package com.maxai.jarvis.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowOutward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material3.*
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.maxai.jarvis.data.model.ActionType
 import com.maxai.jarvis.data.model.CustomAction
+import com.maxai.jarvis.ui.theme.MaxRadii
+import com.maxai.jarvis.ui.theme.MaxSpacing
+import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.VisualVibe
+import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 import com.maxai.jarvis.ui.viewmodel.CustomCommandsViewModel
+
+internal val BUILTIN_COMMAND_CATEGORIES: List<Pair<String, List<String>>> = listOf(
+    "Messaging" to listOf(
+        "Send a WhatsApp message to Rahul saying I'll be there in 10 minutes",
+        "Read my recent unread notifications",
+        "Open Telegram and message Mom",
+        "Draft a quick email reply"
+    ),
+    "Media" to listOf(
+        "Play Arijit Singh songs on Spotify",
+        "Pause music playback",
+        "Open YouTube and search for AI engineering podcasts",
+        "Turn media volume up to 70%"
+    ),
+    "System" to listOf(
+        "Turn on Flashlight",
+        "Set brightness to 50%",
+        "Enable Do Not Disturb mode",
+        "Open Wi-Fi settings",
+        "Check current battery level"
+    ),
+    "Navigation & Screen" to listOf(
+        "Scroll down to read more",
+        "Tap Send on the current screen",
+        "Go back to home screen",
+        "Summarize what's on my screen right now"
+    )
+)
+
+internal data class CommandFilterChipOption(
+    val categoryKey: String,
+    val chipLabel: String
+)
+
+internal val COMMAND_FILTER_OPTIONS = listOf(
+    CommandFilterChipOption("All", "All"),
+    CommandFilterChipOption("Learned", "Custom"),
+    CommandFilterChipOption("Messaging", "Chats"),
+    CommandFilterChipOption("Media", "Audio & Video"),
+    CommandFilterChipOption("System", "Device Controls"),
+    CommandFilterChipOption("Navigation & Screen", "Screen Actions")
+)
+
+internal fun filterBuiltinCommands(
+    query: String,
+    selectedCategory: String
+): List<Pair<String, List<String>>> {
+    val trimmedQuery = query.trim()
+    return BUILTIN_COMMAND_CATEGORIES.mapNotNull { (category, cmds) ->
+        if (selectedCategory != "All" && category != selectedCategory) {
+            return@mapNotNull null
+        }
+        val filtered = if (trimmedQuery.isEmpty()) {
+            cmds
+        } else {
+            cmds.filter {
+                it.contains(trimmedQuery, ignoreCase = true) ||
+                    category.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+        if (filtered.isEmpty()) null else category to filtered
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,188 +140,280 @@ fun CommandsLibraryScreen(
     onCreateCustomCommand: () -> Unit,
     viewModel: CustomCommandsViewModel = hiltViewModel()
 ) {
-    val haptic = LocalHapticFeedback.current
     val customActions by viewModel.customActions.collectAsState()
-    val categories = remember {
-        mapOf(
-            "Core Navigation & System" to listOf(
-                "Go Home / Ghar jao", 
-                "Go Back / Pichhe jao", 
-                "Open Recents / Recent apps", 
-                "Open Notifications", 
-                "Show Grid / Grid dikhao",
-                "Set Alarm for [Time]",
-                "Set Timer for [X] minutes",
-                "Start/Stop Stopwatch",
-                "Close All Apps / Sari apps band karo",
-                "System Status / Phone ki halat", 
-                "Battery Level / Battery kitni hai"
-            ),
-            "Communication & Messaging" to listOf(
-                "Call [Contact] / Phone lagao", 
-                "Start conference call with [Name] and [Name]",
-                "Send WhatsApp to [Name] saying [Message]", 
-                "Reply [Message] / Jawab do", 
-                "Read last message / Pichhla message padho",
-                "Save number [Number] as [Name]",
-                "Delete contact [Name] / Contact mitao",
-                "Block this number / Number block karo",
-                "Enable Driving Mode / Driving mode on karo"
-            ),
-            "Media, Reels & Reading" to listOf(
-                "Play/Pause/Skip",
-                "Rewind/Fast Forward",
-                "Start Reading / Padhna shuru karo",
-                "Faster / Slower (Reading Speed)",
-                "Next Reel / Agli reel",
-                "Previous Reel / Pichhli reel",
-                "Set Sleep Timer for [X] minutes"
-            ),
-            "AI Productivity & Tools" to listOf(
-                "Calculate [Math Expression]",
-                "Translate [Text] to [Language]",
-                "Take a note: [Content]",
-                "Read my notes / Mere notes padho",
-                "Good Morning / Shubh prabhat (Routine)",
-                "Take me to [Place] / Le chalo (Navigation)"
-            ),
-            "Device Controls & Typing" to listOf(
-                "Flashlight On/Off", 
-                "Bluetooth On/Off", 
-                "Set Volume to [X] percent", 
-                "Set Brightness to [X] percent",
-                "Type [Text] / Likho [Text]",
-                "Bina space ke likho [Text]"
-            ),
-            "Vision & Camera" to listOf(
-                "Take a selfie / Selfie khincho",
-                "Click a photo / Photo click karo",
-                "Read Screen / Screen padho"
-            )
-        )
+    val haptic = LocalHapticFeedback.current
+    val colors = MaxTheme.colors
+
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf("All") }
+
+    val filteredCustomActions = remember(customActions, searchQuery, selectedCategory) {
+        if (selectedCategory != "All" && selectedCategory != "Learned") {
+            emptyList()
+        } else if (searchQuery.isBlank()) {
+            customActions
+        } else {
+            val q = searchQuery.trim()
+            customActions.filter { it.command.contains(q, ignoreCase = true) }
+        }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text("MAX AI Command Library", fontWeight = FontWeight.ExtraBold) },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                        }
-                    }
-                )
-            }
-        ) { padding ->
-            LazyColumn(
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item {
+    val filteredBuiltins = remember(searchQuery, selectedCategory) {
+        if (selectedCategory == "Learned") emptyList()
+        else filterBuiltinCommands(searchQuery, selectedCategory)
+    }
+
+    val filterCategories = remember { COMMAND_FILTER_OPTIONS }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
+        topBar = {
+            TopAppBar(
+                title = {
                     Text(
-                        "Discover everything MAX AI can do. Speak these commands naturally.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 16.dp)
+                        text = "Command Library",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
                     )
-                }
-
-            item {
-                Surface(
-                    onClick = { 
-                        android.util.Log.d("MaxAI", "Button clicked in list item")
-                        onCreateCustomCommand() 
-                    },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    tonalElevation = 4.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
                     ) {
-                        Icon(Icons.Rounded.Add, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Create Custom Command", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-                if (customActions.isNotEmpty()) {
-                    item(key = "header_custom") {
-                        Text(
-                            text = "Learned Commands (Custom Actions)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                            fontWeight = FontWeight.Bold
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Navigate back",
+                            tint = colors.textPrimary
                         )
                     }
-                    items(
-                        items = customActions,
-                        key = { "custom_${it.id}" },
-                        contentType = { "custom_action" }
-                    ) { action ->
-                        CustomCommandItem(
-                            action = action,
-                            onDelete = { viewModel.deleteAction(action) },
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCommandSelected(action.command)
-                            }
-                        )
-                    }
-                }
-
-                categories.forEach { (category, cmds) ->
-                    item(key = "header_$category", contentType = "header") {
-                        Text(
-                            text = category,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    items(
-                        items = cmds,
-                        key = { "cmd_$it" },
-                        contentType = { "library_cmd" }
-                    ) { cmd ->
-                        LibraryCommandItem(cmd) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCommandSelected(cmd)
-                        }
-                    }
-                }
-                
-                item { Spacer(modifier = Modifier.height(80.dp)) }
-            }
-        }
-
-        // Floating Action Button with zIndex to ensure it's on top
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(32.dp)
-                .zIndex(10f)
-        ) {
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    titleContentColor = colors.textPrimary
+                )
+            )
+        },
+        floatingActionButton = {
             FloatingActionButton(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onCreateCustomCommand()
                 },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
+                modifier = Modifier.navigationBarsPadding(),
+                containerColor = colors.accent,
+                contentColor = colors.onAccent
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Create Custom Command")
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Record New Command"
+                )
+            }
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            VisualVibe.LiquidBackground()
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .imePadding(),
+                contentPadding = PaddingValues(
+                    start = MaxSpacing.screenHorizontal,
+                    end = MaxSpacing.screenHorizontal,
+                    top = MaxSpacing.sm,
+                    bottom = MaxSpacing.xxxl * 2
+                ),
+                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                item(key = "library_search") {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = MaxSpacing.readingMaxWidth)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search voice & chat commands...") },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textSecondary)
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Clear,
+                                            contentDescription = "Clear search",
+                                            tint = colors.textSecondary
+                                        )
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(MaxRadii.control),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = colors.accent,
+                                unfocusedBorderColor = colors.borderStrong,
+                                focusedTextColor = colors.textPrimary,
+                                unfocusedTextColor = colors.textPrimary,
+                                cursorColor = colors.accent
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                        ) {
+                            filterCategories.forEach { option ->
+                                FilterChip(
+                                    selected = selectedCategory == option.categoryKey,
+                                    onClick = { selectedCategory = option.categoryKey },
+                                    label = { Text(option.chipLabel) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = colors.accentSubtle,
+                                        selectedLabelColor = colors.onAccentSubtle,
+                                        containerColor = colors.surfaceRaised,
+                                        labelColor = colors.textSecondary
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selectedCategory == option.categoryKey,
+                                        borderColor = colors.borderHairline,
+                                        selectedBorderColor = colors.accent
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (selectedCategory == "All" || selectedCategory == "Learned") {
+                    item(key = "header_learned") {
+                        Text(
+                            text = "Learned Commands",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.accentText,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .widthIn(max = MaxSpacing.readingMaxWidth)
+                                .fillMaxWidth()
+                                .padding(top = MaxSpacing.xs)
+                        )
+                    }
+
+                    if (filteredCustomActions.isEmpty()) {
+                        item(key = "learned_empty") {
+                            Surface(
+                                modifier = Modifier
+                                    .widthIn(max = MaxSpacing.readingMaxWidth)
+                                    .fillMaxWidth()
+                                    .adaptiveGlass(shape = RoundedCornerShape(MaxRadii.card)),
+                                shape = RoundedCornerShape(MaxRadii.card),
+                                color = Color.Transparent
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(MaxSpacing.lg),
+                                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                                ) {
+                                    Text(
+                                        text = if (customActions.isEmpty()) {
+                                            "No recorded macros yet"
+                                        } else {
+                                            "No learned commands match \"$searchQuery\""
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "Teach MAX AI custom touch sequences or save reusable instructions directly from your screen.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary
+                                    )
+                                    if (customActions.isEmpty()) {
+                                        OutlinedButton(
+                                            onClick = onCreateCustomCommand,
+                                            modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                            shape = RoundedCornerShape(MaxRadii.control),
+                                            border = BorderStroke(1.dp, colors.borderStrong)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = colors.accentText,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(MaxSpacing.xs))
+                                            Text("Teach Custom Command", color = colors.accentText)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(
+                            items = filteredCustomActions,
+                            key = { "learned_${it.id}" },
+                            contentType = { "custom_cmd" }
+                        ) { action ->
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = MaxSpacing.readingMaxWidth)
+                                    .fillMaxWidth()
+                            ) {
+                                CustomCommandItem(
+                                    action = action,
+                                    onDelete = { viewModel.deleteAction(action) },
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onCommandSelected(action.command)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                filteredBuiltins.forEach { (category, cmds) ->
+                    item(key = "header_$category") {
+                        Text(
+                            text = category,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.accentText,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .widthIn(max = MaxSpacing.readingMaxWidth)
+                                .fillMaxWidth()
+                                .padding(top = MaxSpacing.xs)
+                        )
+                    }
+                    items(
+                        items = cmds,
+                        key = { cmd -> "cmd_${category}_$cmd" },
+                        contentType = { "library_cmd" }
+                    ) { cmd ->
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = MaxSpacing.readingMaxWidth)
+                                .fillMaxWidth()
+                        ) {
+                            LibraryCommandItem(cmd) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCommandSelected(cmd)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -228,34 +425,42 @@ fun CustomCommandItem(
     onDelete: () -> Unit,
     onClick: () -> Unit
 ) {
+    val colors = MaxTheme.colors
+    val cardShape = RoundedCornerShape(MaxRadii.card)
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().graphicsLayer(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.1f))
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+            .adaptiveGlass(shape = cardShape),
+        shape = cardShape,
+        color = Color.Transparent
     ) {
         Row(
-            Modifier.padding(16.dp),
+            modifier = Modifier.padding(MaxSpacing.lg),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    action.command,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Bold
+                    text = action.command,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = if (action.type == com.maxai.jarvis.data.model.ActionType.RECORDED) "Recorded Macro" else "Text Instruction",
+                    text = if (action.type == ActionType.RECORDED) "Recorded Macro" else "Text Instruction",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary
+                    color = colors.accentText
                 )
             }
-            IconButton(onClick = onDelete) {
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(MaxSpacing.touchTargetMin)
+            ) {
                 Icon(
-                    Icons.Rounded.Delete,
-                    contentDescription = "Delete Command",
-                    tint = MaterialTheme.colorScheme.error
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = "Delete ${action.command}",
+                    tint = colors.dangerText
                 )
             }
         }
@@ -264,25 +469,34 @@ fun CustomCommandItem(
 
 @Composable
 fun LibraryCommandItem(name: String, onClick: () -> Unit) {
+    val colors = MaxTheme.colors
+    val cardShape = RoundedCornerShape(MaxRadii.card)
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().graphicsLayer(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+            .adaptiveGlass(shape = cardShape),
+        shape = cardShape,
+        color = Color.Transparent
     ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.padding(MaxSpacing.lg),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                name, 
-                style = MaterialTheme.typography.bodyLarge, 
+                text = name,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.textPrimary,
                 modifier = Modifier.weight(1f),
                 fontWeight = FontWeight.Medium
             )
+            Spacer(Modifier.width(MaxSpacing.sm))
             Icon(
-                Icons.Rounded.ArrowOutward, 
-                null, 
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), 
-                modifier = Modifier.size(20.dp)
+                imageVector = Icons.Rounded.ArrowOutward,
+                contentDescription = "Try in Chat",
+                tint = colors.accentText,
+                modifier = Modifier.size(18.dp)
             )
         }
     }

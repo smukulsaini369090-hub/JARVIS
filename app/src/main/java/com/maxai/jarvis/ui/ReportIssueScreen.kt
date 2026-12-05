@@ -1,331 +1,498 @@
 package com.maxai.jarvis.ui
 
-import android.content.BroadcastReceiver
-import android.content.Context
+import android.Manifest
 import android.content.Intent
-import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.widget.Toast
-import androidx.compose.foundation.layout.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.maxai.jarvis.BuildConfig
+import com.maxai.jarvis.data.security.GeminiKeyManager
+import com.maxai.jarvis.ui.theme.MaxRadii
+import com.maxai.jarvis.ui.theme.MaxSpacing
+import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.VisualVibe
+import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 import com.maxai.jarvis.util.LastActionRegistry
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.VoiceRecorder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.*
+
+internal const val SUPPORT_EMAIL_ADDRESS = "support@maxaiassistant.com"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportIssueScreen(
     onBack: () -> Unit,
-    preferenceManager: PreferenceManager
+    preferenceManager: PreferenceManager,
+    keyManager: GeminiKeyManager? = null
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = MaxTheme.colors
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val userEmail by preferenceManager.userEmail.collectAsState(initial = "")
     val voiceRecorder = remember { VoiceRecorder(context) }
-    
-    var expanded by remember { mutableStateOf(false) }
-    val categories = listOf("Inappropriate Content", "Incorrect Info (Hallucination)", "Harmful/Dangerous", "Hate Speech", "Not Responding/Glitch")
-    var selectedCategory by remember { mutableStateOf(categories[0]) }
-    
-    var description by remember { mutableStateOf("") }
-    var autoFetchLast by remember { mutableStateOf(false) }
-    var urgency by remember { mutableStateOf("Low") }
-    
-    var showTicketDialog by remember { mutableStateOf(false) }
-    var ticketId by remember { mutableStateOf("") }
 
-    var screenshotPath by remember { mutableStateOf<String?>(null) }
-    var voiceNotePath by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(voiceRecorder) {
+        voiceRecorder.resetActiveState()
+        onDispose {
+            voiceRecorder.dispose()
+        }
+    }
+
     var isRecording by remember { mutableStateOf(false) }
+    var isStartingRecording by remember { mutableStateOf(false) }
+    var recordedFilePath by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // Receiver for screenshot
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                if (intent?.action == "com.maxai.jarvis.SCREENSHOT_CAPTURED") {
-                    screenshotPath = intent.getStringExtra("path")
-                    Toast.makeText(context, "Screenshot attached!", Toast.LENGTH_SHORT).show()
-                }
+    fun activeVoiceNoteFile(): File? =
+        recordedFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+
+    val categories = listOf(
+        "Accessibility / Automation Error",
+        "Voice Recognition / TTS",
+        "App Crash / Freeze",
+        "UI / Visual Issue",
+        "Other"
+    )
+    var selectedCategory by rememberSaveable { mutableStateOf(categories.first()) }
+    var categoryExpanded by remember { mutableStateOf(false) }
+
+    val urgencyLevels = listOf("Low (Minor glitch)", "Medium (Disruptive)", "High (Blocking core workflow)")
+    var selectedUrgency by rememberSaveable { mutableStateOf(urgencyLevels[1]) }
+
+    var description by rememberSaveable { mutableStateOf("") }
+    var includeLastActionContext by rememberSaveable { mutableStateOf(true) }
+
+    fun beginAudioRecording() {
+        if (isStartingRecording || isRecording) return
+        isStartingRecording = true
+        coroutineScope.launch {
+            val file = withContext(Dispatchers.IO) { voiceRecorder.startRecording() }
+            isStartingRecording = false
+            if (file != null) {
+                recordedFilePath = file.absolutePath
+                isRecording = true
+            } else {
+                snackbarHostState.showSnackbar("Unable to start audio recording")
             }
         }
-        val filter = IntentFilter("com.maxai.jarvis.SCREENSHOT_CAPTURED")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            beginAudioRecording()
         } else {
-            ContextCompat.registerReceiver(
-                context,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Microphone permission is required to record a voice note")
+            }
         }
-        onDispose {
-            context.unregisterReceiver(receiver)
+    }
+
+    val cardShape = RoundedCornerShape(MaxRadii.card)
+
+    fun toggleRecording() {
+        if (isStartingRecording) return
+        if (isRecording) {
+            isRecording = false
+            coroutineScope.launch {
+                withContext(Dispatchers.IO) { voiceRecorder.stopRecording() }
+                if (activeVoiceNoteFile() == null) {
+                    recordedFilePath = null
+                    snackbarHostState.showSnackbar("Recorded voice note was empty")
+                }
+            }
+            return
+        }
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            beginAudioRecording()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun dispatchIssueReport() {
+        val activeModel = keyManager?.getWorkingModel() ?: "Unconfigured"
+        val body = buildString {
+            appendLine("=== MAX AI Issue Report ===")
+            appendLine("Category: $selectedCategory")
+            appendLine("Urgency: $selectedUrgency")
+            appendLine("App Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("Active Model: $activeModel")
+            appendLine("User Email: ${userEmail?.ifBlank { "Not provided" } ?: "Not provided"}")
+            appendLine()
+            appendLine("Description:")
+            appendLine(description.trim())
+            if (includeLastActionContext) {
+                appendLine()
+                appendLine("--- Last Assistant Action Context ---")
+                appendLine("Prompt: ${LastActionRegistry.lastPrompt.ifBlank { "None recorded" }}")
+                appendLine("Platform: ${LastActionRegistry.lastPlatform.ifBlank { "None" }}")
+                appendLine("Response/Target: ${LastActionRegistry.lastResponse.ifBlank { "None" }}")
+            }
+        }
+
+        val audioFile = activeVoiceNoteFile()
+        val sendIntent = if (audioFile != null) {
+            val uri = runCatching {
+                FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", audioFile)
+            }.getOrNull()
+            Intent(Intent.ACTION_SEND).apply {
+                type = "message/rfc822"
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(SUPPORT_EMAIL_ADDRESS))
+                putExtra(Intent.EXTRA_SUBJECT, "[MAX AI Bug] $selectedCategory")
+                putExtra(Intent.EXTRA_TEXT, body)
+                if (uri != null) {
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+        } else {
+            Intent(Intent.ACTION_SENDTO).apply {
+                data = Uri.parse("mailto:$SUPPORT_EMAIL_ADDRESS")
+                putExtra(Intent.EXTRA_SUBJECT, "[MAX AI Bug] $selectedCategory")
+                putExtra(Intent.EXTRA_TEXT, body)
+            }
+        }
+
+        val launched = runCatching {
+            context.startActivity(Intent.createChooser(sendIntent, "Send issue report"))
+        }.isSuccess
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar(
+                if (launched) "Issue report ready in mail/share sheet" else "No mail or share app found on this device"
+            )
         }
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Report Issue") },
+                title = {
+                    Text(
+                        text = "Report an Issue",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Navigate back",
+                            tint = colors.textPrimary
+                        )
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    titleContentColor = colors.textPrimary
+                )
             )
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .padding(innerPadding)
-                .padding(16.dp)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // 1. Category Dropdown
-            Text(text = "Issue Category", style = MaterialTheme.typography.titleMedium)
-            ExposedDropdownMenuBox(
-                expanded = expanded,
-                onExpandedChange = { expanded = !expanded },
-                modifier = Modifier.fillMaxWidth()
+        Box(modifier = Modifier.fillMaxSize()) {
+            VisualVibe.LiquidBackground()
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.lg),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                OutlinedTextField(
-                    value = selectedCategory,
-                    onValueChange = {},
-                    readOnly = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                    modifier = Modifier.menuAnchor(),
-                    colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors()
-                )
-                ExposedDropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false }
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = MaxSpacing.readingMaxWidth)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
                 ) {
-                    categories.forEach { category ->
-                        DropdownMenuItem(
-                            text = { Text(category) },
-                            onClick = {
-                                selectedCategory = category
-                                expanded = false
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .adaptiveGlass(shape = cardShape),
+                        shape = cardShape,
+                        color = Color.Transparent
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(MaxSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.BugReport, contentDescription = null, tint = colors.dangerText)
+                                Spacer(Modifier.width(MaxSpacing.sm))
+                                Text(
+                                    text = "Issue Classification",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.textPrimary
+                                )
                             }
+
+                            ExposedDropdownMenuBox(
+                                expanded = categoryExpanded,
+                                onExpandedChange = { categoryExpanded = it }
+                            ) {
+                                OutlinedTextField(
+                                    value = selectedCategory,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Category") },
+                                    trailingIcon = {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded)
+                                    },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = colors.accent,
+                                        unfocusedBorderColor = colors.borderStrong,
+                                        focusedTextColor = colors.textPrimary,
+                                        unfocusedTextColor = colors.textPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                        .fillMaxWidth()
+                                )
+                                ExposedDropdownMenu(
+                                    expanded = categoryExpanded,
+                                    onDismissRequest = { categoryExpanded = false }
+                                ) {
+                                    categories.forEach { category ->
+                                        DropdownMenuItem(
+                                            text = { Text(category) },
+                                            onClick = {
+                                                selectedCategory = category
+                                                categoryExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "Urgency",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textPrimary
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)) {
+                                urgencyLevels.forEach { urgency ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                                            .selectable(
+                                                selected = selectedUrgency == urgency,
+                                                onClick = { selectedUrgency = urgency },
+                                                role = Role.RadioButton
+                                            )
+                                            .padding(horizontal = MaxSpacing.xs),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = selectedUrgency == urgency,
+                                            onClick = null,
+                                            colors = RadioButtonDefaults.colors(
+                                                selectedColor = colors.accent,
+                                                unselectedColor = colors.textSecondary
+                                            )
+                                        )
+                                        Spacer(Modifier.width(MaxSpacing.sm))
+                                        Text(
+                                            text = urgency,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.textPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .adaptiveGlass(shape = cardShape),
+                        shape = cardShape,
+                        color = Color.Transparent
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(MaxSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                        ) {
+                            OutlinedTextField(
+                                value = description,
+                                onValueChange = { description = it },
+                                label = { Text("What happened & steps to reproduce") },
+                                placeholder = { Text("Example: Asked MAX AI to open Spotify, and the overlay closed before scrolling...") },
+                                minLines = 4,
+                                maxLines = 8,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = colors.accent,
+                                    unfocusedBorderColor = colors.borderStrong,
+                                    focusedTextColor = colors.textPrimary,
+                                    unfocusedTextColor = colors.textPrimary
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            OutlinedButton(
+                                onClick = { toggleRecording() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                shape = RoundedCornerShape(MaxRadii.control),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isRecording) colors.danger else colors.borderStrong
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                    contentDescription = null,
+                                    tint = if (isRecording) colors.dangerText else colors.accentText
+                                )
+                                Spacer(Modifier.width(MaxSpacing.sm))
+                                Text(
+                                    text = when {
+                                        isRecording -> "Stop Voice Note"
+                                        activeVoiceNoteFile() != null -> "Re-record Voice Note (Attached)"
+                                        else -> "Attach Optional Voice Note"
+                                    },
+                                    color = if (isRecording) colors.dangerText else colors.textPrimary
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = includeLastActionContext,
+                                    onCheckedChange = { includeLastActionContext = it },
+                                    colors = CheckboxDefaults.colors(checkedColor = colors.accent)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Include last command context",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = LastActionRegistry.lastPrompt.ifBlank { "No recent voice command recorded" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = { dispatchIssueReport() },
+                        enabled = description.isNotBlank() && !isRecording,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp),
+                        shape = RoundedCornerShape(MaxRadii.control),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent
                         )
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(MaxSpacing.sm))
+                        Text("Prepare Email / Share Report", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
-
-            // 2. Context Capture
-            Text(text = "Context & Description", style = MaterialTheme.typography.titleMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = { 
-                        val intent = Intent("com.maxai.jarvis.CAPTURE_FOR_REPORT").apply {
-                            setPackage(context.packageName)
-                        }
-                        context.sendBroadcast(intent)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (screenshotPath != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
-                    )
-                ) {
-                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (screenshotPath != null) "Attached" else "Screenshot")
-                }
-                
-                IconButton(
-                    onClick = { 
-                        if (isRecording) {
-                            voiceRecorder.stopRecording()
-                            isRecording = false
-                            voiceNotePath = context.cacheDir.absolutePath + "/report_voice_note.m4a"
-                            Toast.makeText(context, "Voice note saved!", Toast.LENGTH_SHORT).show()
-                        } else {
-                            val file = voiceRecorder.startRecording()
-                            if (file != null) {
-                                isRecording = true
-                                Toast.makeText(context, "Recording... (30s max)", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "Failed to start recording", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = if (isRecording) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic, 
-                        contentDescription = null, 
-                        tint = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                    )
-                }
-                
-                if (voiceNotePath != null && !isRecording) {
-                    Text("Voice Attached", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                }
-            }
-            
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = autoFetchLast, 
-                    onCheckedChange = { 
-                        autoFetchLast = it 
-                        if (it) {
-                            val lastP = LastActionRegistry.lastPrompt
-                            val lastR = LastActionRegistry.lastResponse
-                            description = "Last Prompt: $lastP\nLast AI Response: $lastR"
-                        }
-                    }
-                )
-                Text("Auto-Fetch Last Response")
-            }
-
-            OutlinedTextField(
-                value = description,
-                onValueChange = { if (it.length <= 2000) description = it },
-                label = { Text("Describe the issue") },
-                modifier = Modifier.fillMaxWidth().height(150.dp),
-                supportingText = {
-                    val wordCount = description.split(Regex("\\s+")).filter { it.isNotBlank() }.size
-                    Text("$wordCount words")
-                }
-            )
-
-            // 4. Urgency Selector
-            Text(text = "Urgency", style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                listOf("Low", "Medium", "High").forEach { level ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = urgency == level, onClick = { urgency = level })
-                        Text(text = level, modifier = Modifier.padding(end = 16.dp))
-                    }
-                }
-            }
-
-            // 5. Submission
-            Button(
-                onClick = {
-                    ticketId = "#MAX-${(1000..9999).random()}"
-                    
-                    // Compile Metadata
-                    val metadata = """
-                        Ticket ID: $ticketId
-                        Category: $selectedCategory
-                        Urgency: $urgency
-                        Timestamp: ${Date()}
-                        Device: ${Build.MODEL} (Android ${Build.VERSION.RELEASE})
-                        AI Model: Gemma 2B INT4
-                        Description: $description
-                    """.trimIndent()
-
-                    // Launch Email Intent
-                    val emailIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                        action = Intent.ACTION_SEND_MULTIPLE
-                        type = "message/rfc822"
-                        putExtra(Intent.EXTRA_EMAIL, arrayOf("support@maxaiassistant.com"))
-                        putExtra(Intent.EXTRA_SUBJECT, "Issue Report: $ticketId [$selectedCategory]")
-                        putExtra(Intent.EXTRA_TEXT, metadata)
-                        
-                        val uris = ArrayList<Uri>()
-                        screenshotPath?.let { 
-                            val file = File(it)
-                            if (file.exists()) {
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                                uris.add(uri)
-                            }
-                        }
-                        voiceNotePath?.let {
-                            val file = File(it)
-                            if (file.exists()) {
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                                uris.add(uri)
-                            }
-                        }
-                        
-                        if (uris.isNotEmpty()) {
-                            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                        }
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-
-                    try {
-                        context.startActivity(Intent.createChooser(emailIntent, "Send Report via..."))
-                    } catch (e: Exception) {
-                        Toast.makeText(context, "No email app found", Toast.LENGTH_SHORT).show()
-                    }
-
-                    // Local Ban List for High Urgency
-                    if (urgency == "High") {
-                        val responseToBan = LastActionRegistry.lastResponse
-                        if (responseToBan.isNotBlank() && responseToBan != "No intent detected") {
-                            coroutineScope.launch {
-                                preferenceManager.addBannedPhrase(responseToBan)
-                            }
-                        }
-                    }
-
-                    showTicketDialog = true
-                    
-                    // Immediate content clearing
-                    val clearIntent = Intent("com.maxai.jarvis.CLEAR_CONTENT").apply {
-                        setPackage(context.packageName)
-                    }
-                    context.sendBroadcast(clearIntent)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = description.isNotBlank()
-            ) {
-                Text("Submit Report")
-            }
-
-            // 6. Disclaimer
-            Text(
-                text = "AI can make mistakes. Please verify important information. Report any harmful content to help us improve.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Light
-            )
         }
-    }
-
-    if (showTicketDialog) {
-        AlertDialog(
-            onDismissRequest = { showTicketDialog = false },
-            confirmButton = {
-                TextButton(onClick = { 
-                    showTicketDialog = false
-                    onBack()
-                }) {
-                    Text("OK")
-                }
-            },
-            title = { Text("Report Submitted") },
-            text = { 
-                Text("Your issue has been logged. Ticket ID: $ticketId\n\nWe have received your report. Our team will review this AI content within 24 hours.") 
-            }
-        )
     }
 }

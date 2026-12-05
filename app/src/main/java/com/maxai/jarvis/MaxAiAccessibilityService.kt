@@ -442,6 +442,21 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                 true
             }
             "OPEN_APP" -> openApp(resolvedAction.target ?: "")
+            "CALENDAR" -> {
+                val title = resolvedAction.title ?: resolvedAction.target ?: "Event"
+                val calIntent = Intent(Intent.ACTION_INSERT).apply {
+                    data = android.provider.CalendarContract.Events.CONTENT_URI
+                    putExtra(android.provider.CalendarContract.Events.TITLE, title)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val launched = runCatching { startActivity(calIntent) }.isSuccess
+                if (launched) {
+                    speak("Opening calendar for $title.")
+                } else {
+                    speak("Unable to open calendar app.")
+                }
+                launched
+            }
             "ALARM" -> {
                 val time = resolvedAction.time ?: ""
                 val label = resolvedAction.target

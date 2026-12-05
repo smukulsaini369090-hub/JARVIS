@@ -176,8 +176,6 @@ class MainActivity : FragmentActivity() {
                 }
             }
             val launchState by launchStateFlow.collectAsState(initial = null)
-            val isAgreed = launchState?.first
-            val isLoggedIn = launchState?.second
             val savedEmail = launchState?.third
             val useDynamicColor by preferenceManager.isDynamicColorEnabled.collectAsState(initial = false)
             val rawThemeMode by preferenceManager.themeMode.collectAsState(initial = MaxThemeMode.SYSTEM.storageValue)
@@ -201,15 +199,11 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            val appState by remember {
-                derivedStateOf {
-                    when {
-                        launchState == null -> "Loading"
-                        isAgreed == false -> "Disclosure"
-                        isLoggedIn == false -> "Auth"
-                        else -> "Main"
-                    }
-                }
+            val appState = when {
+                launchState == null -> "Loading"
+                !launchState!!.first -> "Disclosure"
+                !launchState!!.second -> "Auth"
+                else -> "Main"
             }
 
             MAXAITheme(
@@ -495,6 +489,22 @@ fun MainContent(
         }
     }
 
+    fun launchTeachingFlow() {
+        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+        val isEnabled = ServiceUtils.isAccessibilityServiceEnabled(context)
+        if (!isEnabled) {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }.onFailure { Timber.w(it, "Unable to open Accessibility Settings") }
+        } else {
+            val intent = Intent("com.maxai.jarvis.START_TEACHING").apply {
+                setPackage(context.packageName)
+                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            }
+            context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
+        }
+    }
+
     NavDisplay(
         backStack = backStack,
         onBack = { popBack() },
@@ -535,7 +545,14 @@ fun MainContent(
                         onNavigateToProfile = { navigateSingleTop(Route.Profile) },
                         onNavigateToHelp = { navigateSingleTop(Route.Help) },
                         onNavigateToPrivacy = { navigateSingleTop(Route.PrivacyPolicy) },
-                        onNavigateToTerms = { navigateSingleTop(Route.TermsOfService) }
+                        onNavigateToTerms = { navigateSingleTop(Route.TermsOfService) },
+                        geminiKeyManager = geminiKeyManager,
+                        promptRegistry = promptRegistry,
+                        onSelectCommandForChat = { commandPrompt ->
+                            pendingChatDraft = commandPrompt
+                            bringChatToFront()
+                        },
+                        onCreateCustomCommand = { launchTeachingFlow() }
                     )
                 }
                 is Route.KnowledgeBase -> {
@@ -564,21 +581,7 @@ fun MainContent(
                             pendingChatDraft = commandPrompt
                             bringChatToFront()
                         },
-                        onCreateCustomCommand = {
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val isEnabled = ServiceUtils.isAccessibilityServiceEnabled(context)
-                            if (!isEnabled) {
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                }.onFailure { Timber.w(it, "Unable to open Accessibility Settings") }
-                            } else {
-                                val intent = Intent("com.maxai.jarvis.START_TEACHING").apply {
-                                    setPackage(context.packageName)
-                                    addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-                                }
-                                context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
-                            }
-                        }
+                        onCreateCustomCommand = { launchTeachingFlow() }
                     )
                 }
                 is Route.Help -> {
@@ -590,7 +593,8 @@ fun MainContent(
                 is Route.ReportIssue -> {
                     ReportIssueScreen(
                         onBack = { popBack() },
-                        preferenceManager = preferenceManager
+                        preferenceManager = preferenceManager,
+                        keyManager = geminiKeyManager
                     )
                 }
                 is Route.Profile -> {

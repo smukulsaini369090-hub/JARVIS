@@ -9,12 +9,15 @@ import com.maxai.jarvis.ContactManager
 import android.content.Context
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import timber.log.Timber
 import javax.inject.Inject
 
 @HiltViewModel
@@ -33,7 +36,11 @@ class KnowledgeBaseViewModel @Inject constructor(
 
     private fun loadFrequentContacts() {
         viewModelScope.launch {
-            _frequentContacts.value = ContactManager.getFrequentContacts(context)
+            _frequentContacts.value = withContext(Dispatchers.IO) {
+                runCatching { ContactManager.getFrequentContacts(context) }
+                    .onFailure { Timber.w(it, "Unable to load frequent contacts") }
+                    .getOrDefault(emptyList())
+            }
         }
     }
 
@@ -47,14 +54,11 @@ class KnowledgeBaseViewModel @Inject constructor(
     }
 
     fun addKnowledge(category: String, content: String) {
+        val cleanCategory = category.trim().ifEmpty { "General" }
+        val cleanContent = content.trim()
+        if (cleanContent.isEmpty()) return
         viewModelScope.launch {
-            knowledgeDao.insertKnowledge(Knowledge(category = category, content = content))
-        }
-    }
-
-    fun updatePersonalDetails(name: String, email: String, address: String) {
-        viewModelScope.launch {
-            preferenceManager.updatePersonalDetails(name = name, email = email, address = address)
+            knowledgeDao.insertKnowledge(Knowledge(category = cleanCategory, content = cleanContent))
         }
     }
 }

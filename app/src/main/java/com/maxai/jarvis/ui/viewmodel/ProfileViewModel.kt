@@ -53,7 +53,7 @@ class ProfileViewModel @Inject constructor(
             email = email ?: "",
             address = address ?: "Not set",
             imageUri = imageUri,
-            systemTier = "Institutional Grade",
+            systemTier = "Android ${android.os.Build.VERSION.RELEASE} • SDK ${android.os.Build.VERSION.SDK_INT}",
             recentActions = actions.take(6)
         )
     }.stateIn(

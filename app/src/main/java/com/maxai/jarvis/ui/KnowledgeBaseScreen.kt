@@ -1,28 +1,80 @@
 package com.maxai.jarvis.ui
 
-import android.content.Context
-import android.content.ContextWrapper
-import androidx.compose.animation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.maxai.jarvis.data.model.Knowledge
+import com.maxai.jarvis.ui.theme.MaxRadii
+import com.maxai.jarvis.ui.theme.MaxSpacing
+import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.VisualVibe
+import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 import com.maxai.jarvis.ui.viewmodel.KnowledgeBaseViewModel
+import com.maxai.jarvis.util.ActivityUtils
 import com.maxai.jarvis.util.BiometricAuthManager
 import kotlinx.coroutines.launch
 
@@ -32,342 +84,388 @@ fun KnowledgeBaseScreen(
     onBack: () -> Unit,
     viewModel: KnowledgeBaseViewModel = hiltViewModel()
 ) {
-    val context = LocalContext.current
-    val activity = com.maxai.jarvis.util.ActivityUtils.findActivity(context)
-    val coroutineScope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
-
     val knowledgeList by viewModel.knowledgeList.collectAsState()
     val frequentContacts by viewModel.frequentContacts.collectAsState()
-    val userName by viewModel.preferenceManager.userName.collectAsState(initial = "")
-    val userEmail by viewModel.preferenceManager.userEmail.collectAsState(initial = "")
-    val userAddress by viewModel.preferenceManager.userAddress.collectAsState(initial = "")
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val colors = MaxTheme.colors
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    var isUnlocked by remember { mutableStateOf(false) }
-    var showPersonalDetails by remember { mutableStateOf(false) }
+    var isPrivateUnlocked by rememberSaveable { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var newFactCategory by rememberSaveable { mutableStateOf("General") }
+    var newFactContent by rememberSaveable { mutableStateOf("") }
+
+    val cardShape = RoundedCornerShape(MaxRadii.card)
+
+    fun unlockPrivateVault() {
+        val fragmentActivity = ActivityUtils.findActivity(context)
+        if (fragmentActivity == null) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Biometric authentication is unavailable in this host window")
+            }
+            return
+        }
+        BiometricAuthManager.showBiometricPrompt(
+            activity = fragmentActivity,
+            title = "Unlock Personal Vault",
+            subtitle = "Authenticate to view private memories",
+            onSuccess = { isPrivateUnlocked = true },
+            onError = { err: String ->
+                coroutineScope.launch { snackbarHostState.showSnackbar(err) }
+            }
+        )
+    }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Memory & Knowledge", fontWeight = FontWeight.Black) },
+                title = {
+                    Text(
+                        text = "Personal Knowledge Base",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Navigate back",
+                            tint = colors.textPrimary
+                        )
                     }
                 },
                 actions = {
-                    if (!isUnlocked) {
-                        IconButton(onClick = {
-                            android.widget.Toast.makeText(context, "Lock clicked", android.widget.Toast.LENGTH_SHORT).show()
-                            if (activity != null) {
-                                val available = BiometricAuthManager.isBiometricAvailable(activity)
-                                if (available) {
-                                    BiometricAuthManager.showBiometricPrompt(
-                                        activity = activity,
-                                        onSuccess = { isUnlocked = true },
-                                        onError = { error ->
-                                            coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(error)
-                                            }
-                                        }
-                                    )
-                                } else {
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("Biometric lock not configured on this device.")
-                                    }
+                    IconButton(
+                        onClick = {
+                            if (isPrivateUnlocked) {
+                                isPrivateUnlocked = false
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Private vault locked")
                                 }
                             } else {
-                                android.widget.Toast.makeText(context, "System Error: Activity not found", android.widget.Toast.LENGTH_SHORT).show()
+                                unlockPrivateVault()
                             }
-                        }) {
-                            Icon(Icons.Rounded.Lock, contentDescription = "Unlock Vault", tint = MaterialTheme.colorScheme.primary)
-                        }
-                    } else {
-                        Icon(Icons.Rounded.LockOpen, contentDescription = "Vault Unlocked", tint = Color(0xFF10B981), modifier = Modifier.padding(end = 12.dp))
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Header: Vault Status
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isUnlocked) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.2f) 
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                    ),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        },
+                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
                     ) {
                         Icon(
-                            if (isUnlocked) Icons.Rounded.VerifiedUser else Icons.Rounded.GppMaybe,
-                            contentDescription = null,
-                            tint = if (isUnlocked) Color(0xFF10B981) else MaterialTheme.colorScheme.primary
+                            imageVector = if (isPrivateUnlocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                            contentDescription = if (isPrivateUnlocked) "Lock private vault" else "Unlock private vault",
+                            tint = if (isPrivateUnlocked) colors.success else colors.accentText
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                if (isUnlocked) "The Vault is Open" else "Memory Vault Locked",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                if (isUnlocked) "You can now view and edit sensitive information." 
-                                else "Biometric authentication required to manage personal memory.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
-                }
-            }
-
-            // Section: Personal Identity
-            item {
-                Text(
-                    "Personal Identity",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    titleContentColor = colors.textPrimary
                 )
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { showAddDialog = true },
+                modifier = Modifier.navigationBarsPadding(),
+                containerColor = colors.accent,
+                contentColor = colors.onAccent
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "Add memory fact")
             }
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            VisualVibe.LiquidBackground()
 
-            item {
-                IdentityCard(
-                    isUnlocked = isUnlocked,
-                    name = userName ?: "Not set",
-                    email = userEmail ?: "Not set",
-                    address = userAddress ?: "Not set",
-                    onEdit = { showPersonalDetails = true }
-                )
-            }
-
-            // Section: Frequent Contacts
-            if (frequentContacts.isNotEmpty()) {
-                item {
-                    Text(
-                        "Frequent Contacts",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.05f))
-                    ) {
-                        Column(Modifier.padding(8.dp)) {
-                            frequentContacts.forEach { contact ->
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(
+                    start = MaxSpacing.screenHorizontal,
+                    end = MaxSpacing.screenHorizontal,
+                    top = MaxSpacing.md,
+                    bottom = MaxSpacing.xxxl * 2
+                ),
+                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (frequentContacts.isNotEmpty()) {
+                    item(key = "kb_contacts_header") {
+                        Text(
+                            text = "Quick Contacts",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.accentText,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .widthIn(max = MaxSpacing.readingMaxWidth)
+                                .fillMaxWidth()
+                        )
+                    }
+                    item(key = "kb_contacts_strip") {
+                        Row(
+                            modifier = Modifier
+                                .widthIn(max = MaxSpacing.readingMaxWidth)
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                        ) {
+                            frequentContacts.take(8).forEach { contact ->
+                                Surface(
+                                    shape = RoundedCornerShape(MaxRadii.pill),
+                                    color = colors.surfaceRaised,
+                                    border = BorderStroke(1.dp, colors.borderHairline)
                                 ) {
-                                    Icon(Icons.Rounded.ContactPhone, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
-                                    Spacer(Modifier.width(16.dp))
-                                    Column {
-                                        Text(contact.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                                        Text(if (isUnlocked) contact.number else "••••••••", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                                if (contact != frequentContacts.last()) {
-                                    HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.05f))
+                                    Text(
+                                        text = "${contact.name} (${contact.typeLabel})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.textPrimary,
+                                        modifier = Modifier.padding(horizontal = MaxSpacing.md, vertical = MaxSpacing.sm)
+                                    )
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // Section: Learned Facts & Clipboard
-            item {
-                Text(
-                    "Knowledge Base",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            if (knowledgeList.isEmpty()) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text("MAX AI hasn't learned anything yet.", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                    }
-                }
-            } else {
-                items(knowledgeList) { item ->
-                    KnowledgeItemCard(
-                        item = item,
-                        isUnlocked = isUnlocked,
-                        onDelete = { viewModel.deleteKnowledge(item) }
+                item(key = "kb_memories_header") {
+                    Text(
+                        text = "Stored Facts & Preferences",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.accentText,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .widthIn(max = MaxSpacing.readingMaxWidth)
+                            .fillMaxWidth()
                     )
+                }
+
+                if (knowledgeList.isEmpty()) {
+                    item(key = "kb_empty") {
+                        Surface(
+                            modifier = Modifier
+                                .widthIn(max = MaxSpacing.readingMaxWidth)
+                                .fillMaxWidth()
+                                .adaptiveGlass(shape = cardShape),
+                            shape = cardShape,
+                            color = Color.Transparent
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(MaxSpacing.xxl),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Psychology,
+                                    contentDescription = null,
+                                    tint = colors.accentText,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                                Text(
+                                    text = "No saved facts yet",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "Add facts you want MAX AI to remember across chats, or mark sensitive notes as Private to lock them behind biometrics.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary
+                                )
+                                OutlinedButton(
+                                    onClick = { showAddDialog = true },
+                                    modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                    shape = RoundedCornerShape(MaxRadii.control),
+                                    border = BorderStroke(1.dp, colors.borderStrong)
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.accentText)
+                                    Spacer(Modifier.width(MaxSpacing.xs))
+                                    Text("Add First Fact", color = colors.accentText)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    items(
+                        items = knowledgeList,
+                        key = { item -> item.id },
+                        contentType = { "knowledge_item" }
+                    ) { item ->
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = MaxSpacing.readingMaxWidth)
+                                .fillMaxWidth()
+                        ) {
+                            KnowledgeFactCard(
+                                item = item,
+                                isPrivateUnlocked = isPrivateUnlocked,
+                                onUnlockRequest = { unlockPrivateVault() },
+                                onDelete = { viewModel.deleteKnowledge(item) }
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
-    if (showPersonalDetails) {
-        PersonalDetailsEditDialog(
-            currentName = userName ?: "",
-            currentEmail = userEmail ?: "",
-            currentAddress = userAddress ?: "",
-            onDismiss = { showPersonalDetails = false },
-            onSave = { n, e, a ->
-                viewModel.updatePersonalDetails(n, e, a)
-                showPersonalDetails = false
+    if (showAddDialog) {
+        val categories = listOf("General", "Preferences", "Contacts", "Private")
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            containerColor = colors.surfaceElevated,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            shape = RoundedCornerShape(MaxRadii.card),
+            title = { Text("Add Knowledge Fact", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                    ) {
+                        categories.forEach { cat ->
+                            FilterChip(
+                                selected = newFactCategory == cat,
+                                onClick = { newFactCategory = cat },
+                                label = { Text(cat) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = colors.accentSubtle,
+                                    selectedLabelColor = colors.onAccentSubtle
+                                )
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newFactContent,
+                        onValueChange = { newFactContent = it },
+                        label = { Text("Fact or preference") },
+                        placeholder = { Text("e.g., My favorite playlist is Acoustic Focus") },
+                        minLines = 2,
+                        maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = colors.borderStrong,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.addKnowledge(newFactCategory, newFactContent)
+                        newFactContent = ""
+                        showAddDialog = false
+                    },
+                    enabled = newFactContent.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent
+                    )
+                ) {
+                    Text("Save Fact")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
             }
         )
     }
 }
 
 @Composable
-fun IdentityCard(
-    isUnlocked: Boolean,
-    name: String,
-    email: String,
-    address: String,
-    onEdit: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            IdentityRow(Icons.Rounded.Badge, "Name", if (isUnlocked) name else "••••••••")
-            HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
-            IdentityRow(Icons.Rounded.AlternateEmail, "Email", if (isUnlocked) email else "••••••••")
-            HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
-            IdentityRow(Icons.Rounded.HomeWork, "Address", if (isUnlocked) address else "••••••••")
-            
-            if (isUnlocked) {
-                Spacer(Modifier.height(16.dp))
-                TextButton(
-                    onClick = onEdit,
-                    modifier = Modifier.align(Alignment.End),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
-                ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Update Details")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun IdentityRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(12.dp))
-        Column {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            Text(value, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-        }
-    }
-}
-
-@Composable
-fun KnowledgeItemCard(
+private fun KnowledgeFactCard(
     item: Knowledge,
-    isUnlocked: Boolean,
+    isPrivateUnlocked: Boolean,
+    onUnlockRequest: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val isSensitive = item.category == "CLIPBOARD" || item.content.length < 50 // Heuristic for keys/codes
-    
+    val colors = MaxTheme.colors
+    val cardShape = RoundedCornerShape(MaxRadii.card)
+    val isPrivate = item.category.equals("Private", ignoreCase = true)
+    val isMasked = isPrivate && !isPrivateUnlocked
+
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
+        modifier = Modifier
+            .fillMaxWidth()
+            .adaptiveGlass(shape = cardShape),
+        shape = cardShape,
+        color = Color.Transparent
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(MaxSpacing.lg),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                when (item.category) {
-                    "CLIPBOARD" -> Icons.Rounded.ContentPaste
-                    "FACT" -> Icons.Rounded.AutoAwesome
-                    else -> Icons.Rounded.Psychology
-                },
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = item.category,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = if (isSensitive && !isUnlocked) "Content Encrypted • Use Lock to View" else item.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isSensitive && !isUnlocked) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(item.timestamp)),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-            if (isUnlocked) {
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)) {
+                Surface(
+                    shape = RoundedCornerShape(MaxRadii.inner),
+                    color = if (isPrivate) colors.warningContainer else colors.accentSubtle
+                ) {
+                    Text(
+                        text = item.category.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isPrivate) colors.onWarningContainer else colors.onAccentSubtle,
+                        modifier = Modifier.padding(horizontal = MaxSpacing.sm, vertical = 2.dp)
+                    )
                 }
+
+                if (isMasked) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            tint = colors.warningText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(MaxSpacing.xs))
+                        Text(
+                            text = "Private memory locked • Tap lock to view",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.warningText
+                        )
+                    }
+                    TextButton(
+                        onClick = onUnlockRequest,
+                        modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                    ) {
+                        Text("Unlock with Biometrics", color = colors.accentText)
+                    }
+                } else {
+                    Text(
+                        text = item.content,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.textPrimary
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(MaxSpacing.sm))
+
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(MaxSpacing.touchTargetMin)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = "Delete ${item.category} memory",
+                    tint = colors.dangerText
+                )
             }
         }
     }
-}
-
-@Composable
-fun PersonalDetailsEditDialog(
-    currentName: String,
-    currentEmail: String,
-    currentAddress: String,
-    onDismiss: () -> Unit,
-    onSave: (String, String, String) -> Unit
-) {
-    var name by remember { mutableStateOf(currentName) }
-    var email by remember { mutableStateOf(currentEmail) }
-    var address by remember { mutableStateOf(currentAddress) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Update Identity", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name") })
-                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") })
-                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, minLines = 2)
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(name, email, address) }) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
 }

@@ -5,9 +5,14 @@ import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -19,6 +24,7 @@ class PreferenceManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val securePrefs: SharedPreferences
 ) {
+    private val secureRevision = MutableStateFlow(0)
 
     companion object {
         private val DISCLOSURE_AGREED = booleanPreferencesKey("disclosure_agreed")
@@ -96,11 +102,19 @@ class PreferenceManager @Inject constructor(
     val userEmail: Flow<String?> = context.dataStore.data
         .map { preferences -> preferences[USER_EMAIL] }
 
-    // Sensitive data from EncryptedSharedPreferences
-    val userName: Flow<String?> = context.dataStore.data.map { securePrefs.getString(KEY_USER_NAME, null) }
-    val userAddress: Flow<String?> = context.dataStore.data.map { securePrefs.getString(KEY_USER_ADDRESS, null) }
-    val userImageUri: Flow<String?> = context.dataStore.data.map { securePrefs.getString(KEY_USER_IMAGE_URI, null) }
-    val savedPassword: Flow<String?> = context.dataStore.data.map { securePrefs.getString(KEY_USER_PASSWORD, null) }
+    // Sensitive data from EncryptedSharedPreferences synchronized with reactive revision counter
+    val userName: Flow<String?> = combine(context.dataStore.data, secureRevision) { _, _ ->
+        securePrefs.getString(KEY_USER_NAME, null)
+    }
+    val userAddress: Flow<String?> = combine(context.dataStore.data, secureRevision) { _, _ ->
+        securePrefs.getString(KEY_USER_ADDRESS, null)
+    }
+    val userImageUri: Flow<String?> = combine(context.dataStore.data, secureRevision) { _, _ ->
+        securePrefs.getString(KEY_USER_IMAGE_URI, null)
+    }
+    val savedPassword: Flow<String?> = combine(context.dataStore.data, secureRevision) { _, _ ->
+        securePrefs.getString(KEY_USER_PASSWORD, null)
+    }
 
     suspend fun setDisclosureAgreed(agreed: Boolean) {
         context.dataStore.edit { preferences ->
@@ -109,35 +123,46 @@ class PreferenceManager @Inject constructor(
     }
 
     suspend fun signupUser(name: String, email: String, pass: String, address: String? = null) {
+        withContext(Dispatchers.IO) {
+            securePrefs.edit().apply {
+                putString(KEY_USER_NAME, name)
+                putString(KEY_USER_PASSWORD, pass)
+                address?.let { putString(KEY_USER_ADDRESS, it) }
+                commit()
+            }
+        }
+        secureRevision.update { it + 1 }
         context.dataStore.edit { preferences ->
             preferences[USER_EMAIL] = email
             preferences[IS_LOGGED_IN] = true
         }
-        securePrefs.edit().apply {
-            putString(KEY_USER_NAME, name)
-            putString(KEY_USER_PASSWORD, pass)
-            address?.let { putString(KEY_USER_ADDRESS, it) }
-            apply()
-        }
     }
 
     suspend fun updatePersonalDetails(name: String? = null, email: String? = null, address: String? = null) {
-        context.dataStore.edit { preferences ->
-            email?.let { preferences[USER_EMAIL] = it }
+        withContext(Dispatchers.IO) {
+            securePrefs.edit().apply {
+                name?.let { putString(KEY_USER_NAME, it) }
+                address?.let { putString(KEY_USER_ADDRESS, it) }
+                commit()
+            }
         }
-        securePrefs.edit().apply {
-            name?.let { putString(KEY_USER_NAME, it) }
-            address?.let { putString(KEY_USER_ADDRESS, it) }
-            apply()
+        secureRevision.update { it + 1 }
+        if (email != null) {
+            context.dataStore.edit { preferences ->
+                preferences[USER_EMAIL] = email
+            }
         }
     }
 
     suspend fun updateProfileImage(uri: String?) {
-        securePrefs.edit().apply {
-            if (uri != null) putString(KEY_USER_IMAGE_URI, uri)
-            else remove(KEY_USER_IMAGE_URI)
-            apply()
+        withContext(Dispatchers.IO) {
+            securePrefs.edit().apply {
+                if (uri != null) putString(KEY_USER_IMAGE_URI, uri)
+                else remove(KEY_USER_IMAGE_URI)
+                commit()
+            }
         }
+        secureRevision.update { it + 1 }
     }
 
     suspend fun setLoggedIn(loggedIn: Boolean) {
@@ -147,19 +172,25 @@ class PreferenceManager @Inject constructor(
     }
 
     suspend fun setActiveUser(email: String, name: String? = null) {
+        if (name != null) {
+            withContext(Dispatchers.IO) {
+                securePrefs.edit().putString(KEY_USER_NAME, name).commit()
+            }
+            secureRevision.update { it + 1 }
+        }
         context.dataStore.edit { preferences ->
             preferences[USER_EMAIL] = email
             preferences[IS_LOGGED_IN] = true
         }
-        name?.let {
-            securePrefs.edit().putString(KEY_USER_NAME, it).apply()
-        }
     }
 
     suspend fun clearAllData() {
+        withContext(Dispatchers.IO) {
+            securePrefs.edit().clear().commit()
+        }
+        secureRevision.update { it + 1 }
         context.dataStore.edit { preferences ->
             preferences.clear()
         }
-        securePrefs.edit().clear().commit()
     }
 }

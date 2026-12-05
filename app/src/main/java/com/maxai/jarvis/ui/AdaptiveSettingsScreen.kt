@@ -75,15 +75,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
-import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
+import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
+import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
+import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,9 +107,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.HasDefaultViewModelProviderFactory
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import coil.compose.AsyncImage
 import com.maxai.jarvis.BuildConfig
 import com.maxai.jarvis.ui.theme.MaxRadii
@@ -134,11 +145,42 @@ fun AdaptiveSettingsScreen(
     onNavigateToHelp: () -> Unit,
     onNavigateToPrivacy: () -> Unit = {},
     onNavigateToTerms: () -> Unit = {},
+    geminiKeyManager: com.maxai.jarvis.data.security.GeminiKeyManager? = null,
+    promptRegistry: com.maxai.jarvis.util.SystemPromptRegistry? = null,
+    onSelectCommandForChat: (String) -> Unit = { onNavigateToChat() },
+    onCreateCustomCommand: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val navigator = rememberListDetailPaneScaffoldNavigator<String>()
+    val coroutineScope = rememberCoroutineScope()
     val status by viewModel.status.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isDualPane = navigator.scaffoldDirective.maxHorizontalPartitions > 1
+    val saveableStateHolder = rememberSaveableStateHolder()
+    val parentViewModelStoreOwner = LocalViewModelStoreOwner.current
+    val paneViewModelStores = remember { mutableMapOf<String, ViewModelStore>() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            paneViewModelStores.values.forEach { it.clear() }
+            paneViewModelStores.clear()
+        }
+    }
+
+    fun openDetailOrNavigate(detailKey: String, compactNavigate: () -> Unit) {
+        if (isDualPane) {
+            if (navigator.currentDestination?.contentKey == detailKey) {
+                return
+            }
+            paneViewModelStores.remove(detailKey)?.clear()
+            saveableStateHolder.removeState(detailKey)
+            coroutineScope.launch {
+                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, detailKey)
+            }
+        } else {
+            compactNavigate()
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -150,29 +192,114 @@ fun AdaptiveSettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    ListDetailPaneScaffold(
-        directive = navigator.scaffoldDirective,
-        value = navigator.scaffoldValue,
+    NavigableListDetailPaneScaffold(
+        navigator = navigator,
+        defaultBackBehavior = BackNavigationBehavior.PopUntilContentChange,
         listPane = {
-            SettingsListPane(
-                status = status,
-                settingsViewModel = viewModel,
-                onNavigateToChat = onNavigateToChat,
-                onNavigateToLibrary = onNavigateToLibrary,
-                onNavigateToGemini = onNavigateToGemini,
-                onNavigateToKnowledgeBase = onNavigateToKnowledgeBase,
-                onNavigateToSuggestions = onNavigateToSuggestions,
-                onNavigateToProfile = onNavigateToProfile,
-                onNavigateToHelp = onNavigateToHelp,
-                onNavigateToPrivacy = onNavigateToPrivacy,
-                onNavigateToTerms = onNavigateToTerms
-            )
+            AnimatedPane {
+                SettingsListPane(
+                    status = status,
+                    settingsViewModel = viewModel,
+                    onNavigateToChat = onNavigateToChat,
+                    onNavigateToLibrary = { openDetailOrNavigate("library", onNavigateToLibrary) },
+                    onNavigateToGemini = { openDetailOrNavigate("gemini", onNavigateToGemini) },
+                    onNavigateToKnowledgeBase = { openDetailOrNavigate("knowledge", onNavigateToKnowledgeBase) },
+                    onNavigateToSuggestions = { openDetailOrNavigate("suggestions", onNavigateToSuggestions) },
+                    onNavigateToProfile = { openDetailOrNavigate("profile", onNavigateToProfile) },
+                    onNavigateToHelp = { openDetailOrNavigate("help", onNavigateToHelp) },
+                    onNavigateToPrivacy = { openDetailOrNavigate("privacy", onNavigateToPrivacy) },
+                    onNavigateToTerms = { openDetailOrNavigate("terms", onNavigateToTerms) }
+                )
+            }
         },
         detailPane = {
-            WelcomeDetailPane(
-                status = status,
-                onOpenChat = onNavigateToChat
-            )
+            AnimatedPane {
+                val activePaneKey = navigator.currentDestination?.contentKey ?: "welcome"
+                val navigateBackToWelcome: () -> Unit = {
+                    coroutineScope.launch {
+                        navigator.navigateBack(BackNavigationBehavior.PopUntilContentChange)
+                    }
+                }
+                val scopedOwner = remember(activePaneKey, parentViewModelStoreOwner) {
+                    val store = paneViewModelStores.getOrPut(activePaneKey) { ViewModelStore() }
+                    object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+                        override val viewModelStore: ViewModelStore = store
+                        override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+                            get() = (parentViewModelStoreOwner as? HasDefaultViewModelProviderFactory)
+                                ?.defaultViewModelProviderFactory
+                                ?: ViewModelProvider.NewInstanceFactory()
+                        override val defaultViewModelCreationExtras: CreationExtras
+                            get() = (parentViewModelStoreOwner as? HasDefaultViewModelProviderFactory)
+                                ?.defaultViewModelCreationExtras
+                                ?: CreationExtras.Empty
+                    }
+                }
+                CompositionLocalProvider(LocalViewModelStoreOwner provides scopedOwner) {
+                    saveableStateHolder.SaveableStateProvider(activePaneKey) {
+                        when (activePaneKey) {
+                            "library" -> CommandsLibraryScreen(
+                                onBack = navigateBackToWelcome,
+                                onCommandSelected = onSelectCommandForChat,
+                                onCreateCustomCommand = onCreateCustomCommand
+                            )
+                            "gemini" -> if (geminiKeyManager != null) {
+                                GeminiSetupScreen(
+                                    keyManager = geminiKeyManager,
+                                    onBack = navigateBackToWelcome,
+                                    onNavigateToEval = {
+                                        coroutineScope.launch {
+                                            navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, "eval")
+                                        }
+                                    }
+                                )
+                            } else {
+                                WelcomeDetailPane(status = status, onOpenChat = onNavigateToChat)
+                            }
+                            "eval" -> if (promptRegistry != null) {
+                                EvalDashboardScreen(
+                                    promptRegistry = promptRegistry,
+                                    onBack = navigateBackToWelcome
+                                )
+                            } else {
+                                WelcomeDetailPane(status = status, onOpenChat = onNavigateToChat)
+                            }
+                            "knowledge" -> KnowledgeBaseScreen(onBack = navigateBackToWelcome)
+                            "suggestions" -> SuggestionScreen(onBack = navigateBackToWelcome)
+                            "profile" -> ProfileScreen(
+                                onBack = navigateBackToWelcome,
+                                onNavigateToPersonalDetails = {
+                                    coroutineScope.launch {
+                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, "personal_details")
+                                    }
+                                }
+                            )
+                            "personal_details" -> PersonalDetailsScreen(
+                                onBack = navigateBackToWelcome,
+                                preferenceManager = viewModel.preferenceManager
+                            )
+                            "help" -> HelpScreen(
+                                onBack = navigateBackToWelcome,
+                                onNavigateToReport = {
+                                    coroutineScope.launch {
+                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, "report")
+                                    }
+                                }
+                            )
+                            "report" -> ReportIssueScreen(
+                                onBack = navigateBackToWelcome,
+                                preferenceManager = viewModel.preferenceManager,
+                                keyManager = geminiKeyManager
+                            )
+                            "privacy" -> PrivacyPolicyScreen(onBack = navigateBackToWelcome)
+                            "terms" -> TermsOfServiceScreen(onBack = navigateBackToWelcome)
+                            else -> WelcomeDetailPane(
+                                status = status,
+                                onOpenChat = onNavigateToChat
+                            )
+                        }
+                    }
+                }
+            }
         }
     )
 }
@@ -1050,14 +1177,13 @@ fun WelcomeDetailPane(
 ) {
     val colors = MaxTheme.colors
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeDrawingPadding(),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
         VisualVibe.LiquidBackground()
         Surface(
             modifier = Modifier
+                .safeDrawingPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(MaxSpacing.xxl)
                 .widthIn(max = MaxSpacing.readingMaxWidth)

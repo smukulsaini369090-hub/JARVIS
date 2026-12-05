@@ -25,6 +25,7 @@ object ConversationManager {
     private val adapter = moshi.adapter<List<ConversationTurn>>(listType)
 
     fun record(prompt: String, action: AiAction?, context: Context? = null) {
+        LastActionRegistry.record(prompt, action)
         val snapshot = synchronized(lock) {
             if (history.size >= MAX_HISTORY) {
                 history.removeAt(0)

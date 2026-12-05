@@ -269,15 +269,20 @@ class VoiceAssistantController @Inject constructor(
     }
 
     fun interruptActiveCommand() {
-        activeCommandJob?.cancel()
+        val jobToCancel = activeCommandJob
         activeCommandJob = null
         isProcessingCommand = false
+        jobToCancel?.cancel()
     }
 
     fun startSession() {
+        if (isSessionActive) {
+            Timber.d("VoiceAssistantController: startSession ignored - session already active.")
+            return
+        }
+        isSessionActive = true
         serviceScope.launch {
             Timber.d("VoiceAssistantController: Starting Session")
-            isSessionActive = true
             val attachedService = accessibilityServiceReference
             val canAttachOverlay = attachedService != null || Settings.canDrawOverlays(context)
 
@@ -383,7 +388,9 @@ class VoiceAssistantController @Inject constructor(
     private fun stopInAppSession() {
         isSessionActive = false
         startedFromInAppUi = false
+        interruptActiveCommand()
         isProcessingCommand = false
+        speechRepository.stopSpeaking()
         speechRepository.cancelListening()
         _status.value = MaxAiStatus.Idle
         overlayManager?.hide()
@@ -502,9 +509,12 @@ class VoiceAssistantController @Inject constructor(
             Timber.w("VoiceAssistantController: processCommand ignored - Session not active.")
             return
         }
+        if (isProcessingCommand) {
+            Timber.d("VoiceAssistantController: processCommand ignored - already processing a command.")
+            return
+        }
+        isProcessingCommand = true
         activeCommandJob = serviceScope.launch {
-            if (isProcessingCommand) return@launch
-            isProcessingCommand = true
             
             val cleanCommand = command.trim()
                 .replace(Regex("^max ai\\s+", RegexOption.IGNORE_CASE), "")
@@ -583,11 +593,11 @@ class VoiceAssistantController @Inject constructor(
                 accessibilityServiceReference?.handleTeachingFailure(processedCommand)
             } finally {
                 Timber.d("VoiceAssistantController: Command processing finished.")
-                isProcessingCommand = false
-                if (_status.value !is MaxAiStatus.Listening && _status.value !is MaxAiStatus.Dictating) {
-                    _status.value = MaxAiStatus.Idle
-                }
                 if (activeCommandJob === coroutineContext[Job]) {
+                    isProcessingCommand = false
+                    if (_status.value !is MaxAiStatus.Listening && _status.value !is MaxAiStatus.Dictating) {
+                        _status.value = MaxAiStatus.Idle
+                    }
                     activeCommandJob = null
                     autoResumeListening(delayBeforeStartMs = 500L)
                 }
@@ -598,8 +608,29 @@ class VoiceAssistantController @Inject constructor(
     private suspend fun executeActionOutcome(
         action: AiAction
     ): com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome {
+        val localSystemTargets = setOf("flashlight", "volume", "battery")
         val isA11yRequired = when (action.type) {
-            "MESSAGING", "AUTOMATION", "OPEN_APP", "SEARCH", "VISION", "MEDIA", "CALENDAR" -> true
+            "MESSAGING",
+            "AUTOMATION",
+            "OPEN_APP",
+            "SEARCH",
+            "VISION",
+            "MEDIA",
+            "CALENDAR",
+            "CALL",
+            "SEMANTIC_CLICK",
+            "NAVIGATION",
+            "EXTRACT_DATA",
+            "AUTO_SCROLL",
+            "DICTATION",
+            "ALARM",
+            "TIMER",
+            "STOPWATCH",
+            "NOTE",
+            "TRANSLATION",
+            "CALCULATION",
+            "ROUTINE" -> true
+            "SYSTEM_CONTROL" -> action.target !in localSystemTargets
             else -> false
         }
 
@@ -608,8 +639,9 @@ class VoiceAssistantController @Inject constructor(
             return com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.FAILED
         }
 
-        return if (accessibilityServiceReference != null && isA11yRequired) {
-            accessibilityServiceReference!!.executeAiAction(action)
+        val attachedService = accessibilityServiceReference
+        return if (attachedService != null && (isA11yRequired || action.type == "SYSTEM_CONTROL")) {
+            attachedService.executeAiAction(action)
         } else {
             val ok = when (action.type) {
                 "SYSTEM_CONTROL" -> {

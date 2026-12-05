@@ -1,26 +1,70 @@
 package com.maxai.jarvis.ui
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Message
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
-import com.maxai.jarvis.R
+import androidx.compose.ui.unit.dp
 import com.maxai.jarvis.ui.theme.MAXAITheme
+import com.maxai.jarvis.ui.theme.MaxRadii
+import com.maxai.jarvis.ui.theme.MaxSpacing
+import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.VisualVibe
+import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -28,183 +72,201 @@ fun HelpScreen(
     onBack: () -> Unit,
     onNavigateToReport: () -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val colors = MaxTheme.colors
+    val snackbarHostState = remember { SnackbarHostState() }
+    val cardShape = RoundedCornerShape(MaxRadii.card)
+
+    fun openSystemSettings(intent: Intent, unavailableMessage: String) {
+        runCatching { context.startActivity(intent) }.onFailure {
+            coroutineScope.launch { snackbarHostState.showSnackbar(unavailableMessage) }
+        }
+    }
+
     Scaffold(
-        modifier = Modifier.testTag("help_screen"),
+        modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Command & Setup Guide", fontWeight = FontWeight.ExtraBold) },
+                title = {
+                    Text(
+                        text = "Setup Guide & Help",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Navigate back",
+                            tint = colors.textPrimary
+                        )
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    titleContentColor = colors.textPrimary
+                )
             )
         }
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .padding(innerPadding)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item {
-                Text(
-                    "Master Your Commands",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
+        Box(modifier = Modifier.fillMaxSize()) {
+            VisualVibe.LiquidBackground()
 
-            item {
-                HelpCategoryCard(
-                    title = "Messaging (WhatsApp)",
-                    icon = Icons.AutoMirrored.Rounded.Message,
-                    examples = listOf(
-                        "Send a message to [Name]",
-                        "WhatsApp [Name] saying I'm busy",
-                        "Tell [Recipient] that I'll call back",
-                        "Reply message: Received the documents"
-                    )
-                )
-            }
-
-            item {
-                HelpCategoryCard(
-                    title = "Media & YouTube",
-                    icon = Icons.Rounded.PlayCircle,
-                    examples = listOf(
-                        "Play [Artist Name] on YouTube",
-                        "Search for [Song Name] on Spotify",
-                        "Play latest news on YouTube",
-                        "Next song / Previous song / Stop music"
-                    )
-                )
-            }
-
-            item {
-                HelpCategoryCard(
-                    title = "System & Controls",
-                    icon = Icons.Rounded.Settings,
-                    examples = listOf(
-                        "Flashlight on / Torch jalao",
-                        "Brightness 50 percent karo",
-                        "Volume up / Awaaz badhao",
-                        "Open Instagram / Launch YouTube",
-                        "Go Home / Back jao / Recent apps"
-                    )
-                )
-            }
-
-            item {
-                HelpCategoryCard(
-                    title = "Multi-Tasking (Automation)",
-                    icon = Icons.Rounded.AutoFixHigh,
-                    examples = listOf(
-                        "Flashlight on karo aur Bluetooth band kar do",
-                        "Message [Name] hello and then go Home",
-                        "Screen read karo aur music chalao"
-                    )
-                )
-            }
-
-            item {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                Text(
-                    "Setup & Persistence Guide",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            item {
-                SetupInstructionStep(
-                    step = "1",
-                    title = "Accessibility Service",
-                    description = "Must be ON. If MAX AI stops responding, toggle this OFF and then ON again."
-                )
-            }
-
-            item {
-                SetupInstructionStep(
-                    step = "2",
-                    title = "Background Auto-Start",
-                    description = "On Xiaomi/Poco/Realme, enable 'Autostart' in settings to prevent system from killing MAX AI."
-                )
-            }
-
-            item {
-                SetupInstructionStep(
-                    step = "3",
-                    title = "Battery Optimization",
-                    description = "Set MAX AI to 'No Restrictions' or 'Don't Optimize' for 24/7 reliability."
-                )
-            }
-
-            item {
-                Spacer(modifier = Modifier.height(24.dp))
-                Text(
-                    "Still having issues?",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = onNavigateToReport,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.error
-                    ),
-                    shape = RoundedCornerShape(12.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.lg),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = MaxSpacing.readingMaxWidth)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
                 ) {
-                    Icon(Icons.Rounded.BugReport, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Report an Issue")
-                }
-                Spacer(modifier = Modifier.height(32.dp))
-            }
-        }
-    }
-}
-
-@Composable
-fun HelpCategoryCard(
-    title: String,
-    icon: ImageVector,
-    examples: List<String>
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-        ),
-        border = borderStroke()
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(12.dp))
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(12.dp))
-            examples.forEach { example ->
-                Row(modifier = Modifier.padding(vertical = 4.dp)) {
-                    Icon(
-                        Icons.Rounded.ChevronRight, 
-                        null, 
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
                     Text(
-                        example, 
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Quick Activation Checklist",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        modifier = Modifier.semantics { heading() }
                     )
+
+                    SetupInstructionStep(
+                        stepNumber = "1",
+                        icon = Icons.Rounded.AccessibilityNew,
+                        title = "Enable MAX AI Accessibility Service",
+                        description = "Allows MAX AI to inspect active screens, tap buttons, send messages, and automate workflows.",
+                        actionLabel = "Open Accessibility Settings",
+                        onAction = {
+                            openSystemSettings(
+                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                                "Accessibility settings unavailable on this device"
+                            )
+                        }
+                    )
+
+                    SetupInstructionStep(
+                        stepNumber = "2",
+                        icon = Icons.Rounded.Layers,
+                        title = "Allow Display Over Other Apps",
+                        description = "Enables the edge glow aura, floating quick trigger pill, and confirmation overlays above any app.",
+                        actionLabel = "Open Overlay Settings",
+                        onAction = {
+                            openSystemSettings(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                ),
+                                "Overlay settings unavailable on this device"
+                            )
+                        }
+                    )
+
+                    SetupInstructionStep(
+                        stepNumber = "3",
+                        icon = Icons.Rounded.BatteryChargingFull,
+                        title = "Disable Battery Restrictions",
+                        description = "Prevents aggressive OEM background killers from stopping hands-free wake detection and accessibility control.",
+                        actionLabel = "Open Battery Settings",
+                        onAction = {
+                            openSystemSettings(
+                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                                "Open system Battery settings manually to set MAX AI to Unrestricted"
+                            )
+                        }
+                    )
+
+                    // Tips card
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .adaptiveGlass(shape = cardShape),
+                        shape = cardShape,
+                        color = Color.Transparent
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(MaxSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = colors.accentText)
+                                Spacer(Modifier.width(MaxSpacing.sm))
+                                Text(
+                                    text = "Voice & Chat Tips",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.textPrimary
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp).padding(top = 2.dp)
+                                )
+                                Spacer(Modifier.width(MaxSpacing.sm))
+                                Text(
+                                    text = "Tap the glowing capsule on screen or say \"Hey Max\" (when Wake Word is enabled) to issue multi-app commands like \"Open Spotify and play Acoustic Focus\".",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    // Support & Bug Reporting
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .adaptiveGlass(shape = cardShape),
+                        shape = cardShape,
+                        color = Color.Transparent
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(MaxSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                        ) {
+                            Text(
+                                text = "Still hitting an issue?",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = "Send device diagnostics and optional voice context to troubleshoot automation failures.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary
+                            )
+                            Button(
+                                onClick = onNavigateToReport,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                shape = RoundedCornerShape(MaxRadii.control),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.dangerContainer,
+                                    contentColor = colors.onDangerContainer
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BugReport,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(MaxSpacing.sm))
+                                Text("Report an Issue", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -213,36 +275,92 @@ fun HelpCategoryCard(
 
 @Composable
 fun SetupInstructionStep(
-    step: String,
+    stepNumber: String,
+    icon: ImageVector,
     title: String,
-    description: String
+    description: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
 ) {
-    Row(
-        modifier = Modifier.padding(vertical = 8.dp),
-        verticalAlignment = Alignment.Top
+    val colors = MaxTheme.colors
+    val cardShape = RoundedCornerShape(MaxRadii.card)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .adaptiveGlass(shape = cardShape),
+        shape = cardShape,
+        color = Color.Transparent
     ) {
-        Surface(
-            modifier = Modifier.size(28.dp),
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.primaryContainer
+        Column(
+            modifier = Modifier.padding(MaxSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(step, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.Top
+            ) {
+                Surface(
+                    modifier = Modifier.size(32.dp),
+                    shape = CircleShape,
+                    color = colors.accentSubtle
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = stepNumber,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.accentText
+                        )
+                    }
+                }
+                Spacer(Modifier.width(MaxSpacing.md))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = colors.accentText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(MaxSpacing.xs))
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.textPrimary
+                        )
+                    }
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
+                }
             }
-        }
-        Spacer(Modifier.width(16.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if (actionLabel != null && onAction != null) {
+                OutlinedButton(
+                    onClick = onAction,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                    shape = RoundedCornerShape(MaxRadii.control),
+                    border = BorderStroke(1.dp, colors.borderStrong)
+                ) {
+                    Text(actionLabel, color = colors.textPrimary)
+                    Spacer(Modifier.width(MaxSpacing.xs))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = colors.accentText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
     }
 }
-
-@Composable
-fun borderStroke() = androidx.compose.foundation.BorderStroke(
-    1.dp, 
-    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
-)
 
 @Preview(showBackground = true)
 @Composable

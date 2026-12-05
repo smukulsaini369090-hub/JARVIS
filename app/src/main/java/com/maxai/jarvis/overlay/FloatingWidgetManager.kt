@@ -116,7 +116,9 @@ class FloatingWidgetManager @Inject constructor(
                             isDragging = true
                         }
                         if (isDragging) {
-                            params.x = initialX - (event.rawX - initialTouchX).toInt()
+                            val isRtl = view.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+                            val dxRaw = (event.rawX - initialTouchX).toInt()
+                            params.x = if (isRtl) initialX + dxRaw else initialX - dxRaw
                             params.y = initialY + (event.rawY - initialTouchY).toInt()
                             clampParamsToDisplayBounds(params, view)
                             runCatching { windowManager?.updateViewLayout(view, params) }
@@ -134,8 +136,6 @@ class FloatingWidgetManager @Inject constructor(
                 }
             }
 
-            clampParamsToDisplayBounds(params, view)
-
             try {
                 windowManager?.addView(view, params)
                 owner.onStartResume()
@@ -144,6 +144,12 @@ class FloatingWidgetManager @Inject constructor(
                 widgetLayoutParams = params
                 isAddedToWindow = true
                 isShowing = true
+                view.post {
+                    if (isShowing && (view.isAttachedToWindow || view.parent != null)) {
+                        clampParamsToDisplayBounds(params, view)
+                        runCatching { windowManager?.updateViewLayout(view, params) }
+                    }
+                }
                 Timber.d("FloatingWidgetManager: Widget added to screen.")
             } catch (e: Exception) {
                 Timber.e(e, "FloatingWidgetManager: Failed to add floating widget")
@@ -183,8 +189,11 @@ class FloatingWidgetManager @Inject constructor(
             val insets = windowMetrics.windowInsets.getInsetsIgnoringVisibility(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
             )
-            val minX = insets.right
-            val maxX = (bounds.width() - insets.left - viewW).coerceAtLeast(minX)
+            val isRtl = view.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+            val startInset = if (isRtl) insets.left else insets.right
+            val endInset = if (isRtl) insets.right else insets.left
+            val minX = startInset
+            val maxX = (bounds.width() - endInset - viewW).coerceAtLeast(minX)
             val minY = insets.top
             val maxY = (bounds.height() - insets.bottom - viewH).coerceAtLeast(minY)
             params.x = params.x.coerceIn(minX, maxX)
@@ -217,6 +226,7 @@ class FloatingWidgetManager @Inject constructor(
             } finally {
                 floatingView = null
                 widgetLayoutParams = null
+                windowManager = null
                 isAddedToWindow = false
                 isShowing = false
                 currentOwner?.onDestroy()

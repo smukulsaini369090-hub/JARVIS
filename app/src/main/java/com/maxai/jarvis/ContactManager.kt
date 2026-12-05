@@ -194,9 +194,10 @@ object ContactManager {
             ContactsContract.CommonDataKinds.Phone.NUMBER,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.TYPE,
+            ContactsContract.CommonDataKinds.Phone.LABEL,
             ContactsContract.CommonDataKinds.Phone.TIMES_CONTACTED
         )
-        
+
         try {
             val sortOrder = "${ContactsContract.CommonDataKinds.Phone.TIMES_CONTACTED} DESC LIMIT $limit"
             context.contentResolver.query(
@@ -207,10 +208,16 @@ object ContactManager {
                 sortOrder
             )?.use { cursor ->
                 while (cursor.moveToNext()) {
-                    val number = cursor.getString(0).replace(Regex("[^0-9+]"), "")
-                    val name = cursor.getString(1)
+                    val number = cursor.getString(0)?.replace(Regex("[^0-9+]"), "")?.takeIf { it.isNotEmpty() } ?: continue
+                    val name = cursor.getString(1)?.takeIf { it.isNotBlank() } ?: continue
                     val type = cursor.getInt(2)
-                    matches.add(ContactMatch(name, number, type))
+                    val label = cursor.getString(3)
+                    val typeLabel = ContactsContract.CommonDataKinds.Phone.getTypeLabel(
+                        context.resources,
+                        type,
+                        label
+                    ).toString()
+                    matches.add(ContactMatch(name, number, type, typeLabel))
                 }
             }
         } catch (e: Exception) { Timber.e(e, "Frequent contacts error") }
