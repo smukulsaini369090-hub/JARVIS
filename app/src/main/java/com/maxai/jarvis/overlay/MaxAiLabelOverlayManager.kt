@@ -3,10 +3,10 @@ package com.maxai.jarvis.overlay
 import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.os.Build
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
@@ -15,8 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,77 +29,68 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.lifecycle.setViewTreeViewModelStoreOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.maxai.jarvis.ui.theme.MAXAITheme
+import com.maxai.jarvis.ui.theme.MaxRadii
+import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.MaxTypographyExtras
+import com.maxai.jarvis.ui.theme.MotionSpecs
+import com.maxai.jarvis.util.PreferenceManager
+import timber.log.Timber
 
-class MaxAiLabelOverlayManager(private val context: Context) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
-
+class MaxAiLabelOverlayManager(
+    private val context: Context,
+    private val preferenceManager: PreferenceManager? = null
+) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var composeView: ComposeView? = null
-
-    private val lifecycleRegistry = LifecycleRegistry(this)
-    private val _viewModelStore = ViewModelStore()
-    private val savedStateRegistryController = SavedStateRegistryController.create(this)
-
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
-    override val viewModelStore: ViewModelStore get() = _viewModelStore
-    override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
+    private val lifecycleOwner = OverlayLifecycleOwner()
 
     private var labels by mutableStateOf<List<LabelInfo>>(emptyList())
 
     data class LabelInfo(val id: Int, val centerX: Int, val centerY: Int)
 
     init {
-        savedStateRegistryController.performRestore(null)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        lifecycleOwner.onCreate()
     }
 
     fun drawLabels(nodes: List<AccessibilityNodeInfo>, visionBlocks: List<Rect> = emptyList()) {
-        val nodeLabels = nodes.mapIndexed { index, node ->
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-            LabelInfo(index + 1, bounds.centerX(), bounds.centerY())
-        }
-        
-        val offset = nodeLabels.size
-        val visionLabels = visionBlocks.mapIndexed { index, bounds ->
-            LabelInfo(offset + index + 1, bounds.centerX(), bounds.centerY())
-        }
-        
-        labels = nodeLabels + visionLabels
+        runOnMainThread {
+            if (lifecycleOwner.isDestroyed) return@runOnMainThread
 
-        if (composeView == null) {
-            showOverlay()
+            val nodeLabels = nodes.mapIndexed { index, node ->
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                LabelInfo(index + 1, bounds.centerX(), bounds.centerY())
+            }
+
+            val offset = nodeLabels.size
+            val visionLabels = visionBlocks.mapIndexed { index, bounds ->
+                LabelInfo(offset + index + 1, bounds.centerX(), bounds.centerY())
+            }
+
+            labels = nodeLabels + visionLabels
+
+            if (composeView == null) {
+                showOverlayInternal()
+            }
         }
     }
 
     fun clearLabels() {
-        labels = emptyList()
-        hideOverlay()
+        runOnMainThread {
+            labels = emptyList()
+            hideOverlayInternal()
+        }
     }
 
-    private fun showOverlay() {
-        composeView = ComposeView(context).apply {
-            setViewTreeLifecycleOwner(this@MaxAiLabelOverlayManager)
-            setViewTreeViewModelStoreOwner(this@MaxAiLabelOverlayManager)
-            setViewTreeSavedStateRegistryOwner(this@MaxAiLabelOverlayManager)
+    private fun showOverlayInternal() {
+        if (lifecycleOwner.isDestroyed || composeView != null) return
 
+        val view = ComposeView(context).apply {
+            lifecycleOwner.attachTo(this)
             setContent {
-                MAXAITheme {
+                OverlayMaxTheme(preferenceManager = preferenceManager) {
                     LabelsContainer(labels)
                 }
             }
@@ -111,34 +101,46 @@ class MaxAiLabelOverlayManager(private val context: Context) : LifecycleOwner, V
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
         runCatching {
-            windowManager.addView(composeView, params)
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            windowManager.addView(view, params)
+            composeView = view
+            lifecycleOwner.onStartResume()
         }.onFailure { e ->
-            timber.log.Timber.e(e, "Failed to add label overlay")
+            Timber.e(e, "Failed to add label overlay")
             composeView = null
         }
     }
 
-    private fun hideOverlay() {
+    private fun hideOverlayInternal() {
         composeView?.let { view ->
             runCatching {
-                if (view.isAttachedToWindow) {
+                if (view.isAttachedToWindow || view.parent != null) {
                     windowManager.removeView(view)
                 }
             }.onFailure { e ->
-                timber.log.Timber.e(e, "Failed to remove label overlay")
+                Timber.e(e, "Failed to remove label overlay")
             }
             composeView = null
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            lifecycleOwner.onPauseStop()
+        }
+    }
+
+    fun destroy() {
+        runOnMainThread {
+            labels = emptyList()
+            hideOverlayInternal()
+            lifecycleOwner.onDestroy()
         }
     }
 
@@ -155,8 +157,10 @@ class MaxAiLabelOverlayManager(private val context: Context) : LifecycleOwner, V
 
     @Composable
     private fun NumericLabel(label: LabelInfo) {
-        var visible by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
+        val colors = MaxTheme.colors
+        val reducedMotion = MaxTheme.reducedMotion
+        var visible by remember { mutableStateOf(reducedMotion) }
+        LaunchedEffect(reducedMotion) {
             visible = true
         }
 
@@ -167,34 +171,38 @@ class MaxAiLabelOverlayManager(private val context: Context) : LifecycleOwner, V
         Box(
             modifier = Modifier.offset {
                 IntOffset(
-                    label.centerX - sizePx / 2,
-                    label.centerY - sizePx / 2
+                    x = (label.centerX - sizePx / 2).coerceAtLeast(0),
+                    y = (label.centerY - sizePx / 2).coerceAtLeast(0)
                 )
             }
         ) {
             AnimatedVisibility(
                 visible = visible,
-                enter = fadeIn(animationSpec = spring()) + scaleIn(
-                    initialScale = 0.5f,
-                    animationSpec = spring()
-                ),
+                enter = if (reducedMotion) {
+                    fadeIn(MotionSpecs.standardTween(reducedMotion = true))
+                } else {
+                    fadeIn(MotionSpecs.standardTween(MotionSpecs.FeedbackDurationMs, false)) +
+                        scaleIn(
+                            initialScale = 0.85f,
+                            animationSpec = MotionSpecs.standardTween(MotionSpecs.FeedbackDurationMs, false)
+                        )
+                }
             ) {
                 Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(MaxRadii.pill),
+                    color = colors.accentSubtle.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, colors.accentText.copy(alpha = 0.65f)),
                     shadowElevation = 4.dp,
                     modifier = Modifier.sizeIn(minWidth = minSize, minHeight = minSize)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(4.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = label.id.toString(),
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
+                            style = MaxTypographyExtras.TabularMetric,
+                            color = colors.onAccentSubtle
                         )
                     }
                 }

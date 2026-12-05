@@ -55,14 +55,14 @@ class AuthRepository @Inject constructor(
 
     suspend fun biometricLogin(): AuthResult = withContext(Dispatchers.IO) {
         val email = preferenceManager.userEmail.first()
-        val isLoggedInBefore = preferenceManager.isLoggedIn.first()
-        if (email != null && isLoggedInBefore) {
-            // In a real enterprise app, we'd verify a crypto-token here.
-            // For now, we trust the biometric prompt's success.
-            AuthResult.Success
-        } else {
-            AuthResult.Error("Please login with password once to enable biometrics.")
+        if (!email.isNullOrBlank()) {
+            val user = userDao.getUserByEmail(email)
+            if (user != null) {
+                preferenceManager.setActiveUser(email, user.name)
+                return@withContext AuthResult.Success
+            }
         }
+        AuthResult.Error("Please create an account or sign in with password first.")
     }
 
     suspend fun login(email: String, pass: String): AuthResult = withContext(Dispatchers.IO) {

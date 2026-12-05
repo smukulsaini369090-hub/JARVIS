@@ -7,12 +7,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,7 +38,7 @@ import com.maxai.jarvis.ui.theme.MotionSpecs
 import kotlinx.coroutines.delay
 
 /**
- * Quiet, instrument-grade startup splash respecting OS reduced-motion and OLED contrast.
+ * Quiet, instrument-grade startup splash respecting OS reduced-motion, safe cutouts, and OLED contrast.
  */
 @Composable
 fun SplashScreen(onAnimationFinished: () -> Unit) {
@@ -61,27 +65,32 @@ fun SplashScreen(onAnimationFinished: () -> Unit) {
 
     LaunchedEffect(reducedMotion) {
         visible = true
-        delay(if (reducedMotion) 450L else 1200L)
+        delay(if (reducedMotion) 400L else 950L)
         onAnimationFinished()
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .testTag("splash_screen")
             .background(colors.background)
-            .navigationBarsPadding(),
-        contentAlignment = Alignment.Center
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .displayCutoutPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = MaxSpacing.xxl, vertical = MaxSpacing.xxxl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
+        Spacer(modifier = Modifier.height(1.dp))
+
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .padding(horizontal = MaxSpacing.xxl)
-                .graphicsLayer {
-                    alpha = contentAlpha
-                    scaleX = contentScale
-                    scaleY = contentScale
-                }
+            modifier = Modifier.graphicsLayer {
+                alpha = contentAlpha
+                scaleX = contentScale
+                scaleY = contentScale
+            }
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -113,8 +122,7 @@ fun SplashScreen(onAnimationFinished: () -> Unit) {
             style = MaterialTheme.typography.labelMedium,
             color = colors.textMuted,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = MaxSpacing.xxxl)
+                .padding(top = MaxSpacing.xxl)
                 .graphicsLayer { alpha = contentAlpha }
         )
     }

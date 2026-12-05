@@ -17,4 +17,7 @@ interface CustomActionDao {
 
     @Delete
     suspend fun deleteCustomAction(action: CustomAction)
+
+    @Query("DELETE FROM custom_actions")
+    suspend fun deleteAllCustomActions()
 }

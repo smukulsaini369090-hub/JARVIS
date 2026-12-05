@@ -92,9 +92,26 @@ object MaxTheme {
         get() = LocalReducedMotion.current
 }
 
+enum class MaxThemeMode(val storageValue: String, val label: String) {
+    SYSTEM("SYSTEM", "Match system"),
+    DARK("DARK", "OLED dark"),
+    LIGHT("LIGHT", "Daylight");
+
+    companion object {
+        fun fromStorage(raw: String?): MaxThemeMode {
+            return entries.firstOrNull { it.storageValue.equals(raw, ignoreCase = true) } ?: SYSTEM
+        }
+    }
+}
+
 @Composable
 fun MAXAITheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: MaxThemeMode = MaxThemeMode.SYSTEM,
+    darkTheme: Boolean = when (themeMode) {
+        MaxThemeMode.SYSTEM -> isSystemInDarkTheme()
+        MaxThemeMode.DARK -> true
+        MaxThemeMode.LIGHT -> false
+    },
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {

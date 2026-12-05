@@ -60,6 +60,10 @@ class GeminiKeyManager @Inject constructor(
         sharedPreferences.edit().remove(KEY_GEMINI_API).apply()
     }
 
+    fun clearAll() {
+        sharedPreferences.edit().clear().commit()
+    }
+
     fun hasValidKey(): Boolean = !getApiKey().isNullOrBlank()
 
     fun isUserCustomKeySet(): Boolean {

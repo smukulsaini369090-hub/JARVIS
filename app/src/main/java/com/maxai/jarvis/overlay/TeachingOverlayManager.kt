@@ -2,42 +2,27 @@ package com.maxai.jarvis.overlay
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
+import com.maxai.jarvis.util.PreferenceManager
 import kotlinx.coroutines.flow.StateFlow
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.lifecycle.setViewTreeViewModelStoreOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.maxai.jarvis.ui.theme.MAXAITheme
+import timber.log.Timber
 
-class TeachingOverlayManager(private val context: Context) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
-
+class TeachingOverlayManager(
+    private val context: Context,
+    private val preferenceManager: PreferenceManager? = null
+) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var currentView: ComposeView? = null
-
-    private val lifecycleRegistry = LifecycleRegistry(this)
-    private val _viewModelStore = ViewModelStore()
-    private val savedStateRegistryController = SavedStateRegistryController.create(this)
-
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
-    override val viewModelStore: ViewModelStore get() = _viewModelStore
-    override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
+    private val lifecycleOwner = OverlayLifecycleOwner()
 
     init {
-        savedStateRegistryController.performRestore(null)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        lifecycleOwner.onCreate()
     }
 
     fun showFailurePrompt(onTeach: () -> Unit, onCancel: () -> Unit) {
@@ -56,7 +41,7 @@ class TeachingOverlayManager(private val context: Context) : LifecycleOwner, Vie
         showOverlay(
             gravity = Gravity.BOTTOM or Gravity.END,
             focusable = false,
-            marginXPx = 80,
+            marginXPx = 64,
             marginYPx = 80
         ) {
             val stepCount by stepCountFlow.collectAsState()
@@ -83,53 +68,78 @@ class TeachingOverlayManager(private val context: Context) : LifecycleOwner, Vie
         marginYPx: Int = 0,
         content: @Composable () -> Unit
     ) {
-        hide()
+        runOnMainThread {
+            if (lifecycleOwner.isDestroyed) return@runOnMainThread
+            hideInternal()
 
-        currentView = ComposeView(context).apply {
-            setViewTreeLifecycleOwner(this@TeachingOverlayManager)
-            setViewTreeViewModelStoreOwner(this@TeachingOverlayManager)
-            setViewTreeSavedStateRegistryOwner(this@TeachingOverlayManager)
-
-            setContent {
-                MAXAITheme {
-                    content()
+            val view = ComposeView(context).apply {
+                lifecycleOwner.attachTo(this)
+                setContent {
+                    OverlayMaxTheme(preferenceManager = preferenceManager) {
+                        content()
+                    }
                 }
             }
-        }
 
-        val flags = if (focusable) {
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        } else {
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        }
+            val flags = if (focusable) {
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            } else {
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            }
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            flags,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            this.gravity = gravity
-            this.x = marginXPx
-            this.y = marginYPx
-        }
+            val params = WindowManager.LayoutParams(
+                if (focusable) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                flags,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                this.gravity = gravity
+                this.x = marginXPx
+                this.y = marginYPx
+                if (focusable) {
+                    @Suppress("DEPRECATION")
+                    softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
 
-        runCatching {
-            windowManager.addView(currentView, params)
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            runCatching {
+                windowManager.addView(view, params)
+                currentView = view
+                lifecycleOwner.onStartResume()
+            }.onFailure { e ->
+                Timber.e(e, "Failed to attach TeachingOverlay")
+                currentView = null
+            }
         }
     }
 
     fun hide() {
+        runOnMainThread { hideInternal() }
+    }
+
+    private fun hideInternal() {
         currentView?.let { view ->
             runCatching {
-                if (view.isAttachedToWindow) {
+                if (view.isAttachedToWindow || view.parent != null) {
                     windowManager.removeView(view)
                 }
+            }.onFailure { e ->
+                Timber.e(e, "Failed to remove TeachingOverlay")
             }
             currentView = null
+            lifecycleOwner.onPauseStop()
+        }
+    }
+
+    fun destroy() {
+        runOnMainThread {
+            hideInternal()
+            lifecycleOwner.onDestroy()
         }
     }
 }

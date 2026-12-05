@@ -40,8 +40,17 @@ class DesignSystemTest {
         assertWcagAA("dark accentText/surfaceElevated", DarkMaxColors.accentText, DarkMaxColors.surfaceElevated)
         assertWcagAA("dark onAccentSubtle/accentSubtle", DarkMaxColors.onAccentSubtle, DarkMaxColors.accentSubtle)
         assertWcagAA("dark dangerText/dangerContainer", DarkMaxColors.dangerText, DarkMaxColors.dangerContainer)
+        assertWcagAA("dark onDanger/danger", DarkMaxColors.onDanger, DarkMaxColors.danger)
         assertWcagAA("dark onDangerContainer/dangerContainer", DarkMaxColors.onDangerContainer, DarkMaxColors.dangerContainer)
         assertWcagAA("dark dangerText/surfaceElevated", DarkMaxColors.dangerText, DarkMaxColors.surfaceElevated)
+        assertWcagAA("dark onSuccessContainer/successContainer", DarkMaxColors.onSuccessContainer, DarkMaxColors.successContainer)
+        assertWcagAA("dark warningText/surfaceRaised", DarkMaxColors.warningText, DarkMaxColors.surfaceRaised)
+        assertWcagAA("dark onWarningContainer/warningContainer", DarkMaxColors.onWarningContainer, DarkMaxColors.warningContainer)
+        assertWcagAA("dark codeKeyword/codeBackground", DarkMaxColors.codeKeyword, DarkMaxColors.codeBackground)
+        assertWcagAA("dark codeString/codeBackground", DarkMaxColors.codeString, DarkMaxColors.codeBackground)
+        assertWcagAA("dark codeComment/codeBackground", DarkMaxColors.codeComment, DarkMaxColors.codeBackground)
+        assertWcagAA("dark codeNumber/codeBackground", DarkMaxColors.codeNumber, DarkMaxColors.codeBackground)
+        assertWcagAA("dark codeType/codeBackground", DarkMaxColors.codeType, DarkMaxColors.codeBackground)
     }
 
     @Test
@@ -54,6 +63,24 @@ class DesignSystemTest {
         assertWcagAA("light accentText/surfaceRaised", LightMaxColors.accentText, LightMaxColors.surfaceRaised)
         assertWcagAA("light onAccentSubtle/accentSubtle", LightMaxColors.onAccentSubtle, LightMaxColors.accentSubtle)
         assertWcagAA("light dangerText/dangerContainer", LightMaxColors.dangerText, LightMaxColors.dangerContainer)
+        assertWcagAA("light onDanger/danger", LightMaxColors.onDanger, LightMaxColors.danger)
+        assertWcagAA("light onSuccessContainer/successContainer", LightMaxColors.onSuccessContainer, LightMaxColors.successContainer)
+        assertWcagAA("light warningText/surfaceRaised", LightMaxColors.warningText, LightMaxColors.surfaceRaised)
+        assertWcagAA("light onWarningContainer/warningContainer", LightMaxColors.onWarningContainer, LightMaxColors.warningContainer)
+        assertWcagAA("light codeKeyword/codeBackground", LightMaxColors.codeKeyword, LightMaxColors.codeBackground)
+        assertWcagAA("light codeString/codeBackground", LightMaxColors.codeString, LightMaxColors.codeBackground)
+        assertWcagAA("light codeComment/codeBackground", LightMaxColors.codeComment, LightMaxColors.codeBackground)
+        assertWcagAA("light codeNumber/codeBackground", LightMaxColors.codeNumber, LightMaxColors.codeBackground)
+        assertWcagAA("light codeType/codeBackground", LightMaxColors.codeType, LightMaxColors.codeBackground)
+        assertFalse(LightMaxColors.codeBackground == LightMaxColors.surfaceRaised)
+    }
+
+    @Test
+    fun `theme mode fromStorage parses system dark light safely`() {
+        assertEquals(MaxThemeMode.SYSTEM, MaxThemeMode.fromStorage(null))
+        assertEquals(MaxThemeMode.DARK, MaxThemeMode.fromStorage("dark"))
+        assertEquals(MaxThemeMode.LIGHT, MaxThemeMode.fromStorage("LIGHT"))
+        assertEquals(MaxThemeMode.SYSTEM, MaxThemeMode.fromStorage("invalid"))
     }
 
     @Test

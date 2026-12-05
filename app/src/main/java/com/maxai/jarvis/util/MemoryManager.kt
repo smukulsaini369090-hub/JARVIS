@@ -27,4 +27,9 @@ object MemoryManager {
         if (all.isEmpty()) return "None"
         return all.map { "${it.key}: ${it.value}" }.joinToString("\n")
     }
+
+    fun clear(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+    }
 }

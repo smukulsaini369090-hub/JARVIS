@@ -13,6 +13,7 @@ data class ConversationTurn(
 )
 
 object ConversationManager {
+    private val lock = Any()
     private val history = mutableListOf<ConversationTurn>()
     private const val MAX_HISTORY = 5
     private const val HISTORY_FILE = "conversation_history.json"
@@ -24,20 +25,23 @@ object ConversationManager {
     private val adapter = moshi.adapter<List<ConversationTurn>>(listType)
 
     fun record(prompt: String, action: AiAction?, context: Context? = null) {
-        if (history.size >= MAX_HISTORY) {
-            history.removeAt(0)
+        val snapshot = synchronized(lock) {
+            if (history.size >= MAX_HISTORY) {
+                history.removeAt(0)
+            }
+            history.add(ConversationTurn(prompt, action))
+            Timber.d("Recorded turn: $prompt. History size: ${history.size}")
+            history.toList()
         }
-        history.add(ConversationTurn(prompt, action))
-        Timber.d("Recorded turn: $prompt. History size: ${history.size}")
-        
-        context?.let { persistHistory(it) }
+        context?.let { persistHistory(it, snapshot) }
     }
 
     fun getContextSummary(): String {
-        if (history.isEmpty()) return "None"
-        
+        val snapshot = synchronized(lock) { history.toList() }
+        if (snapshot.isEmpty()) return "None"
+
         val summary = StringBuilder()
-        history.forEachIndexed { index, turn ->
+        snapshot.forEachIndexed { index, turn ->
             val recipient = turn.action?.recipient ?: "None"
             val target = turn.action?.target ?: "None"
             val platform = turn.action?.platform ?: "None"
@@ -53,9 +57,11 @@ object ConversationManager {
                 val json = file.readText()
                 val restored = adapter.fromJson(json)
                 if (restored != null) {
-                    history.clear()
-                    history.addAll(restored)
-                    Timber.d("Restored ${history.size} conversation turns from storage.")
+                    synchronized(lock) {
+                        history.clear()
+                        history.addAll(restored)
+                        Timber.d("Restored ${history.size} conversation turns from storage.")
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -63,10 +69,10 @@ object ConversationManager {
         }
     }
 
-    private fun persistHistory(context: Context) {
+    private fun persistHistory(context: Context, snapshot: List<ConversationTurn>) {
         try {
             val file = File(context.cacheDir, HISTORY_FILE)
-            val json = adapter.toJson(history)
+            val json = adapter.toJson(snapshot)
             file.writeText(json)
             Timber.d("History persisted to storage.")
         } catch (e: Exception) {
@@ -75,7 +81,9 @@ object ConversationManager {
     }
 
     fun clear(context: Context? = null) {
-        history.clear()
+        synchronized(lock) {
+            history.clear()
+        }
         context?.let {
             val file = File(it.cacheDir, HISTORY_FILE)
             if (file.exists()) file.delete()

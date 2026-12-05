@@ -3,41 +3,99 @@ package com.maxai.jarvis
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
-import androidx.fragment.app.FragmentActivity
-import timber.log.Timber
+import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.*
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
+import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import com.maxai.jarvis.core.security.RaspManager
 import com.maxai.jarvis.data.repository.AuthRepository
+import com.maxai.jarvis.data.repository.AuthResult
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.navigation.Route
-import com.maxai.jarvis.ui.*
+import com.maxai.jarvis.service.MaxWakeWordService
+import com.maxai.jarvis.ui.AdaptiveSettingsScreen
+import com.maxai.jarvis.ui.ChatScreen
+import com.maxai.jarvis.ui.CommandsLibraryScreen
+import com.maxai.jarvis.ui.DisclosureScreen
+import com.maxai.jarvis.ui.EvalDashboardScreen
+import com.maxai.jarvis.ui.GeminiSetupScreen
+import com.maxai.jarvis.ui.HelpScreen
+import com.maxai.jarvis.ui.KnowledgeBaseScreen
+import com.maxai.jarvis.ui.LoginScreen
+import com.maxai.jarvis.ui.PersonalDetailsScreen
+import com.maxai.jarvis.ui.PrivacyPolicyScreen
+import com.maxai.jarvis.ui.ProfileScreen
+import com.maxai.jarvis.ui.ReportIssueScreen
+import com.maxai.jarvis.ui.SignupScreen
+import com.maxai.jarvis.ui.SplashScreen
+import com.maxai.jarvis.ui.SuggestionScreen
+import com.maxai.jarvis.ui.TermsOfServiceScreen
 import com.maxai.jarvis.ui.theme.MAXAITheme
+import com.maxai.jarvis.ui.theme.MaxRadii
+import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.MaxThemeMode
+import com.maxai.jarvis.ui.theme.MotionSpecs
 import com.maxai.jarvis.util.OEMManager
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.ScreenRecordingService
+import com.maxai.jarvis.util.ServiceUtils
 import com.maxai.jarvis.util.SystemPromptRegistry
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -54,6 +112,9 @@ class MainActivity : FragmentActivity() {
 
     private var openChatSignal by mutableIntStateOf(0)
 
+    @Volatile
+    private var keepSystemSplash: Boolean = true
+
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -62,48 +123,29 @@ class MainActivity : FragmentActivity() {
                 putExtra(ScreenRecordingService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(ScreenRecordingService.EXTRA_DATA, result.data)
             }
-            startForegroundService(serviceIntent)
-            // Go back to where we were
+            runCatching { startForegroundService(serviceIntent) }
+                .onFailure { Timber.e(it, "Failed to start ScreenRecordingService") }
             moveTaskToBack(true)
         } else {
             Timber.e("Screen capture permission denied")
         }
     }
 
-    @OptIn(ExperimentalPermissionsApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
-        
-        // --- ADAPTIVE SECURITY INITIALIZATION ---
-        val raspManager = com.maxai.jarvis.core.security.RaspManager(this)
-        if (!raspManager.isEnvironmentSecure()) {
-            // Environment compromised (Root, Frida, Emulator detected in Release)
-            // We could kill the process here if desired, but for now we warn via UI logic.
-            Timber.e("SECURITY ALERT: Environment compromised!")
-        }
+        splashScreen.setKeepOnScreenCondition { keepSystemSplash }
 
-        // Validate App Signature via Native Vault
-        // This is just a conceptual hook; in a real app, you'd use the actual native call.
-        // val isSignatureValid = com.maxai.jarvis.core.security.SecurityVault.checkSignature("CURRENT_SIG")
-
-        // System Display Optimization
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            val display = this.display
-            val supportedModes = display?.supportedModes
-            
-            // Find the mode with the highest refresh rate for high-end devices (90Hz/120Hz/144Hz)
-            val bestMode = supportedModes?.maxByOrNull { it.refreshRate }
-            
+        // Display Refresh Rate Optimization (kept lightweight on startup)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bestMode = display?.supportedModes?.maxByOrNull { it.refreshRate }
             val params = window.attributes
             if (bestMode != null && bestMode.refreshRate > 60f) {
-                Timber.i("MAX AI: High Refresh Rate Detected (${bestMode.refreshRate}Hz). Optimizing for smoothness.")
                 params.preferredDisplayModeId = bestMode.modeId
             } else {
-                params.preferredDisplayModeId = 0 // Default system choice
+                params.preferredDisplayModeId = 0
             }
-            
             window.attributes = params
-            Timber.i("MAX AI: Screen Refresh Rate set. Actual: ${display?.refreshRate}Hz")
         }
 
         val openedForChat = savedInstanceState == null && intent?.action == ACTION_OPEN_CHAT
@@ -115,74 +157,120 @@ class MainActivity : FragmentActivity() {
         }
 
         enableEdgeToEdge()
-        
+
         setContent {
-            var showSplash by remember { mutableStateOf(!openedForChat) }
+            var showSplash by rememberSaveable { mutableStateOf(!openedForChat) }
             LaunchedEffect(openChatSignal) {
                 if (openChatSignal > 0) {
                     showSplash = false
                 }
             }
-            val isAgreed by preferenceManager.isDisclosureAgreed.collectAsState(initial = null)
-            val isLoggedIn by preferenceManager.isLoggedIn.collectAsState(initial = null)
-            val savedEmail by preferenceManager.userEmail.collectAsState(initial = null)
+
+            val launchStateFlow = remember(preferenceManager) {
+                combine(
+                    preferenceManager.isDisclosureAgreed,
+                    preferenceManager.isLoggedIn,
+                    preferenceManager.userEmail
+                ) { agreed, loggedIn, email ->
+                    Triple(agreed, loggedIn, email)
+                }
+            }
+            val launchState by launchStateFlow.collectAsState(initial = null)
+            val isAgreed = launchState?.first
+            val isLoggedIn = launchState?.second
+            val savedEmail = launchState?.third
             val useDynamicColor by preferenceManager.isDynamicColorEnabled.collectAsState(initial = false)
+            val rawThemeMode by preferenceManager.themeMode.collectAsState(initial = MaxThemeMode.SYSTEM.storageValue)
             val coroutineScope = rememberCoroutineScope()
-            
-            // Environment-Aware Security Check (Async off main thread)
+
+            SideEffect {
+                keepSystemSplash = launchState == null
+            }
+
+            // Environment-Aware Security Check off the main thread
             val isEnvSecure by produceState(initialValue = true) {
                 value = withContext(Dispatchers.IO) {
                     RaspManager(this@MainActivity).isEnvironmentSecure()
                 }
             }
-            var showSecurityWarning by remember { mutableStateOf(false) }
-            LaunchedEffect(isEnvSecure) {
-                if (!isEnvSecure) showSecurityWarning = true
+            var securityAcknowledged by rememberSaveable { mutableStateOf(false) }
+            var showSecurityWarning by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(isEnvSecure, securityAcknowledged) {
+                if (!isEnvSecure && !securityAcknowledged) {
+                    showSecurityWarning = true
+                }
             }
-            
+
             val appState by remember {
                 derivedStateOf {
-                    if (com.maxai.jarvis.BuildConfig.DEBUG) return@derivedStateOf "Main" // DEVELOPER BYPASS
-                    
                     when {
-                        isAgreed == null || isLoggedIn == null -> "Loading"
+                        launchState == null -> "Loading"
                         isAgreed == false -> "Disclosure"
                         isLoggedIn == false -> "Auth"
                         else -> "Main"
                     }
                 }
             }
-            
-            MAXAITheme(dynamicColor = useDynamicColor) {
+
+            MAXAITheme(
+                themeMode = MaxThemeMode.fromStorage(rawThemeMode),
+                dynamicColor = useDynamicColor
+            ) {
+                val colors = MaxTheme.colors
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                    color = colors.background
                 ) {
                     if (showSecurityWarning) {
-                        androidx.compose.material3.AlertDialog(
-                            onDismissRequest = { showSecurityWarning = false },
-                            title = { androidx.compose.material3.Text("Security Alert") },
-                            text = { androidx.compose.material3.Text("MAX AI has detected that your environment might be compromised (Root, Emulator, or Hooking detected). For enterprise security, sensitive features may be restricted. Do you want to continue?") },
+                        AlertDialog(
+                            onDismissRequest = {},
+                            properties = DialogProperties(
+                                dismissOnBackPress = false,
+                                dismissOnClickOutside = false
+                            ),
+                            containerColor = colors.surfaceElevated,
+                            titleContentColor = colors.dangerText,
+                            textContentColor = colors.textSecondary,
+                            shape = RoundedCornerShape(MaxRadii.card),
+                            title = {
+                                Text(
+                                    text = "Security Alert",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "MAX AI detected an elevated risk environment (Root, Emulator, or Hooking framework). Sensitive local automation should be used with caution.",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
                             confirmButton = {
-                                androidx.compose.material3.TextButton(onClick = { showSecurityWarning = false }) {
-                                    androidx.compose.material3.Text("I Understand")
+                                TextButton(onClick = {
+                                    securityAcknowledged = true
+                                    showSecurityWarning = false
+                                }) {
+                                    Text("I Understand", color = colors.accentText)
                                 }
                             },
                             dismissButton = {
-                                androidx.compose.material3.TextButton(onClick = { finish() }) {
-                                    androidx.compose.material3.Text("Exit")
+                                TextButton(onClick = { finish() }) {
+                                    Text("Exit", color = colors.dangerText)
                                 }
                             }
                         )
                     }
-                    
+
                     if (showSplash) {
                         SplashScreen(onAnimationFinished = { showSplash = false })
                     } else {
                         when (appState) {
                             "Disclosure" -> {
                                 DisclosureScreen(
-                                    onAgree = { coroutineScope.launch { preferenceManager.setDisclosureAgreed(true) } },
+                                    onAgree = {
+                                        coroutineScope.launch {
+                                            preferenceManager.setDisclosureAgreed(true)
+                                        }
+                                    },
                                     onExit = { finish() }
                                 )
                             }
@@ -201,7 +289,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
                             else -> {
-                                // Keep showing splash or a loader while state is null
+                                // Keep system splash condition active until DataStore emits non-null values.
                             }
                         }
                     }
@@ -224,8 +312,12 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun requestScreenCapture() {
-        val mpManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        screenCaptureLauncher.launch(mpManager.createScreenCaptureIntent())
+        runCatching {
+            val mpManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            screenCaptureLauncher.launch(mpManager.createScreenCaptureIntent())
+        }.onFailure {
+            Timber.e(it, "Failed to request screen capture")
+        }
     }
 }
 
@@ -234,22 +326,37 @@ fun AuthNavigation(
     authRepository: AuthRepository,
     savedEmail: String?
 ) {
-    val backStack = rememberNavBackStack(if (savedEmail == null) Route.Signup else Route.Login)
+    val backStack = rememberNavBackStack(if (savedEmail.isNullOrBlank()) Route.Signup else Route.Login)
     val coroutineScope = rememberCoroutineScope()
     var authError by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
-    val reducedMotion = com.maxai.jarvis.ui.theme.MaxTheme.reducedMotion
+    val reducedMotion = MaxTheme.reducedMotion
+
+    fun replaceTop(target: Route) {
+        authError = null
+        if (backStack.lastOrNull() != target) {
+            if (backStack.isNotEmpty()) {
+                backStack[backStack.lastIndex] = target
+            } else {
+                backStack.add(target)
+            }
+        }
+    }
 
     NavDisplay(
         backStack = backStack,
-        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
+        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
+        entryDecorators = listOf(
+            rememberSaveableStateHolderNavEntryDecorator(),
+            rememberViewModelStoreNavEntryDecorator()
+        ),
         transitionSpec = {
             if (reducedMotion) {
                 fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
             } else {
                 fadeIn(animationSpec = tween(240, easing = LinearOutSlowInEasing)) +
-                        slideInHorizontally(animationSpec = tween(240, easing = LinearOutSlowInEasing)) { it / 12 } togetherWith
-                        fadeOut(animationSpec = tween(180))
+                    slideInHorizontally(animationSpec = tween(240, easing = LinearOutSlowInEasing)) { it / 12 } togetherWith
+                    fadeOut(animationSpec = tween(180))
             }
         }
     ) { route ->
@@ -259,6 +366,7 @@ fun AuthNavigation(
                     LoginScreen(
                         isLoading = isLoading,
                         errorMessage = authError,
+                        initialEmail = savedEmail.orEmpty(),
                         onLoginSuccess = { email, pass ->
                             coroutineScope.launch {
                                 authError = null
@@ -268,21 +376,13 @@ fun AuthNavigation(
                                 } else {
                                     authRepository.login(email, pass)
                                 }
-                                when (result) {
-                                    is com.maxai.jarvis.data.repository.AuthResult.Success -> {
-                                        // preferenceManager state updated in repo
-                                    }
-                                    is com.maxai.jarvis.data.repository.AuthResult.Error -> {
-                                        authError = result.message
-                                    }
+                                if (result is AuthResult.Error) {
+                                    authError = result.message
                                 }
                                 isLoading = false
                             }
                         },
-                        onNavigateToSignup = { 
-                            authError = null
-                            backStack.add(Route.Signup) 
-                        }
+                        onNavigateToSignup = { replaceTop(Route.Signup) }
                     )
                 }
                 is Route.Signup -> {
@@ -294,21 +394,13 @@ fun AuthNavigation(
                                 authError = null
                                 isLoading = true
                                 val result = authRepository.signup(name, email, pass)
-                                when (result) {
-                                    is com.maxai.jarvis.data.repository.AuthResult.Success -> {
-                                        // preferenceManager.signupUser is called inside repository
-                                    }
-                                    is com.maxai.jarvis.data.repository.AuthResult.Error -> {
-                                        authError = result.message
-                                    }
+                                if (result is AuthResult.Error) {
+                                    authError = result.message
                                 }
                                 isLoading = false
                             }
                         },
-                        onNavigateToLogin = { 
-                            authError = null
-                            backStack.add(Route.Login) 
-                        }
+                        onNavigateToLogin = { replaceTop(Route.Login) }
                     )
                 }
             }
@@ -324,77 +416,101 @@ fun MainContent(
     promptRegistry: SystemPromptRegistry,
     openChatSignal: Int = 0
 ) {
-    val permissionsToRequest = mutableListOf(
-        Manifest.permission.RECORD_AUDIO,
-        Manifest.permission.CAMERA,
-        Manifest.permission.READ_CONTACTS,
-        Manifest.permission.SEND_SMS,
-        Manifest.permission.CALL_PHONE,
-        Manifest.permission.READ_PHONE_STATE,
-        Manifest.permission.ANSWER_PHONE_CALLS,
-        Manifest.permission.SET_ALARM,
-        Manifest.permission.WRITE_CALENDAR
-    )
-    
-    // Bluetooth permissions for Android 12+
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-        permissionsToRequest.add(Manifest.permission.BLUETOOTH_CONNECT)
-        permissionsToRequest.add(Manifest.permission.BLUETOOTH_SCAN)
-    }
-
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-        permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
+    val permissionsToRequest = remember {
+        buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.CAMERA)
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.SEND_SMS)
+            add(Manifest.permission.CALL_PHONE)
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.ANSWER_PHONE_CALLS)
+            add(Manifest.permission.SET_ALARM)
+            add(Manifest.permission.WRITE_CALENDAR)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     val permissionsState = rememberMultiplePermissionsState(permissionsToRequest)
-    val hapticFeedback = androidx.compose.ui.platform.LocalHapticFeedback.current
-    
-    val context = androidx.compose.ui.platform.LocalContext.current
-    // Request permissions on launch
-    val coroutineScope = rememberCoroutineScope()
-    androidx.compose.runtime.LaunchedEffect(permissionsState.allPermissionsGranted) {
-        if (!permissionsState.allPermissionsGranted) {
+    val hapticFeedback = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val wakeWordEnabled by preferenceManager.isWakeWordEnabled.collectAsState(initial = false)
+    var requestedPermissionsOnce by rememberSaveable { mutableStateOf(false) }
+    val micPermissionGranted = permissionsState.permissions
+        .firstOrNull { it.permission == Manifest.permission.RECORD_AUDIO }
+        ?.status?.isGranted == true
+
+    LaunchedEffect(micPermissionGranted, permissionsState.allPermissionsGranted, wakeWordEnabled) {
+        if (!permissionsState.allPermissionsGranted && !requestedPermissionsOnce) {
+            requestedPermissionsOnce = true
             permissionsState.launchMultiplePermissionRequest()
-        } else {
-            Timber.d("All permissions granted. Checking Wake Word status.")
-            coroutineScope.launch {
-                if (preferenceManager.isWakeWordEnabled.first()) {
-                    val intent = Intent(context, com.maxai.jarvis.service.MaxWakeWordService::class.java)
-                    context.startForegroundService(intent)
-                }
-            }
+        }
+        val micGranted = micPermissionGranted || ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (wakeWordEnabled && micGranted && !MaxWakeWordService.isRunning.value) {
+            runCatching {
+                context.startForegroundService(Intent(context, MaxWakeWordService::class.java))
+            }.onFailure { Timber.w(it, "Failed to auto-start MaxWakeWordService") }
         }
     }
 
     val backStack = rememberNavBackStack(Route.Settings)
     val isHeavySkin = remember { OEMManager.isHeavySkin() }
-    val reducedMotion = com.maxai.jarvis.ui.theme.MaxTheme.reducedMotion
+    val reducedMotion = MaxTheme.reducedMotion
+    var pendingChatDraft by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun navigateSingleTop(target: Route) {
+        if (backStack.lastOrNull() != target) {
+            backStack.add(target)
+        }
+    }
+
+    fun popBack() {
+        if (backStack.size > 1) {
+            backStack.removeAt(backStack.lastIndex)
+        }
+    }
+
+    fun bringChatToFront() {
+        val existingChatIndex = backStack.indexOfLast { it == Route.Chat }
+        if (existingChatIndex >= 0) {
+            while (backStack.lastIndex > existingChatIndex) {
+                backStack.removeAt(backStack.lastIndex)
+            }
+        } else {
+            backStack.add(Route.Chat)
+        }
+    }
 
     LaunchedEffect(openChatSignal) {
         if (openChatSignal > 0) {
-            val existingChatIndex = backStack.indexOfLast { it == Route.Chat }
-            if (existingChatIndex >= 0) {
-                while (backStack.size - 1 > existingChatIndex) {
-                    backStack.removeAt(backStack.size - 1)
-                }
-            } else {
-                backStack.add(Route.Chat)
-            }
+            bringChatToFront()
         }
     }
-    
+
     NavDisplay(
         backStack = backStack,
-        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
+        onBack = { popBack() },
+        entryDecorators = listOf(
+            rememberSaveableStateHolderNavEntryDecorator(),
+            rememberViewModelStoreNavEntryDecorator()
+        ),
         transitionSpec = {
             if (reducedMotion || isHeavySkin) {
-                val dur = com.maxai.jarvis.ui.theme.MotionSpecs.durationMs(240, reducedMotion)
+                val dur = MotionSpecs.durationMs(240, reducedMotion)
                 fadeIn(animationSpec = tween(dur)) togetherWith fadeOut(animationSpec = tween(dur))
             } else {
                 val emphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
                 fadeIn(animationSpec = tween(300, easing = emphasizedEasing)) +
-                        scaleIn(initialScale = 0.96f, animationSpec = tween(300, easing = emphasizedEasing)) togetherWith
-                        fadeOut(animationSpec = tween(220))
+                    scaleIn(initialScale = 0.96f, animationSpec = tween(300, easing = emphasizedEasing)) togetherWith
+                    fadeOut(animationSpec = tween(220))
             }
         }
     ) { route ->
@@ -402,110 +518,101 @@ fun MainContent(
             when (route) {
                 is Route.Chat -> {
                     ChatScreen(
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
-                        onOpenCommandLibrary = { backStack.add(Route.CommandsLibrary) },
-                        onOpenGeminiSetup = { backStack.add(Route.GeminiSetup) }
+                        onBack = { popBack() },
+                        onOpenCommandLibrary = { navigateSingleTop(Route.CommandsLibrary) },
+                        onOpenGeminiSetup = { navigateSingleTop(Route.GeminiSetup) },
+                        initialDraft = pendingChatDraft,
+                        onInitialDraftConsumed = { pendingChatDraft = null }
                     )
                 }
                 is Route.Settings -> {
                     AdaptiveSettingsScreen(
-                        onNavigateToChat = { backStack.add(Route.Chat) },
-                        onNavigateToLibrary = { backStack.add(Route.CommandsLibrary) },
-                        onNavigateToGemini = { backStack.add(Route.GeminiSetup) },
-                        onNavigateToKnowledgeBase = { backStack.add(Route.KnowledgeBase) },
-                        onNavigateToSuggestions = { backStack.add(Route.Suggestions) },
-                        onNavigateToProfile = { backStack.add(Route.Profile) },
-                        onNavigateToHelp = { backStack.add(Route.Help) },
-                        onNavigateToPrivacy = { backStack.add(Route.PrivacyPolicy) },
-                        onNavigateToTerms = { backStack.add(Route.TermsOfService) }
+                        onNavigateToChat = { bringChatToFront() },
+                        onNavigateToLibrary = { navigateSingleTop(Route.CommandsLibrary) },
+                        onNavigateToGemini = { navigateSingleTop(Route.GeminiSetup) },
+                        onNavigateToKnowledgeBase = { navigateSingleTop(Route.KnowledgeBase) },
+                        onNavigateToSuggestions = { navigateSingleTop(Route.Suggestions) },
+                        onNavigateToProfile = { navigateSingleTop(Route.Profile) },
+                        onNavigateToHelp = { navigateSingleTop(Route.Help) },
+                        onNavigateToPrivacy = { navigateSingleTop(Route.PrivacyPolicy) },
+                        onNavigateToTerms = { navigateSingleTop(Route.TermsOfService) }
                     )
                 }
                 is Route.KnowledgeBase -> {
-                    KnowledgeBaseScreen(
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
-                    )
+                    KnowledgeBaseScreen(onBack = { popBack() })
                 }
                 is Route.Suggestions -> {
-                    SuggestionScreen(
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
-                    )
+                    SuggestionScreen(onBack = { popBack() })
                 }
                 is Route.PersonalDetails -> {
                     PersonalDetailsScreen(
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
+                        onBack = { popBack() },
                         preferenceManager = preferenceManager
                     )
                 }
                 is Route.GeminiSetup -> {
                     GeminiSetupScreen(
                         keyManager = geminiKeyManager,
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
-                        onNavigateToEval = { backStack.add(Route.EvalDashboard) }
+                        onBack = { popBack() },
+                        onNavigateToEval = { navigateSingleTop(Route.EvalDashboard) }
                     )
                 }
                 is Route.CommandsLibrary -> {
                     CommandsLibraryScreen(
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
-                        onCommandSelected = { /* Handle command selection if needed */ },
+                        onBack = { popBack() },
+                        onCommandSelected = { commandPrompt ->
+                            pendingChatDraft = commandPrompt
+                            bringChatToFront()
+                        },
                         onCreateCustomCommand = {
-                            try {
-                                android.widget.Toast.makeText(context, "MAX AI: Button Clicked", android.widget.Toast.LENGTH_SHORT).show()
-                                Timber.d("MaxAI: Button Clicked in MainActivity")
-                                
-                                hapticFeedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                
-                                val isEnabled = com.maxai.jarvis.util.ServiceUtils.isAccessibilityServiceEnabled(context)
-                                if (!isEnabled) {
-                                    android.widget.Toast.makeText(context, "Sir, please enable MAX AI Accessibility Service.", android.widget.Toast.LENGTH_LONG).show()
-                                    val intent = Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                    context.startActivity(intent)
-                                } else {
-                                    val intent = Intent("com.maxai.jarvis.START_TEACHING").apply {
-                                        setPackage(context.packageName)
-                                        addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-                                    }
-                                    context.sendBroadcast(intent)
-                                    android.widget.Toast.makeText(context, "Requesting MAX AI...", android.widget.Toast.LENGTH_SHORT).show()
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val isEnabled = ServiceUtils.isAccessibilityServiceEnabled(context)
+                            if (!isEnabled) {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                }.onFailure { Timber.w(it, "Unable to open Accessibility Settings") }
+                            } else {
+                                val intent = Intent("com.maxai.jarvis.START_TEACHING").apply {
+                                    setPackage(context.packageName)
+                                    addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                                 }
-                            } catch (e: Exception) {
-                                Timber.e(e, "MaxAI: Click Error")
+                                context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
                             }
                         }
                     )
                 }
                 is Route.Help -> {
                     HelpScreen(
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
-                        onNavigateToReport = { backStack.add(Route.ReportIssue) }
+                        onBack = { popBack() },
+                        onNavigateToReport = { navigateSingleTop(Route.ReportIssue) }
                     )
                 }
                 is Route.ReportIssue -> {
                     ReportIssueScreen(
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
+                        onBack = { popBack() },
                         preferenceManager = preferenceManager
                     )
                 }
                 is Route.Profile -> {
                     ProfileScreen(
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) },
-                        onNavigateToPersonalDetails = { backStack.add(Route.PersonalDetails) }
+                        onBack = { popBack() },
+                        onNavigateToPersonalDetails = { navigateSingleTop(Route.PersonalDetails) }
                     )
                 }
                 is Route.EvalDashboard -> {
                     EvalDashboardScreen(
                         promptRegistry = promptRegistry,
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
+                        onBack = { popBack() }
                     )
                 }
                 is Route.PrivacyPolicy -> {
-                    PrivacyPolicyScreen(
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
-                    )
+                    PrivacyPolicyScreen(onBack = { popBack() })
                 }
                 is Route.TermsOfService -> {
-                    TermsOfServiceScreen(
-                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
-                    )
+                    TermsOfServiceScreen(onBack = { popBack() })
+                }
+                is Route.Splash -> {
+                    SplashScreen(onAnimationFinished = { popBack() })
                 }
             }
         }
@@ -516,7 +623,6 @@ fun MainContent(
 @Composable
 fun MainActivityPreview() {
     MAXAITheme {
-        // Since it's a complex screen with navigation, a simple preview of the initial state
         AdaptiveSettingsScreen(
             onNavigateToLibrary = {},
             onNavigateToGemini = {},

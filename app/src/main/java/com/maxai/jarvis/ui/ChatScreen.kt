@@ -153,6 +153,8 @@ fun ChatScreen(
     onBack: () -> Unit,
     onOpenCommandLibrary: () -> Unit,
     onOpenGeminiSetup: () -> Unit,
+    initialDraft: String? = null,
+    onInitialDraftConsumed: () -> Unit = {},
     viewModel: ChatViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -164,6 +166,12 @@ fun ChatScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var inputText by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(initialDraft) {
+        if (!initialDraft.isNullOrBlank()) {
+            inputText = initialDraft
+            onInitialDraftConsumed()
+        }
+    }
     var showReadinessSheet by remember { mutableStateOf(false) }
     var pendingMicAction by remember { mutableStateOf(PendingMicAction.NONE) }
 

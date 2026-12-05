@@ -44,11 +44,13 @@ object MaxPalette {
     // Semantic telemetry statuses
     val Emerald400 = Color(0xFF34D399)
     val Emerald700 = Color(0xFF047857)
+    val Emerald800 = Color(0xFF065F46)
     val Emerald900 = Color(0xFF0E2B23)
     val Emerald100 = Color(0xFFD1FAE5)
 
     val Amber400 = Color(0xFFFBBF24)
     val Amber700 = Color(0xFFB45309)
+    val Amber800 = Color(0xFF92400E)
     val Amber900 = Color(0xFF33240C)
     val Amber100 = Color(0xFFFEF3C7)
 
@@ -56,6 +58,16 @@ object MaxPalette {
     val Crimson700 = Color(0xFFB91C1C)
     val Crimson900 = Color(0xFF351317)
     val Crimson100 = Color(0xFFFEE2E2)
+
+    val ObsidianCode = Color(0xFF090D13)
+    val PaperCode = Color(0xFFF9FAFC)
+
+    // Code syntax highlighting primitives
+    val SyntaxDarkKeyword = Color(0xFF93C5FD)
+    val SyntaxDarkString = Color(0xFF6EE7B7)
+    val SyntaxDarkNumber = Color(0xFFFCD34D)
+    val SyntaxDarkType = Color(0xFFC4B5FD)
+    val SyntaxLightType = Color(0xFF6D28D9)
 
     // Moment-only edge/orb palette (reserved for Step 2+ live voice/aura visuals)
     val AuroraCyan = Color(0xFF22D3EE)
@@ -87,13 +99,22 @@ data class MaxColors(
     val success: Color,
     val onSuccess: Color,
     val successContainer: Color,
+    val onSuccessContainer: Color,
     val warning: Color,
+    val warningText: Color,
     val warningContainer: Color,
+    val onWarningContainer: Color,
     val danger: Color,
+    val onDanger: Color,
     val dangerText: Color,
     val dangerContainer: Color,
     val onDangerContainer: Color,
     val codeBackground: Color,
+    val codeKeyword: Color,
+    val codeString: Color,
+    val codeComment: Color,
+    val codeNumber: Color,
+    val codeType: Color,
     val scrim: Color
 )
 
@@ -116,13 +137,22 @@ val DarkMaxColors = MaxColors(
     success = MaxPalette.Emerald400,
     onSuccess = MaxPalette.Obsidian950,
     successContainer = MaxPalette.Emerald900,
+    onSuccessContainer = MaxPalette.Emerald100,
     warning = MaxPalette.Amber400,
+    warningText = MaxPalette.Amber400,
     warningContainer = MaxPalette.Amber900,
+    onWarningContainer = MaxPalette.Amber100,
     danger = MaxPalette.Crimson700,
+    onDanger = MaxPalette.Paper000,
     dangerText = MaxPalette.Crimson400,
     dangerContainer = MaxPalette.Crimson900,
     onDangerContainer = MaxPalette.Crimson100,
-    codeBackground = Color(0xFF090D13),
+    codeBackground = MaxPalette.ObsidianCode,
+    codeKeyword = MaxPalette.SyntaxDarkKeyword,
+    codeString = MaxPalette.SyntaxDarkString,
+    codeComment = MaxPalette.Slate450,
+    codeNumber = MaxPalette.SyntaxDarkNumber,
+    codeType = MaxPalette.SyntaxDarkType,
     scrim = Color(0xCC020408)
 )
 
@@ -145,13 +175,22 @@ val LightMaxColors = MaxColors(
     success = MaxPalette.Emerald700,
     onSuccess = MaxPalette.Paper000,
     successContainer = MaxPalette.Emerald100,
+    onSuccessContainer = MaxPalette.Emerald800,
     warning = MaxPalette.Amber700,
+    warningText = MaxPalette.Amber800,
     warningContainer = MaxPalette.Amber100,
+    onWarningContainer = MaxPalette.Amber800,
     danger = MaxPalette.Crimson700,
+    onDanger = MaxPalette.Paper000,
     dangerText = MaxPalette.Crimson700,
     dangerContainer = MaxPalette.Crimson100,
     onDangerContainer = MaxPalette.Crimson700,
-    codeBackground = MaxPalette.Paper100,
+    codeBackground = MaxPalette.PaperCode,
+    codeKeyword = MaxPalette.Cobalt700,
+    codeString = MaxPalette.Emerald700,
+    codeComment = MaxPalette.Ink600,
+    codeNumber = MaxPalette.Amber800,
+    codeType = MaxPalette.SyntaxLightType,
     scrim = Color(0x990F172A)
 )
 

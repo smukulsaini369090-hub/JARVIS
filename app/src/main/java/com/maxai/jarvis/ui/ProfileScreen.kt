@@ -25,7 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.maxai.jarvis.data.model.CustomAction
 import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
@@ -36,7 +36,7 @@ import com.maxai.jarvis.ui.viewmodel.ProfileViewModel
 fun ProfileScreen(
     onBack: () -> Unit,
     onNavigateToPersonalDetails: () -> Unit,
-    viewModel: ProfileViewModel = viewModel()
+    viewModel: ProfileViewModel = hiltViewModel()
 ) {
     val profile by viewModel.profileState.collectAsState()
     

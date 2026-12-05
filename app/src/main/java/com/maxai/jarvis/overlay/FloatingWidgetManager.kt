@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -25,22 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.lifecycle.setViewTreeViewModelStoreOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.maxai.jarvis.MaxAiAccessibilityService
-import com.maxai.jarvis.ui.theme.MAXAITheme
-import com.maxai.jarvis.ui.theme.MaxPalette
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.util.PreferenceManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import javax.inject.Inject
@@ -48,82 +37,17 @@ import javax.inject.Singleton
 import kotlin.math.abs
 
 /**
- * Legacy saved-state helper retained for [HitlOverlayManager] window attachment compatibility.
- */
-class DummySavedStateRegistryOwner : SavedStateRegistryOwner {
-    private val lifecycleRegistry = LifecycleRegistry(this)
-    private val controller = SavedStateRegistryController.create(this)
-
-    init {
-        controller.performRestore(null)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-    }
-
-    override val savedStateRegistry: SavedStateRegistry
-        get() = controller.savedStateRegistry
-
-    override val lifecycle: Lifecycle
-        get() = lifecycleRegistry
-}
-
-/**
- * Scoped lifecycle, saved-state, and ViewModelStore owner dedicated to one attached floating bubble.
- * Advances cleanly through `ON_DESTROY` and clears its [ViewModelStore] when the widget hides.
- */
-private class FloatingWidgetLifecycleOwner :
-    LifecycleOwner,
-    ViewModelStoreOwner,
-    SavedStateRegistryOwner {
-
-    private val lifecycleRegistry = LifecycleRegistry(this)
-    private val _viewModelStore = ViewModelStore()
-    private val savedStateController = SavedStateRegistryController.create(this)
-
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
-    override val viewModelStore: ViewModelStore get() = _viewModelStore
-    override val savedStateRegistry: SavedStateRegistry
-        get() = savedStateController.savedStateRegistry
-
-    fun onCreate() {
-        savedStateController.performRestore(null)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-    }
-
-    fun onResume() {
-        if (lifecycleRegistry.currentState == Lifecycle.State.CREATED) {
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        }
-        if (lifecycleRegistry.currentState == Lifecycle.State.STARTED) {
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        }
-    }
-
-    fun onDestroy() {
-        if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        }
-        if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-        }
-        if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED) {
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-        }
-        _viewModelStore.clear()
-    }
-}
-
-/**
  * System Overlay Floating Widget (drag handle bubble) allowing the user to trigger MAX AI from any screen.
  */
 @Singleton
 class FloatingWidgetManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val preferenceManager: PreferenceManager
 ) {
     private var windowManager: WindowManager? = null
     private var floatingView: ComposeView? = null
-    private var widgetLifecycleOwner: FloatingWidgetLifecycleOwner? = null
+    private var widgetLifecycleOwner: OverlayLifecycleOwner? = null
+    private var widgetLayoutParams: WindowManager.LayoutParams? = null
     private var isAddedToWindow = false
     private var isShowing = false
 
@@ -131,100 +55,146 @@ class FloatingWidgetManager @Inject constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     fun showWidget(@Suppress("UNUSED_PARAMETER") service: MaxAiAccessibilityService) {
-        if (!Settings.canDrawOverlays(context)) {
-            Timber.e("FloatingWidgetManager: SYSTEM_ALERT_WINDOW permission not granted.")
-            return
-        }
-        if (isShowing) return
+        runOnMainThread {
+            if (!Settings.canDrawOverlays(context)) {
+                Timber.e("FloatingWidgetManager: SYSTEM_ALERT_WINDOW permission not granted.")
+                return@runOnMainThread
+            }
+            if (isShowing) return@runOnMainThread
 
-        windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-            },
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = 0
-            y = 300
-        }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+                },
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = 0
+                y = 300
+            }
 
-        val owner = FloatingWidgetLifecycleOwner().apply { onCreate() }
-        val view = ComposeView(context).apply {
-            setViewTreeLifecycleOwner(owner)
-            setViewTreeViewModelStoreOwner(owner)
-            setViewTreeSavedStateRegistryOwner(owner)
-            setContent {
-                MAXAITheme {
-                    FloatingTriggerBubble()
+            val owner = OverlayLifecycleOwner().apply { onCreate() }
+            val view = ComposeView(context).apply {
+                owner.attachTo(this)
+                setContent {
+                    OverlayMaxTheme(preferenceManager = preferenceManager) {
+                        FloatingTriggerBubble()
+                    }
                 }
             }
-        }
 
-        var initialX = 0
-        var initialY = 0
-        var initialTouchX = 0f
-        var initialTouchY = 0f
-        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-        var isDragging = false
+            var initialX = 0
+            var initialY = 0
+            var initialTouchX = 0f
+            var initialTouchY = 0f
+            val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+            var isDragging = false
 
-        view.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
-                    isDragging = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = abs(event.rawX - initialTouchX)
-                    val dy = abs(event.rawY - initialTouchY)
-                    if (dx > touchSlop || dy > touchSlop) {
-                        isDragging = true
+            view.setOnTouchListener { v, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        isDragging = false
+                        true
                     }
-                    if (isDragging) {
-                        params.x = initialX - (event.rawX - initialTouchX).toInt()
-                        params.y = initialY + (event.rawY - initialTouchY).toInt()
-                        windowManager?.updateViewLayout(view, params)
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = abs(event.rawX - initialTouchX)
+                        val dy = abs(event.rawY - initialTouchY)
+                        if (dx > touchSlop || dy > touchSlop) {
+                            isDragging = true
+                        }
+                        if (isDragging) {
+                            params.x = initialX - (event.rawX - initialTouchX).toInt()
+                            params.y = initialY + (event.rawY - initialTouchY).toInt()
+                            clampParamsToDisplayBounds(params, view)
+                            runCatching { windowManager?.updateViewLayout(view, params) }
+                        }
+                        true
                     }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!isDragging) {
-                        v.performClick()
-                        sendActivateIntent()
+                    MotionEvent.ACTION_UP -> {
+                        if (!isDragging) {
+                            v.performClick()
+                            sendActivateIntent()
+                        }
+                        true
                     }
-                    true
+                    else -> false
                 }
-                else -> false
+            }
+
+            clampParamsToDisplayBounds(params, view)
+
+            try {
+                windowManager?.addView(view, params)
+                owner.onStartResume()
+                floatingView = view
+                widgetLifecycleOwner = owner
+                widgetLayoutParams = params
+                isAddedToWindow = true
+                isShowing = true
+                Timber.d("FloatingWidgetManager: Widget added to screen.")
+            } catch (e: Exception) {
+                Timber.e(e, "FloatingWidgetManager: Failed to add floating widget")
+                owner.onDestroy()
+                floatingView = null
+                widgetLifecycleOwner = null
+                widgetLayoutParams = null
+                isAddedToWindow = false
+                isShowing = false
             }
         }
+    }
 
-        try {
-            windowManager?.addView(view, params)
-            owner.onResume()
-            floatingView = view
-            widgetLifecycleOwner = owner
-            isAddedToWindow = true
-            isShowing = true
-            Timber.d("FloatingWidgetManager: Widget added to screen.")
-        } catch (e: Exception) {
-            Timber.e(e, "FloatingWidgetManager: Failed to add floating widget")
-            owner.onDestroy()
-            floatingView = null
-            widgetLifecycleOwner = null
-            isAddedToWindow = false
-            isShowing = false
+    /**
+     * Re-clamps the floating bubble inside visible screen bounds after configuration/rotation changes.
+     */
+    fun reclampToBounds() {
+        runOnMainThread {
+            val view = floatingView ?: return@runOnMainThread
+            val params = widgetLayoutParams ?: return@runOnMainThread
+            val wm = windowManager ?: return@runOnMainThread
+            if (!isShowing || (!view.isAttachedToWindow && view.parent == null)) return@runOnMainThread
+            clampParamsToDisplayBounds(params, view)
+            runCatching { wm.updateViewLayout(view, params) }
+                .onFailure { Timber.w(it, "FloatingWidgetManager: failed to reclamp on rotation") }
+        }
+    }
+
+    private fun clampParamsToDisplayBounds(params: WindowManager.LayoutParams, view: ComposeView) {
+        val metrics = context.resources.displayMetrics
+        val viewW = if (view.width > 0) view.width else (48 * metrics.density).toInt()
+        val viewH = if (view.height > 0) view.height else (48 * metrics.density).toInt()
+        val wm = windowManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+            val windowMetrics = wm.currentWindowMetrics
+            val bounds = windowMetrics.bounds
+            val insets = windowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            val minX = insets.right
+            val maxX = (bounds.width() - insets.left - viewW).coerceAtLeast(minX)
+            val minY = insets.top
+            val maxY = (bounds.height() - insets.bottom - viewH).coerceAtLeast(minY)
+            params.x = params.x.coerceIn(minX, maxX)
+            params.y = params.y.coerceIn(minY, maxY)
+        } else {
+            val statusBarOffset = (24 * metrics.density).toInt()
+            val maxX = (metrics.widthPixels - viewW).coerceAtLeast(0)
+            val maxY = (metrics.heightPixels - viewH).coerceAtLeast(statusBarOffset)
+            params.x = params.x.coerceIn(0, maxX)
+            params.y = params.y.coerceIn(statusBarOffset, maxY)
         }
     }
 
@@ -233,23 +203,26 @@ class FloatingWidgetManager @Inject constructor(
      * and [ViewModelStoreOwner]. Safe to call even if `showWidget` is invoked again later.
      */
     fun hideWidget() {
-        val currentView = floatingView
-        val currentOwner = widgetLifecycleOwner
-        if (!isShowing && !isAddedToWindow && currentView == null && currentOwner == null) return
+        runOnMainThread {
+            val currentView = floatingView
+            val currentOwner = widgetLifecycleOwner
+            if (!isShowing && !isAddedToWindow && currentView == null && currentOwner == null) return@runOnMainThread
 
-        try {
-            if (currentView != null && (isAddedToWindow || currentView.isAttachedToWindow || currentView.parent != null)) {
-                windowManager?.removeView(currentView)
+            try {
+                if (currentView != null && (isAddedToWindow || currentView.isAttachedToWindow || currentView.parent != null)) {
+                    windowManager?.removeView(currentView)
+                }
+            } catch (e: Exception) {
+                Timber.e(e, "FloatingWidgetManager: Failed to remove floating widget")
+            } finally {
+                floatingView = null
+                widgetLayoutParams = null
+                isAddedToWindow = false
+                isShowing = false
+                currentOwner?.onDestroy()
+                widgetLifecycleOwner = null
+                Timber.d("FloatingWidgetManager: Widget removed and lifecycle destroyed.")
             }
-        } catch (e: Exception) {
-            Timber.e(e, "FloatingWidgetManager: Failed to remove floating widget")
-        } finally {
-            floatingView = null
-            isAddedToWindow = false
-            isShowing = false
-            currentOwner?.onDestroy()
-            widgetLifecycleOwner = null
-            Timber.d("FloatingWidgetManager: Widget removed and lifecycle destroyed.")
         }
     }
 
@@ -273,7 +246,7 @@ private fun FloatingTriggerBubble() {
             )
             .size(MaxSpacing.touchTargetMin)
             .background(
-                color = MaxPalette.Obsidian850,
+                color = colors.surfaceElevated,
                 shape = CircleShape
             ),
         contentAlignment = Alignment.Center
@@ -282,7 +255,7 @@ private fun FloatingTriggerBubble() {
             val strokePx = 1.5.dp.toPx()
             val insetRadius = (size.minDimension - strokePx) / 2f
             drawCircle(
-                color = colors.accent.copy(alpha = 0.7f),
+                color = colors.accentText.copy(alpha = 0.7f),
                 radius = insetRadius,
                 style = Stroke(width = strokePx)
             )
@@ -290,7 +263,7 @@ private fun FloatingTriggerBubble() {
         Icon(
             imageVector = Icons.Rounded.AutoAwesome,
             contentDescription = "Activate MAX AI",
-            tint = MaxPalette.AuroraCyan,
+            tint = colors.accentText,
             modifier = Modifier.size(22.dp)
         )
     }

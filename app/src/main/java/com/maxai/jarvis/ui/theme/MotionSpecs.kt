@@ -1,6 +1,9 @@
 package com.maxai.jarvis.ui.theme
 
 import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
@@ -78,13 +81,26 @@ fun rememberSystemReducedMotion(): Boolean {
     var systemReduced by remember(context) { mutableStateOf(MotionSpecs.isSystemReducedMotion(context)) }
 
     DisposableEffect(lifecycleOwner, context) {
+        val resolver = context.contentResolver
+        val scaleUri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+        val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                systemReduced = MotionSpecs.isSystemReducedMotion(context)
+            }
+        }
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_START) {
                 systemReduced = MotionSpecs.isSystemReducedMotion(context)
             }
         }
+        runCatching {
+            resolver.registerContentObserver(scaleUri, false, contentObserver)
+        }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching { resolver.unregisterContentObserver(contentObserver) }
+        }
     }
 
     return systemReduced

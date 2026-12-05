@@ -3,9 +3,8 @@ package com.maxai.jarvis.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.maxai.jarvis.data.db.CustomActionDao
-import com.maxai.jarvis.data.db.KnowledgeDao
 import com.maxai.jarvis.data.repository.AuthRepository
-import com.maxai.jarvis.data.repository.AuthResult
+import com.maxai.jarvis.data.repository.LocalDataWiper
 import com.maxai.jarvis.util.PreferenceManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -19,7 +18,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val knowledgeDao: KnowledgeDao,
+    private val localDataWiper: LocalDataWiper,
     private val customActionDao: CustomActionDao,
     val preferenceManager: PreferenceManager
 ) : ViewModel() {
@@ -77,10 +76,8 @@ class ProfileViewModel @Inject constructor(
 
     fun deleteAccount(onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
-            val result = authRepository.deleteAccount()
-            if (result is AuthResult.Success) {
-                onSuccess()
-            }
+            localDataWiper.wipeAll()
+            onSuccess()
         }
     }
 }

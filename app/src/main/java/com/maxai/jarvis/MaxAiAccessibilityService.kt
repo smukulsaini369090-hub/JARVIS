@@ -44,6 +44,7 @@ import com.maxai.jarvis.overlay.MaxAiOverlayManager
 import com.maxai.jarvis.overlay.MaxAiStatus
 import com.maxai.jarvis.overlay.TeachingOverlayManager
 import com.maxai.jarvis.overlay.FloatingWidgetManager
+import com.maxai.jarvis.overlay.HitlOutcome
 import com.maxai.jarvis.overlay.HitlOverlayManager
 import com.maxai.jarvis.util.*
 import dagger.hilt.android.AndroidEntryPoint
@@ -162,10 +163,10 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
     override fun onServiceConnected() {
         try {
             super.onServiceConnected()
-            overlayManager = MaxAiOverlayManager(this)
-            labelOverlayManager = MaxAiLabelOverlayManager(this)
-            gridOverlayManager = MaxAiGridOverlayManager(this)
-            teachingOverlayManager = TeachingOverlayManager(this)
+            overlayManager = MaxAiOverlayManager(this, preferenceManager)
+            labelOverlayManager = MaxAiLabelOverlayManager(this, preferenceManager)
+            gridOverlayManager = MaxAiGridOverlayManager(this, preferenceManager)
+            teachingOverlayManager = TeachingOverlayManager(this, preferenceManager)
             accessibilityRepository.registerService(this)
             gestureExecutor.attachService(this)
             hitlOverlayManager.attachService(this)
@@ -298,12 +299,41 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
         return false
     }
 
+    enum class ActionExecutionOutcome {
+        EXECUTED,
+        CANCELLED_BY_USER,
+        FAILED
+    }
+
     internal suspend fun handleAiAction(action: AiAction): Boolean {
-        val sanitizedAction = ContextLeakageSanitizer.validateAndSanitize(action) ?: return false
+        return executeAiAction(action) == ActionExecutionOutcome.EXECUTED
+    }
+
+    internal suspend fun executeAiAction(action: AiAction): ActionExecutionOutcome {
+        val sanitizedAction = ContextLeakageSanitizer.validateAndSanitize(action)
+            ?: return ActionExecutionOutcome.FAILED
         // Resolve placeholders in message or value from session payload
         val resolvedAction = resolveActionPayloads(sanitizedAction)
-        
-        return when (resolvedAction.type) {
+
+        if (HitlSafetyInterceptor.requiresConfirmation(resolvedAction)) {
+            val actionDescription = HitlSafetyInterceptor.buildActionDescription(resolvedAction)
+            speak("Please confirm: $actionDescription")
+            when (hitlOverlayManager.awaitUserConfirmation(actionDescription)) {
+                HitlOutcome.APPROVED -> Unit
+                HitlOutcome.TIMED_OUT -> {
+                    voiceAssistantController.updateStatus(MaxAiStatus.Idle)
+                    speak("Confirmation timed out. Action cancelled.")
+                    return ActionExecutionOutcome.CANCELLED_BY_USER
+                }
+                HitlOutcome.DENIED, HitlOutcome.CANCELLED, HitlOutcome.UNAVAILABLE -> {
+                    voiceAssistantController.updateStatus(MaxAiStatus.Idle)
+                    speak("Action cancelled.")
+                    return ActionExecutionOutcome.CANCELLED_BY_USER
+                }
+            }
+        }
+
+        val succeeded = when (resolvedAction.type) {
             "MESSAGING" -> {
                 val recipient = resolvedAction.recipient ?: ""
                 val message = resolvedAction.message ?: ""
@@ -387,17 +417,23 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                 true
             }
             "AUTOMATION" -> {
-                val steps = resolvedAction.steps ?: return true
+                val steps = resolvedAction.steps ?: return ActionExecutionOutcome.EXECUTED
                 sessionPayload.clear() // Clear context for new chain
                 speak("Sir, starting your multi-step task.")
                 for ((index, step) in steps.withIndex()) {
                     voiceAssistantController.updateStatus(MaxAiStatus.Executing("Step ${index + 1} of ${steps.size}"))
-                    if (!handleAiAction(step)) {
-                        if (!step.continueOnError) {
-                            speak("Sir, step ${index + 1} failed. Stopping.")
-                            return false
-                        } else {
-                            Timber.w("Step ${index + 1} failed, but continuing as configured.")
+                    when (executeAiAction(step)) {
+                        ActionExecutionOutcome.EXECUTED -> Unit
+                        ActionExecutionOutcome.CANCELLED_BY_USER -> {
+                            return ActionExecutionOutcome.CANCELLED_BY_USER
+                        }
+                        ActionExecutionOutcome.FAILED -> {
+                            if (!step.continueOnError) {
+                                speak("Sir, step ${index + 1} failed. Stopping.")
+                                return ActionExecutionOutcome.FAILED
+                            } else {
+                                Timber.w("Step ${index + 1} failed, but continuing as configured.")
+                            }
                         }
                     }
                     delay(800.milliseconds)
@@ -517,6 +553,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
             }
             else -> false
         }
+        return if (succeeded) ActionExecutionOutcome.EXECUTED else ActionExecutionOutcome.FAILED
     }
 
     private fun resolveActionPayloads(action: AiAction): AiAction {
@@ -1749,17 +1786,28 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // This ensures overlay and other UI components re-evaluate theme on system changes
+        floatingWidgetManager.reclampToBounds()
+        if (::labelOverlayManager.isInitialized) {
+            labelOverlayManager.clearLabels()
+        }
         Timber.d("MaxAI: System Configuration changed (Theme/Orientation)")
     }
 
-    override fun onInterrupt() { cleanup() }
+    override fun onInterrupt() {
+        hitlOverlayManager.detachService(this)
+        voiceAssistantController.interruptActiveCommand()
+        cleanup()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         gestureExecutor.detachService()
-        hitlOverlayManager.detachService()
+        hitlOverlayManager.detachService(this)
         voiceAssistantController.unregisterAccessibilityService()
-        overlayManager.destroy()
+        if (::teachingOverlayManager.isInitialized) teachingOverlayManager.destroy()
+        if (::gridOverlayManager.isInitialized) gridOverlayManager.destroy()
+        if (::labelOverlayManager.isInitialized) labelOverlayManager.destroy()
+        if (::overlayManager.isInitialized) overlayManager.destroy()
         floatingWidgetManager.hideWidget()
         cleanup()
     }

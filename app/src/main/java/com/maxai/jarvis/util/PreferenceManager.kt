@@ -28,6 +28,7 @@ class PreferenceManager @Inject constructor(
         private val IS_WAKE_WORD_ENABLED = booleanPreferencesKey("is_wake_word_enabled")
         private val IS_JARVIS_VOICE_ENABLED = booleanPreferencesKey("is_jarvis_voice_enabled")
         private val IS_DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("is_dynamic_color_enabled")
+        private val THEME_MODE = stringPreferencesKey("theme_mode")
         
         // Keys for EncryptedSharedPreferences
         private const val KEY_USER_NAME = "secure_user_name"
@@ -60,6 +61,15 @@ class PreferenceManager @Inject constructor(
     suspend fun setDynamicColorEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[IS_DYNAMIC_COLOR_ENABLED] = enabled
+        }
+    }
+
+    val themeMode: Flow<String> = context.dataStore.data
+        .map { preferences -> preferences[THEME_MODE] ?: "SYSTEM" }
+
+    suspend fun setThemeMode(mode: String) {
+        context.dataStore.edit { preferences ->
+            preferences[THEME_MODE] = mode
         }
     }
 
@@ -150,6 +160,6 @@ class PreferenceManager @Inject constructor(
         context.dataStore.edit { preferences ->
             preferences.clear()
         }
-        securePrefs.edit().clear().apply()
+        securePrefs.edit().clear().commit()
     }
 }

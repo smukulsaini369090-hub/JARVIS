@@ -1,182 +1,351 @@
 package com.maxai.jarvis.overlay
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowManager
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GppMaybe
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.maxai.jarvis.MaxAiAccessibilityService
+import com.maxai.jarvis.ui.theme.MaxRadii
+import com.maxai.jarvis.ui.theme.MaxSpacing
+import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.util.PreferenceManager
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
 
+enum class HitlOutcome {
+    APPROVED,
+    DENIED,
+    TIMED_OUT,
+    CANCELLED,
+    UNAVAILABLE
+}
+
 /**
  * Human-In-The-Loop (HITL) WindowManager Dialog.
- * Pauses background execution until the user manually confirms or denies a sensitive action.
+ * Pauses background execution until the user manually confirms or denies a sensitive action,
+ * failing safe on timeout, detachment, or command cancellation.
  */
 @Singleton
 class HitlOverlayManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val preferenceManager: PreferenceManager
 ) {
+    companion object {
+        private const val CONFIRMATION_TIMEOUT_MS = 20_000L
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var serviceRef: MaxAiAccessibilityService? = null
+    private var currentView: ComposeView? = null
+    private var currentOwner: OverlayLifecycleOwner? = null
+    private var activeContinuation: CancellableContinuation<HitlOutcome>? = null
 
     fun attachService(service: MaxAiAccessibilityService) {
-        this.serviceRef = service
-        this.windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        runOnMainThread {
+            this.serviceRef = service
+            this.windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        }
     }
 
-    fun detachService() {
-        this.serviceRef = null
-        this.windowManager = null
-    }
-
-    suspend fun awaitUserConfirmation(actionDescription: String): Boolean = suspendCancellableCoroutine { continuation ->
-        val wm = windowManager
-        val service = serviceRef
-
-        if (wm == null || service == null) {
-            Timber.w("HitlOverlayManager: Service or WindowManager not attached. Failing safe (Deny).")
-            if (continuation.isActive) continuation.resume(false)
-            return@suspendCancellableCoroutine
-        }
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 150
-        }
-
-        var viewAdded = false
-        val composeView = ComposeView(context).apply {
-            setViewTreeLifecycleOwner(service)
-            // Reusing the DummySavedStateRegistryOwner trick from FloatingWidgetManager 
-            // since AccessibilityService doesn't natively implement SavedStateRegistryOwner.
-            setViewTreeSavedStateRegistryOwner(DummySavedStateRegistryOwner())
-            
-            setContent {
-                HitlDialogUI(
-                    actionDescription = actionDescription,
-                    onAllow = {
-                        if (viewAdded && continuation.isActive) {
-                            wm.removeView(this)
-                            viewAdded = false
-                            continuation.resume(true)
-                        }
-                    },
-                    onDeny = {
-                        if (viewAdded && continuation.isActive) {
-                            wm.removeView(this)
-                            viewAdded = false
-                            continuation.resume(false)
-                        }
-                    }
-                )
+    fun detachService(expectedService: MaxAiAccessibilityService? = null) {
+        val cleanup = {
+            if (expectedService == null || serviceRef === expectedService) {
+                dismissInternal(result = HitlOutcome.CANCELLED)
+                this.serviceRef = null
+                this.windowManager = null
             }
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup()
+        } else {
+            mainHandler.post(cleanup)
+        }
+    }
 
-        continuation.invokeOnCancellation {
-            MainScope().launch {
-                if (viewAdded) {
-                    try {
-                        wm.removeView(composeView)
-                        viewAdded = false
-                    } catch (e: Exception) {
-                        Timber.e(e, "Error removing HITL view on cancellation")
+    fun dismissPending() {
+        runOnMainThread {
+            dismissInternal(result = HitlOutcome.CANCELLED)
+        }
+    }
+
+    suspend fun awaitUserConfirmation(actionDescription: String): HitlOutcome {
+        val outcome = withTimeoutOrNull(CONFIRMATION_TIMEOUT_MS) {
+            awaitDialogResponse(actionDescription)
+        }
+        if (outcome == null) {
+            dismissPending()
+            return HitlOutcome.TIMED_OUT
+        }
+        return outcome
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private suspend fun awaitDialogResponse(actionDescription: String): HitlOutcome =
+        suspendCancellableCoroutine { continuation ->
+            val runOnMain = Runnable {
+                val wm = windowManager
+                val service = serviceRef
+
+                if (!continuation.isActive) {
+                    return@Runnable
+                }
+                if (wm == null || service == null) {
+                    Timber.w("HitlOverlayManager: Service or WindowManager not attached. Failing safe.")
+                    if (continuation.isActive) continuation.resume(HitlOutcome.UNAVAILABLE)
+                    return@Runnable
+                }
+
+                // Dismiss any stale prompt before showing a new confirmation card.
+                dismissInternal(result = HitlOutcome.CANCELLED)
+
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    y = 120
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                     }
                 }
+
+                val owner = OverlayLifecycleOwner().apply { onCreate() }
+                val composeView = ComposeView(service).apply {
+                    owner.attachTo(this)
+                    setOnTouchListener { _, event ->
+                        if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                            dismissInternal(result = HitlOutcome.DENIED)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    setContent {
+                        OverlayMaxTheme(preferenceManager = preferenceManager) {
+                            HitlDialogUI(
+                                actionDescription = actionDescription,
+                                onAllow = { dismissInternal(result = HitlOutcome.APPROVED) },
+                                onDeny = { dismissInternal(result = HitlOutcome.DENIED) }
+                            )
+                        }
+                    }
+                }
+
+                activeContinuation = continuation
+                currentView = composeView
+                currentOwner = owner
+
+                continuation.invokeOnCancellation {
+                    mainHandler.post {
+                        if (activeContinuation === continuation) {
+                            dismissInternal(result = null)
+                        }
+                    }
+                }
+
+                runCatching {
+                    wm.addView(composeView, params)
+                    owner.onStartResume()
+                }.onFailure { e ->
+                    Timber.e(e, "Failed to add HITL overlay")
+                    dismissInternal(result = HitlOutcome.UNAVAILABLE)
+                }
+            }
+
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                runOnMain.run()
+            } else {
+                mainHandler.post(runOnMain)
             }
         }
 
-        try {
-            wm.addView(composeView, params)
-            viewAdded = true
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to add HITL overlay")
-            if (continuation.isActive) continuation.resume(false)
+    private fun dismissInternal(result: HitlOutcome?) {
+        val view = currentView
+        val owner = currentOwner
+        val continuation = activeContinuation
+        val wm = windowManager
+
+        currentView = null
+        currentOwner = null
+        activeContinuation = null
+
+        if (view != null && wm != null) {
+            runCatching {
+                if (view.isAttachedToWindow || view.parent != null) {
+                    wm.removeView(view)
+                }
+            }.onFailure { e ->
+                Timber.e(e, "Error removing HITL overlay view")
+            }
+        }
+        owner?.onDestroy()
+
+        if (result != null && continuation != null && continuation.isActive) {
+            continuation.resume(result)
         }
     }
 }
 
 @Composable
 fun HitlDialogUI(actionDescription: String, onAllow: () -> Unit, onDeny: () -> Unit) {
-    Surface(
+    val colors = MaxTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val cardShape = RoundedCornerShape(MaxRadii.card)
+
+    Box(
         modifier = Modifier
-            .padding(24.dp)
             .fillMaxWidth()
-            .adaptiveGlass(shape = RoundedCornerShape(24.dp)),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 16.dp
+            .padding(MaxSpacing.lg),
+        contentAlignment = Alignment.Center
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .adaptiveGlass(shape = cardShape),
+            shape = cardShape,
+            color = Color.Transparent,
+            shadowElevation = 12.dp
         ) {
-            Text(
-                text = "⚠️ Security Guardrail",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.error
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "MAX AI is about to execute a sensitive action:",
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 14.sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = actionDescription,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(vertical = 8.dp)
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(MaxSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
             ) {
-                OutlinedButton(
-                    onClick = onDeny,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
                 ) {
-                    Text("Deny Action")
+                    Surface(
+                        modifier = Modifier.size(36.dp),
+                        shape = RoundedCornerShape(MaxRadii.control),
+                        color = colors.dangerContainer
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.GppMaybe,
+                                contentDescription = null,
+                                tint = colors.dangerText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Confirm sensitive action",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                        modifier = Modifier.semantics { heading() }
+                    )
                 }
-                Button(
-                    onClick = onAllow,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+
+                Text(
+                    text = "MAX AI paused execution for your approval before continuing:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary
+                )
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(MaxRadii.control),
+                    color = colors.surfaceRaised,
+                    border = BorderStroke(1.dp, colors.borderHairline)
                 ) {
-                    Text("Allow Execution")
+                    Text(
+                        text = actionDescription,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.accentText,
+                        modifier = Modifier.padding(MaxSpacing.md)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onDeny()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                        shape = RoundedCornerShape(MaxRadii.control),
+                        border = BorderStroke(1.dp, colors.dangerText.copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.dangerText)
+                    ) {
+                        Text("Deny", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onAllow()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                        shape = RoundedCornerShape(MaxRadii.control),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.success,
+                            contentColor = colors.onSuccess
+                        )
+                    ) {
+                        Text("Allow", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }

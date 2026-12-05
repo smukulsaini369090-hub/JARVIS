@@ -632,5 +632,9 @@ class Step3ChatTest {
         override suspend fun clearSession(sessionId: String) {
             items.value = items.value.filterNot { it.sessionId == sessionId }
         }
+
+        override suspend fun clearAllMessages() {
+            items.value = emptyList()
+        }
     }
 }

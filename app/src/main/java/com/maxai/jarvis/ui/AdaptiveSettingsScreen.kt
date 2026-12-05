@@ -8,19 +8,25 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Help
@@ -32,6 +38,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Gavel
@@ -59,6 +66,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -69,6 +78,7 @@ import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,13 +95,18 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.maxai.jarvis.BuildConfig
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
@@ -100,9 +115,9 @@ import com.maxai.jarvis.ui.theme.MotionSpecs
 import com.maxai.jarvis.ui.theme.VisualVibe
 import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 import com.maxai.jarvis.ui.viewmodel.SettingsViewModel
+import com.maxai.jarvis.util.ActivityUtils
 import com.maxai.jarvis.util.BiometricAuthManager
 import com.maxai.jarvis.util.CompatibilityManager
-import com.maxai.jarvis.util.MemoryManager
 import com.maxai.jarvis.util.OEMManager
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
@@ -119,10 +134,21 @@ fun AdaptiveSettingsScreen(
     onNavigateToHelp: () -> Unit,
     onNavigateToPrivacy: () -> Unit = {},
     onNavigateToTerms: () -> Unit = {},
-    viewModel: SettingsViewModel = viewModel(),
+    viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val navigator = rememberListDetailPaneScaffoldNavigator<String>()
     val status by viewModel.status.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     ListDetailPaneScaffold(
         directive = navigator.scaffoldDirective,
@@ -171,14 +197,27 @@ fun SettingsListPane(
     val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val colors = MaxTheme.colors
+    val layoutDirection = LocalLayoutDirection.current
+    val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showCompatibilityDetails by remember { mutableStateOf(false) }
+
+    fun launchSystemIntent(intent: Intent, unavailableMessage: String) {
+        runCatching {
+            context.startActivity(intent)
+        }.onFailure {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(unavailableMessage)
+            }
+        }
+    }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
         modifier = Modifier.fillMaxSize().testTag("settings_screen"),
         containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             val scrolled = scrollBehavior.state.collapsedFraction > 0.01f
 
@@ -244,9 +283,13 @@ fun SettingsListPane(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .padding(horizontal = MaxSpacing.screenHorizontal),
-                contentPadding = innerPadding,
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentPadding = PaddingValues(
+                    start = innerPadding.calculateStartPadding(layoutDirection) + MaxSpacing.screenHorizontal,
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection) + MaxSpacing.screenHorizontal,
+                    bottom = innerPadding.calculateBottomPadding() + MaxSpacing.lg
+                ),
                 verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
             ) {
                 item(key = "user_header") {
@@ -312,6 +355,10 @@ fun SettingsListPane(
                     ChatEntryCard(onClick = onNavigateToChat)
                 }
 
+                item(key = "system_status_header", contentType = "header") {
+                    SectionHeader("System Status")
+                }
+
                 item(key = "status_card", contentType = "status") {
                     CompatibilityReportCard(onClick = { showCompatibilityDetails = true })
                 }
@@ -327,14 +374,25 @@ fun SettingsListPane(
                         icon = Icons.Rounded.AccessibilityNew,
                         isActive = status.isServiceEnabled,
                         onClick = {
-                            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                            context.startActivity(intent)
+                            launchSystemIntent(
+                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                                "Accessibility settings unavailable on this device"
+                            )
                         }
                     )
                 }
 
                 item(key = "appearance_header", contentType = "header") {
                     SectionHeader("Appearance")
+                }
+
+                item(key = "theme_mode_toggle", contentType = "appearance") {
+                    CommandLibraryCard(
+                        title = "Theme appearance",
+                        subtitle = "Current: ${status.themeMode.label}",
+                        icon = Icons.Rounded.DarkMode,
+                        onClick = { settingsViewModel.cycleThemeMode() }
+                    )
                 }
 
                 item(key = "dynamic_color_toggle", contentType = "appearance") {
@@ -358,8 +416,10 @@ fun SettingsListPane(
                         icon = Icons.Rounded.NotificationsActive,
                         isGranted = status.hasNotificationAccess,
                         onClick = {
-                            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                            context.startActivity(intent)
+                            launchSystemIntent(
+                                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                                "Notification access settings unavailable"
+                            )
                         }
                     )
                 }
@@ -371,9 +431,13 @@ fun SettingsListPane(
                         icon = Icons.Rounded.Layers,
                         isGranted = status.hasOverlayPermission,
                         onClick = {
-                            val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
-                            intent.data = "package:${context.packageName}".toUri()
-                            context.startActivity(intent)
+                            launchSystemIntent(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    "package:${context.packageName}".toUri()
+                                ),
+                                "Overlay settings unavailable on this device"
+                            )
                         }
                     )
                 }
@@ -385,9 +449,13 @@ fun SettingsListPane(
                         icon = Icons.Rounded.SettingsBrightness,
                         isGranted = status.hasWriteSettings,
                         onClick = {
-                            val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
-                            intent.data = "package:${context.packageName}".toUri()
-                            context.startActivity(intent)
+                            launchSystemIntent(
+                                Intent(
+                                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                    "package:${context.packageName}".toUri()
+                                ),
+                                "System write-settings unavailable"
+                            )
                         }
                     )
                 }
@@ -395,12 +463,27 @@ fun SettingsListPane(
                 item(key = "battery_optimization", contentType = "permission") {
                     PermissionToggle(
                         title = "Ignore battery optimization",
-                        description = "Required to keep background monitoring active.",
+                        description = if (status.isIgnoringBatteryOptimizations) {
+                            "Unrestricted background access active."
+                        } else {
+                            "Required to keep background monitoring active."
+                        },
                         icon = Icons.Rounded.BatteryChargingFull,
                         isGranted = status.isIgnoringBatteryOptimizations,
                         onClick = {
                             if (!status.isIgnoringBatteryOptimizations) {
-                                OEMManager.requestIgnoreBatteryOptimizations(context)
+                                runCatching { OEMManager.requestIgnoreBatteryOptimizations(context) }
+                                    .onFailure {
+                                        launchSystemIntent(
+                                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                                            "Battery optimization settings unavailable"
+                                        )
+                                    }
+                            } else {
+                                launchSystemIntent(
+                                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                                    "Battery optimization already unrestricted"
+                                )
                             }
                         }
                     )
@@ -422,8 +505,10 @@ fun SettingsListPane(
                         subtitle = "Enable system-level Hey Max trigger",
                         icon = Icons.Rounded.ManageAccounts,
                         onClick = {
-                            val intent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
-                            context.startActivity(intent)
+                            launchSystemIntent(
+                                Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
+                                "Voice assistant settings unavailable"
+                            )
                         }
                     )
                 }
@@ -506,7 +591,10 @@ fun SettingsListPane(
                                 putExtra(Intent.EXTRA_SUBJECT, "MAX AI Assistant")
                                 putExtra(Intent.EXTRA_TEXT, "Check out MAX AI Assistant for Android.")
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share MAX AI"))
+                            launchSystemIntent(
+                                Intent.createChooser(shareIntent, "Share MAX AI"),
+                                "No share targets available on this device"
+                            )
                         }
                     )
                 }
@@ -517,7 +605,7 @@ fun SettingsListPane(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "MAX AI Assistant v1.0.0 (Build 1)",
+                            text = "MAX AI Assistant v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                             style = MaxTypographyExtras.TabularMetric,
                             color = colors.textMuted
                         )
@@ -530,14 +618,18 @@ fun SettingsListPane(
                         onClick = {
                             if (!android.app.ActivityManager.isUserAMonkey()) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val activity = context as? FragmentActivity
-                                if (activity != null) {
+                                val activity = ActivityUtils.findActivity(context)
+                                if (activity != null && BiometricAuthManager.isBiometricAvailable(activity)) {
                                     BiometricAuthManager.showBiometricPrompt(
                                         activity = activity,
                                         title = "Authorize wipe",
                                         subtitle = "Confirm biometric to delete all data",
                                         onSuccess = { showDeleteDialog = true },
-                                        onError = {}
+                                        onError = { err ->
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar(err)
+                                            }
+                                        }
                                     )
                                 } else {
                                     showDeleteDialog = true
@@ -572,20 +664,24 @@ fun SettingsListPane(
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
+            containerColor = colors.surfaceElevated,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            shape = RoundedCornerShape(MaxRadii.card),
             confirmButton = {
                 TextButton(onClick = {
-                    coroutineScope.launch {
-                        preferenceManager.clearAllData()
-                        MemoryManager.saveUserName(context, "")
+                    settingsViewModel.wipeAllLocalMemory {
                         showDeleteDialog = false
                     }
-                }) { Text("Confirm") }
+                }) { Text("Confirm", color = colors.dangerText) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel", color = colors.textSecondary) }
             },
             title = { Text("Wipe all data?") },
-            text = { Text("This will permanently delete your local account and all saved personal memory.") }
+            text = {
+                Text("This permanently erases your local account, chat history, knowledge base, notes, custom commands, saved preferences, and API keys.")
+            }
         )
     }
 }
@@ -666,8 +762,12 @@ fun CommandLibraryCard(
     val delayMs = remember { OEMManager.getInteractionDelayMs() }
     val cardShape = RoundedCornerShape(MaxRadii.card)
 
+    var lastClickAt by remember { mutableStateOf(0L) }
     Surface(
         onClick = {
+            val now = System.currentTimeMillis()
+            if (now - lastClickAt < 400L) return@Surface
+            lastClickAt = now
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             if (delayMs > 0) {
                 scope.launch {
@@ -820,12 +920,19 @@ fun CompatibilityDetailsDialog(onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.surfaceElevated,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textSecondary,
+        shape = RoundedCornerShape(MaxRadii.card),
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text("Close", color = colors.accentText) }
         },
         title = { Text("Feature status and reasons", fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+            ) {
                 matrix.forEach { feature ->
                     Row(verticalAlignment = Alignment.Top) {
                         Icon(
@@ -943,12 +1050,15 @@ fun WelcomeDetailPane(
 ) {
     val colors = MaxTheme.colors
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding(),
         contentAlignment = Alignment.Center
     ) {
         VisualVibe.LiquidBackground()
         Surface(
             modifier = Modifier
+                .verticalScroll(rememberScrollState())
                 .padding(MaxSpacing.xxl)
                 .widthIn(max = MaxSpacing.readingMaxWidth)
                 .fillMaxWidth(),

@@ -46,6 +46,7 @@ class VoiceAssistantController @Inject constructor(
     private var lastCopiedText: String? = null
     private var lastMediaActionTime = 0L
     private var mediaMonitorJob: Job? = null
+    private var activeCommandJob: Job? = null
 
     companion object {
         private const val MEDIA_COOLDOWN_MS = 6000L // 6 seconds immunity after playing music
@@ -255,6 +256,7 @@ class VoiceAssistantController @Inject constructor(
 
     fun unregisterAccessibilityService() {
         Timber.d("VoiceAssistantController: Accessibility Service Unregistered")
+        interruptActiveCommand()
         this.accessibilityServiceReference = null
         this.isSessionActive = false
         this.startedFromInAppUi = false
@@ -264,6 +266,12 @@ class VoiceAssistantController @Inject constructor(
         edgeGlowOverlayManager = null
         isEdgeGlowBoundToService = false
         _isSystemEdgeGlowActive.value = false
+    }
+
+    fun interruptActiveCommand() {
+        activeCommandJob?.cancel()
+        activeCommandJob = null
+        isProcessingCommand = false
     }
 
     fun startSession() {
@@ -278,7 +286,7 @@ class VoiceAssistantController @Inject constructor(
                     overlayManager = attachedService.overlayManager
                 }
                 if (overlayManager == null) {
-                    overlayManager = MaxAiOverlayManager(context)
+                    overlayManager = MaxAiOverlayManager(context, preferenceManager)
                 }
                 if (edgeGlowOverlayManager == null) {
                     edgeGlowOverlayManager = EdgeGlowOverlayManager(attachedService ?: context)
@@ -336,7 +344,7 @@ class VoiceAssistantController @Inject constructor(
             Timber.d("VoiceAssistantController: Pill tapped during speech/execution -> Interrupting TTS & activating listening for next command.")
             speechRepository.stopSpeaking()
             speechRepository.cancelListening()
-            isProcessingCommand = false
+            interruptActiveCommand()
             autoResumeListening(delayBeforeStartMs = 150L)
         } else if (currentStatus is MaxAiStatus.Listening || currentStatus is MaxAiStatus.Dictating) {
             Timber.d("VoiceAssistantController: Pill tapped while listening -> Deactivating to Idle.")
@@ -494,7 +502,7 @@ class VoiceAssistantController @Inject constructor(
             Timber.w("VoiceAssistantController: processCommand ignored - Session not active.")
             return
         }
-        serviceScope.launch {
+        activeCommandJob = serviceScope.launch {
             if (isProcessingCommand) return@launch
             isProcessingCommand = true
             
@@ -552,15 +560,23 @@ class VoiceAssistantController @Inject constructor(
                     if (aiAction.type == "MEDIA") {
                         lastMediaActionTime = System.currentTimeMillis()
                     }
-                    val success = executeAction(aiAction)
-                    if (!success && aiAction.type != "CHAT") {
-                        accessibilityServiceReference?.handleTeachingFailure(processedCommand)
+                    when (executeActionOutcome(aiAction)) {
+                        com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.EXECUTED -> Unit
+                        com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.CANCELLED_BY_USER -> Unit
+                        com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.FAILED -> {
+                            if (aiAction.type != "CHAT") {
+                                accessibilityServiceReference?.handleTeachingFailure(processedCommand)
+                            }
+                        }
                     }
                     ConversationManager.record(cleanCommand, aiAction, context)
                 } else {
                     speechRepository.speakAndWait("Sir, I didn't quite get that.")
                     accessibilityServiceReference?.handleTeachingFailure(processedCommand)
                 }
+            } catch (e: CancellationException) {
+                Timber.d("VoiceAssistantController: Command interrupted/cancelled cleanly.")
+                throw e
             } catch (e: Exception) {
                 Timber.e(e, "Error processing command in Controller")
                 speechRepository.speakAndWait("Sir, I encountered an error processing that.")
@@ -568,13 +584,20 @@ class VoiceAssistantController @Inject constructor(
             } finally {
                 Timber.d("VoiceAssistantController: Command processing finished.")
                 isProcessingCommand = false
-                _status.value = MaxAiStatus.Idle
-                autoResumeListening(delayBeforeStartMs = 500L)
+                if (_status.value !is MaxAiStatus.Listening && _status.value !is MaxAiStatus.Dictating) {
+                    _status.value = MaxAiStatus.Idle
+                }
+                if (activeCommandJob === coroutineContext[Job]) {
+                    activeCommandJob = null
+                    autoResumeListening(delayBeforeStartMs = 500L)
+                }
             }
         }
     }
 
-    private suspend fun executeAction(action: AiAction): Boolean {
+    private suspend fun executeActionOutcome(
+        action: AiAction
+    ): com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome {
         val isA11yRequired = when (action.type) {
             "MESSAGING", "AUTOMATION", "OPEN_APP", "SEARCH", "VISION", "MEDIA", "CALENDAR" -> true
             else -> false
@@ -582,13 +605,13 @@ class VoiceAssistantController @Inject constructor(
 
         if (isA11yRequired && accessibilityServiceReference == null) {
             speechRepository.speakAndWait("Sir, I need Accessibility permission to perform this task. Please enable it in settings.")
-            return false
+            return com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.FAILED
         }
 
         return if (accessibilityServiceReference != null && isA11yRequired) {
-            accessibilityServiceReference!!.handleAiAction(action)
+            accessibilityServiceReference!!.executeAiAction(action)
         } else {
-            when (action.type) {
+            val ok = when (action.type) {
                 "SYSTEM_CONTROL" -> {
                     handleSystemControl(action)
                     true
@@ -609,6 +632,11 @@ class VoiceAssistantController @Inject constructor(
                     speechRepository.speakAndWait(resp)
                     true
                 }
+            }
+            if (ok) {
+                com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.EXECUTED
+            } else {
+                com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.FAILED
             }
         }
     }

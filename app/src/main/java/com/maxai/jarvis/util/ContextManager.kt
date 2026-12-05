@@ -70,6 +70,13 @@ class ContextManager @Inject constructor(
         )
     }
 
+    suspend fun clearShortTermMemory() {
+        historyMutex.withLock {
+            slidingWindowHistory.clear()
+        }
+        currentScreenState = ScreenContextState()
+    }
+
     suspend fun getShortTermSummary(): String = historyMutex.withLock {
         if (slidingWindowHistory.isEmpty()) return "None"
         val sb = StringBuilder()

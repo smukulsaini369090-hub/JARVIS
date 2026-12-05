@@ -23,4 +23,11 @@ object LastActionRegistry {
     }
 
     fun getLastCommand(): String = lastPrompt
+
+    fun clear() {
+        lastPrompt = ""
+        lastResponse = ""
+        lastPlatform = ""
+        lastRecipient = ""
+    }
 }
