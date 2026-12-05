@@ -1,16 +1,39 @@
 package com.maxai.jarvis.data.repository
 
 import android.content.Context
+import com.google.ai.client.generativeai.GenerativeModel
+import com.google.ai.client.generativeai.type.InvalidAPIKeyException
+import com.google.ai.client.generativeai.type.QuotaExceededException
+import com.google.firebase.appcheck.FirebaseAppCheck
 import com.maxai.jarvis.data.model.NotificationCategory
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.util.AiAction
 import com.maxai.jarvis.util.ContextManager
+import com.maxai.jarvis.util.MemoryManager
 import com.maxai.jarvis.util.MessageParser
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.SystemPromptRegistry
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.tasks.await
+import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Discrete token/lifecycle events emitted while streaming conversational responses in chat.
+ */
+sealed interface ChatStreamEvent {
+    data class Started(val modelName: String) : ChatStreamEvent
+    data class Chunk(val text: String) : ChatStreamEvent
+    data class Completed(val fullText: String, val modelName: String) : ChatStreamEvent
+    data class Error(val message: String, val recoverable: Boolean = true) : ChatStreamEvent
+}
 
 @Singleton
 class AiRepository @Inject constructor(
@@ -24,6 +47,7 @@ class AiRepository @Inject constructor(
     suspend fun saveKnowledge(category: String, content: String) {
         knowledgeDao.insertKnowledge(com.maxai.jarvis.data.model.Knowledge(category = category, content = content))
     }
+
     suspend fun parseCommand(command: String, history: String, entityContext: String): AiAction? {
         val cloudKey = keyManager.getApiKey()
         val action = if (!cloudKey.isNullOrBlank()) {
@@ -49,6 +73,127 @@ class AiRepository @Inject constructor(
         }
     }
 
+    /**
+     * Streams conversational Markdown responses over [GeminiKeyManager.getOrderedModelPipeline],
+     * propagating cancellation immediately, falling back cleanly when offline or without a key,
+     * and emitting structured [ChatStreamEvent] progress/error states.
+     */
+    fun streamChatFlow(
+        prompt: String,
+        conversationHistory: List<Pair<String, String>> = emptyList()
+    ): Flow<ChatStreamEvent> = flow {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) {
+            emit(ChatStreamEvent.Error("Enter a message to send.", recoverable = false))
+            return@flow
+        }
+
+        val cloudKey = runCatching { keyManager.getApiKey() }.getOrNull()
+        if (cloudKey.isNullOrBlank()) {
+            val offlineAction = runCatching { MessageParser.parseAsync(context, trimmed) }.getOrNull()
+            val offlineChatResponse = offlineAction?.response?.takeIf { offlineAction.type == "CHAT" && it.isNotBlank() }
+            if (offlineChatResponse != null) {
+                emit(ChatStreamEvent.Started("on-device"))
+                emit(ChatStreamEvent.Chunk(offlineChatResponse))
+                emit(ChatStreamEvent.Completed(offlineChatResponse, "on-device"))
+            } else {
+                emit(
+                    ChatStreamEvent.Error(
+                        message = "No Gemini API key configured. Open Cloud Key setup to connect Gemini streaming.",
+                        recoverable = true
+                    )
+                )
+            }
+            return@flow
+        }
+
+        // Acquire App Check best-effort so non-Firebase debug/test environments stay functional.
+        runCatching {
+            FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
+        }.onFailure { e ->
+            if (e is CancellationException) throw e
+            Timber.d("Chat stream proceeding without App Check token: ${e.message}")
+        }
+
+        val isJarvis = runCatching { preferenceManager.isJarvisVoiceEnabled.first() }.getOrDefault(false)
+        val memorySummary = runCatching { MemoryManager.getAllFactsSummary(context) }.getOrDefault("None")
+        val fullPrompt = buildConversationalPrompt(
+            userMessage = trimmed,
+            conversationHistory = conversationHistory,
+            memorySummary = memorySummary,
+            isJarvisPersona = isJarvis
+        )
+
+        val pipeline = keyManager.getOrderedModelPipeline()
+        var lastError: Throwable? = null
+
+        for (modelName in pipeline) {
+            val buffer = StringBuilder()
+            var emittedStart = false
+            try {
+                val model = GenerativeModel(modelName = modelName, apiKey = cloudKey)
+                model.generateContentStream(fullPrompt).collect { response ->
+                    val chunk = response.text
+                    if (!chunk.isNullOrEmpty()) {
+                        if (!emittedStart) {
+                            emittedStart = true
+                            emit(ChatStreamEvent.Started(modelName))
+                        }
+                        buffer.append(chunk)
+                        emit(ChatStreamEvent.Chunk(chunk))
+                    }
+                }
+                if (buffer.isNotEmpty()) {
+                    keyManager.saveWorkingModel(modelName)
+                    emit(ChatStreamEvent.Completed(buffer.toString(), modelName))
+                    return@flow
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: InvalidAPIKeyException) {
+                Timber.e(e, "Gemini API key rejected on $modelName")
+                emit(
+                    ChatStreamEvent.Error(
+                        message = if (buffer.isNotEmpty()) {
+                            "Response interrupted: Gemini API key was rejected."
+                        } else {
+                            "Gemini API key was rejected. Verify your key in Cloud Key setup."
+                        },
+                        recoverable = true
+                    )
+                )
+                return@flow
+            } catch (e: QuotaExceededException) {
+                lastError = e
+                Timber.w(e, "Gemini model '$modelName' quota exceeded.")
+                if (buffer.isNotEmpty()) {
+                    emit(
+                        ChatStreamEvent.Error(
+                            message = "Response interrupted due to API quota limits. Tap Retry to continue.",
+                            recoverable = true
+                        )
+                    )
+                    return@flow
+                }
+            } catch (e: Exception) {
+                lastError = e
+                Timber.w(e, "Gemini streaming '$modelName' failed.")
+                if (buffer.isNotEmpty()) {
+                    emit(
+                        ChatStreamEvent.Error(
+                            message = "Response interrupted while streaming. Tap Retry to try again.",
+                            recoverable = true
+                        )
+                    )
+                    return@flow
+                }
+            }
+        }
+
+        val errorDetail = mapStreamFailureToMessage(lastError)
+        emit(ChatStreamEvent.Error(message = errorDetail, recoverable = true))
+    }.flowOn(Dispatchers.IO)
+
     suspend fun analyzeShoppingContext(screenDescription: String): Pair<String, String>? {
         val cloudKey = keyManager.getApiKey() ?: return null
         return MessageParser.analyzeShopping(screenDescription, cloudKey, keyManager)
@@ -61,5 +206,55 @@ class AiRepository @Inject constructor(
 
     fun forceUnload() {
         MessageParser.forceUnload()
+    }
+}
+
+internal fun mapStreamFailureToMessage(error: Throwable?): String = when {
+    error is QuotaExceededException ->
+        "All Gemini models hit quota limits right now. Wait a moment and retry."
+    error is java.io.IOException ->
+        "Network connection unavailable. Check your internet connection and retry."
+    else -> "Unable to reach Gemini right now. Check your connection and retry."
+}
+
+/**
+ * Pure helper constructing the conversational Markdown prompt from recent turns and user memory.
+ */
+internal fun buildConversationalPrompt(
+    userMessage: String,
+    conversationHistory: List<Pair<String, String>>,
+    memorySummary: String,
+    isJarvisPersona: Boolean
+): String {
+    val persona = if (isJarvisPersona) {
+        "You are MAX AI (JARVIS persona), a crisp, polite, deeply capable Android assistant. Respond concisely in clean Markdown, using fenced code blocks with language tags for code."
+    } else {
+        "You are MAX AI, a helpful, concise, technical Android assistant. Format structured answers in clean Markdown and use fenced code blocks with language tags for code."
+    }
+
+    val historyBlock = if (conversationHistory.isEmpty()) {
+        "None"
+    } else {
+        conversationHistory.takeLast(8).joinToString("\n") { (role, text) ->
+            val label = if (role.equals("user", ignoreCase = true)) "User" else "Assistant"
+            "$label: $text"
+        }
+    }
+
+    return buildString {
+        appendLine(persona)
+        if (memorySummary.isNotBlank() && memorySummary != "None") {
+            appendLine()
+            appendLine("Known preferences/memory:")
+            appendLine(memorySummary)
+        }
+        if (historyBlock != "None") {
+            appendLine()
+            appendLine("Recent conversation:")
+            appendLine(historyBlock)
+        }
+        appendLine()
+        appendLine("User message:")
+        append(userMessage)
     }
 }

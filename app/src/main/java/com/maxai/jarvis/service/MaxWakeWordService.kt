@@ -8,6 +8,9 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.maxai.jarvis.R
 import com.maxai.jarvis.util.WakeWordManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import timber.log.Timber
 
 /**
@@ -15,6 +18,11 @@ import timber.log.Timber
  * Uses Vosk for no-key, offline detection.
  */
 class MaxWakeWordService : Service() {
+
+    companion object {
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+    }
 
     private var wakeWordManager: WakeWordManager? = null
     private val channelId = "wake_word_service_channel"
@@ -40,6 +48,7 @@ class MaxWakeWordService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        _isRunning.value = true
         createNotificationChannel()
         startServiceForeground()
         
@@ -153,6 +162,8 @@ class MaxWakeWordService : Service() {
 
     override fun onDestroy() {
         Timber.d("MaxWakeWordService being destroyed. Cleaning up...")
+        _isRunning.value = false
+        runCatching { unregisterReceiver(micStateReceiver) }
         wakeWordManager?.stop()
         super.onDestroy()
     }

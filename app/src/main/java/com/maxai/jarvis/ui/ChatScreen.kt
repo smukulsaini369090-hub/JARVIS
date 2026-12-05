@@ -1,172 +1,1211 @@
 package com.maxai.jarvis.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.maxai.jarvis.R
+import com.maxai.jarvis.overlay.MaxAiStatus
+import com.maxai.jarvis.ui.components.MarkdownRenderer
+import com.maxai.jarvis.ui.components.copyPlainText
+import com.maxai.jarvis.ui.graphics.AudioReactiveOrb
+import com.maxai.jarvis.ui.graphics.AuroraEdgeGlow
+import com.maxai.jarvis.ui.theme.MaxPalette
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.MaxTypographyExtras
+import com.maxai.jarvis.ui.theme.MotionSpecs
 import com.maxai.jarvis.ui.theme.VisualVibe
+import com.maxai.jarvis.ui.viewmodel.AssistantStage
+import com.maxai.jarvis.ui.viewmodel.ChatMessageItem
+import com.maxai.jarvis.ui.viewmodel.ChatRole
+import com.maxai.jarvis.ui.viewmodel.ChatViewModel
+import com.maxai.jarvis.ui.viewmodel.JarvisReadiness
+import com.maxai.jarvis.ui.viewmodel.StarterPrompt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private enum class PendingMicAction {
+    NONE,
+    VOICE_OVERLAY,
+    WAKE_WORD
+}
 
 /**
- * Step 1 starter shell for Route.Chat so every navigation entry from Settings is live and
- * functional prior to wiring streaming ChatViewModel and MarkdownRenderer in Step 3.
+ * Full MAX AI conversational workspace featuring persistent Room v6 sessions, streaming Markdown
+ * responses, stable LazyColumn message identity, live voice status, and a Jarvis readiness sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     onBack: () -> Unit,
     onOpenCommandLibrary: () -> Unit,
-    onOpenGeminiSetup: () -> Unit
+    onOpenGeminiSetup: () -> Unit,
+    viewModel: ChatViewModel = hiltViewModel()
 ) {
+    val uiState by viewModel.uiState.collectAsState()
     val colors = MaxTheme.colors
+    val reducedMotion = MaxTheme.reducedMotion
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val layoutDirection = LocalLayoutDirection.current
+    val coroutineScope = rememberCoroutineScope()
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    var inputText by rememberSaveable { mutableStateOf("") }
+    var showReadinessSheet by remember { mutableStateOf(false) }
+    var pendingMicAction by remember { mutableStateOf(PendingMicAction.NONE) }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingMicAction
+        pendingMicAction = PendingMicAction.NONE
+        viewModel.refreshReadiness()
+        if (granted) {
+            when (action) {
+                PendingMicAction.VOICE_OVERLAY -> viewModel.toggleVoiceOverlay()
+                PendingMicAction.WAKE_WORD -> viewModel.toggleWakeWordService()
+                PendingMicAction.NONE -> Unit
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshReadiness()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val listState = rememberLazyListState()
+    var autoFollow by remember { mutableStateOf(true) }
+
+    val isAtBottom by remember {
+        derivedStateOf {
+            if (listState.layoutInfo.totalItemsCount == 0) {
+                true
+            } else {
+                !listState.canScrollForward
+            }
+        }
+    }
+
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.lastScrolledBackward,
+                !listState.canScrollForward
+            )
+        }.collect { (scrolling, scrolledBack, reachedBottom) ->
+            if (scrolling && scrolledBack) {
+                autoFollow = false
+            } else if (reachedBottom) {
+                autoFollow = true
+            }
+        }
+    }
+
+    var previousCount by remember { mutableIntStateOf(0) }
+    val lastMessageLength = uiState.messages.lastOrNull()?.content?.length ?: 0
+
+    LaunchedEffect(uiState.messages.size, lastMessageLength, uiState.isGenerating) {
+        val count = uiState.messages.size
+        if (count > 0) {
+            val userAddedMessage = count > previousCount && uiState.messages.lastOrNull()?.role != ChatRole.ERROR
+            if (userAddedMessage) {
+                autoFollow = true
+            }
+            if (autoFollow || userAddedMessage) {
+                // Scroll to the trailing anchor item (at index == count) so tall Markdown stays pinned at bottom.
+                val bottomAnchorIndex = count
+                if (uiState.isGenerating) {
+                    listState.scrollToItem(bottomAnchorIndex)
+                } else {
+                    listState.animateScrollToItem(bottomAnchorIndex)
+                }
+            }
+        } else {
+            autoFollow = true
+        }
+        previousCount = count
+    }
+
+    val inAppAuraStatus = when {
+        uiState.voiceStatus != MaxAiStatus.Idle && !uiState.isSystemEdgeGlowShowing -> uiState.voiceStatus
+        uiState.voiceStatus == MaxAiStatus.Idle && uiState.stage == AssistantStage.STREAMING ->
+            MaxAiStatus.Processing(0.45f)
+        else -> MaxAiStatus.Idle
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("chat_screen")
+    ) {
         VisualVibe.LiquidBackground()
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets.safeDrawing.only(
+                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+            ),
             topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = "MAX AI Chat",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = colors.textPrimary
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    modifier = Modifier.size(7.dp),
-                                    shape = CircleShape,
-                                    color = colors.accentText
-                                ) {}
-                                Text(
-                                    text = "Workspace ready",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.textSecondary
-                                )
-                            }
-                        }
+                ChatTopBar(
+                    stage = uiState.stage,
+                    readiness = uiState.readiness,
+                    onBack = onBack,
+                    onOpenReadiness = {
+                        viewModel.refreshReadiness()
+                        showReadinessSheet = true
                     },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.size(MaxSpacing.touchTargetMin)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back to settings",
-                                tint = colors.textPrimary
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = colors.surface.copy(alpha = 0.92f),
-                        titleContentColor = colors.textPrimary
-                    )
+                    onNewChat = {
+                        viewModel.startNewChat()
+                    }
                 )
             }
         ) { innerPadding ->
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
+                    .padding(
+                        top = innerPadding.calculateTopPadding(),
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        end = innerPadding.calculateEndPadding(layoutDirection)
+                    )
             ) {
-                Surface(
+                Box(
                     modifier = Modifier
-                        .padding(horizontal = MaxSpacing.screenHorizontal)
-                        .widthIn(max = MaxSpacing.readingMaxWidth)
-                        .fillMaxWidth(),
-                    shape = RoundedCornerShape(MaxRadii.card),
-                    color = colors.surfaceRaised,
-                    border = BorderStroke(1.dp, colors.borderHairline)
+                        .weight(1f)
+                        .fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(MaxSpacing.xxl),
-                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-                    ) {
-                        Text(
-                            text = "Conversational workspace initialized",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = colors.textPrimary
+                    if (uiState.messages.isEmpty()) {
+                        ChatEmptyState(
+                            readiness = uiState.readiness,
+                            starterPrompts = uiState.starterPrompts,
+                            onSelectStarter = { prompt -> viewModel.sendMessage(prompt) },
+                            onOpenGeminiSetup = onOpenGeminiSetup,
+                            onOpenCommandLibrary = onOpenCommandLibrary
                         )
-                        Text(
-                            text = "This OLED Obsidian workspace is connected to your Navigation 3 flow. Streaming Gemini chat, code-block markdown, and Room v6 conversation storage arrive in Step 3.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary
-                        )
-                        Spacer(modifier = Modifier.height(MaxSpacing.xs))
-                        Button(
-                            onClick = onOpenGeminiSetup,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                            shape = RoundedCornerShape(MaxRadii.control),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accent,
-                                contentColor = colors.onAccent
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                horizontal = MaxSpacing.screenHorizontal,
+                                vertical = MaxSpacing.lg
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
+                        ) {
+                            items(
+                                items = uiState.messages,
+                                key = { it.stableKey },
+                                contentType = { it.role }
+                            ) { item ->
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .widthIn(max = MaxSpacing.readingMaxWidth)
+                                            .fillMaxWidth()
+                                    ) {
+                                        when (item.role) {
+                                            ChatRole.USER -> UserMessageBubble(message = item)
+                                            ChatRole.ASSISTANT -> AssistantMessageBlock(
+                                                message = item,
+                                                stage = uiState.stage
+                                            )
+                                            ChatRole.ERROR -> ChatErrorCard(
+                                                message = item,
+                                                onRetry = { viewModel.retryMessage(item.stableKey) },
+                                                onOpenGeminiSetup = onOpenGeminiSetup
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "chat_bottom_anchor", contentType = "anchor") {
+                                Spacer(Modifier.height(1.dp))
+                            }
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !isAtBottom && uiState.messages.isNotEmpty(),
+                        enter = fadeIn(
+                            animationSpec = MotionSpecs.standardTween(
+                                durationMs = MotionSpecs.FeedbackDurationMs,
+                                reducedMotion = reducedMotion
                             )
+                        ),
+                        exit = fadeOut(
+                            animationSpec = MotionSpecs.standardTween(
+                                durationMs = MotionSpecs.FeedbackDurationMs,
+                                reducedMotion = reducedMotion
+                            )
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = MaxSpacing.lg, bottom = MaxSpacing.sm)
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                autoFollow = true
+                                coroutineScope.launch {
+                                    val anchorIndex = uiState.messages.size
+                                    listState.animateScrollToItem(anchorIndex)
+                                }
+                            },
+                            modifier = Modifier.defaultMinSize(
+                                minWidth = MaxSpacing.touchTargetMin,
+                                minHeight = MaxSpacing.touchTargetMin
+                            ),
+                            shape = CircleShape,
+                            containerColor = colors.surfaceElevated,
+                            contentColor = colors.textPrimary
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(MaxSpacing.sm))
-                            Text("Check Cloud Key setup")
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.chat_scroll_to_bottom)
+                            )
                         }
-                        OutlinedButton(
-                            onClick = onOpenCommandLibrary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                            shape = RoundedCornerShape(MaxRadii.control),
-                            border = BorderStroke(1.dp, colors.borderStrong),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
+                    }
+                }
+
+                ChatInputBar(
+                    text = inputText,
+                    onTextChange = { inputText = it },
+                    isGenerating = uiState.isGenerating,
+                    stage = uiState.stage,
+                    onSend = {
+                        val prompt = inputText.trim()
+                        if (prompt.isNotEmpty()) {
+                            inputText = ""
+                            viewModel.sendMessage(prompt)
+                        }
+                    },
+                    onStopGeneration = { viewModel.stopGeneration() },
+                    onMicClick = {
+                        if (uiState.readiness.hasMicrophonePermission) {
+                            viewModel.toggleVoiceOverlay()
+                        } else {
+                            pendingMicAction = PendingMicAction.VOICE_OVERLAY
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                )
+            }
+        }
+
+        if (inAppAuraStatus != MaxAiStatus.Idle) {
+            AuroraEdgeGlow(
+                status = inAppAuraStatus,
+                cornerRadius = 12.dp,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    if (showReadinessSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showReadinessSheet = false },
+            sheetState = sheetState,
+            containerColor = colors.surface,
+            contentColor = colors.textPrimary
+        ) {
+            JarvisReadinessSheetContent(
+                readiness = uiState.readiness,
+                onOpenOverlaySettings = {
+                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                        data = "package:${context.packageName}".toUri()
+                    }
+                    runCatching { context.startActivity(intent) }
+                },
+                onOpenAccessibilitySettings = {
+                    runCatching {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                },
+                onRequestMicrophone = {
+                    if (uiState.readiness.hasMicrophonePermission) {
+                        openAppPermissionSettings(context)
+                    } else {
+                        pendingMicAction = PendingMicAction.NONE
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                onOpenGeminiSetup = {
+                    showReadinessSheet = false
+                    onOpenGeminiSetup()
+                },
+                onToggleWakeWordService = {
+                    if (!uiState.readiness.hasMicrophonePermission && !uiState.readiness.isWakeWordRunning) {
+                        pendingMicAction = PendingMicAction.WAKE_WORD
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    } else {
+                        viewModel.toggleWakeWordService()
+                    }
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatTopBar(
+    stage: AssistantStage,
+    readiness: JarvisReadiness,
+    onBack: () -> Unit,
+    onOpenReadiness: () -> Unit,
+    onNewChat: () -> Unit
+) {
+    val colors = MaxTheme.colors
+    val stageColor = when (stage) {
+        AssistantStage.READY -> colors.success
+        AssistantStage.LISTENING -> if (colors.isDark) MaxPalette.AuroraCyan else colors.accent
+        AssistantStage.PROCESSING -> if (colors.isDark) MaxPalette.AuroraBlue else colors.accent
+        AssistantStage.STREAMING -> if (colors.isDark) MaxPalette.AuroraCyan else colors.accent
+        AssistantStage.ERROR -> colors.dangerText
+    }
+    val coreReady = readiness.hasOverlayPermission &&
+        readiness.isAccessibilityEnabled &&
+        readiness.hasMicrophonePermission
+
+    TopAppBar(
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.chat_brand_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.size(7.dp),
+                        shape = CircleShape,
+                        color = stageColor
+                    ) {}
+                    Text(
+                        text = stage.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        },
+        navigationIcon = {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.defaultMinSize(
+                    minWidth = MaxSpacing.touchTargetMin,
+                    minHeight = MaxSpacing.touchTargetMin
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to settings",
+                    tint = colors.textPrimary
+                )
+            }
+        },
+        actions = {
+            IconButton(
+                onClick = onOpenReadiness,
+                modifier = Modifier.defaultMinSize(
+                    minWidth = MaxSpacing.touchTargetMin,
+                    minHeight = MaxSpacing.touchTargetMin
+                )
+            ) {
+                Box(contentAlignment = Alignment.TopEnd) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = stringResource(R.string.chat_readiness_title),
+                        tint = colors.textPrimary
+                    )
+                    Surface(
+                        modifier = Modifier.size(8.dp),
+                        shape = CircleShape,
+                        color = if (coreReady) colors.success else colors.warning
+                    ) {}
+                }
+            }
+            IconButton(
+                onClick = onNewChat,
+                modifier = Modifier.defaultMinSize(
+                    minWidth = MaxSpacing.touchTargetMin,
+                    minHeight = MaxSpacing.touchTargetMin
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AddComment,
+                    contentDescription = stringResource(R.string.chat_new_session),
+                    tint = colors.textPrimary
+                )
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = colors.surface.copy(alpha = 0.94f),
+            titleContentColor = colors.textPrimary
+        )
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChatEmptyState(
+    readiness: JarvisReadiness,
+    starterPrompts: List<StarterPrompt>,
+    onSelectStarter: (String) -> Unit,
+    onOpenGeminiSetup: () -> Unit,
+    onOpenCommandLibrary: () -> Unit
+) {
+    val colors = MaxTheme.colors
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xl),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = MaxSpacing.readingMaxWidth)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                AudioReactiveOrb(
+                    status = MaxAiStatus.Idle,
+                    orbSize = 40.dp
+                )
+                Spacer(Modifier.height(MaxSpacing.xs))
+                Text(
+                    text = stringResource(R.string.chat_empty_headline),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = stringResource(R.string.chat_empty_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                starterPrompts.forEach { starter ->
+                    Surface(
+                        onClick = { onSelectStarter(starter.prompt) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                        shape = RoundedCornerShape(MaxRadii.card),
+                        color = colors.surfaceRaised,
+                        border = BorderStroke(1.dp, colors.borderHairline)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(
+                                horizontal = MaxSpacing.lg,
+                                vertical = MaxSpacing.md
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
                         ) {
-                            Icon(Icons.Rounded.Explore, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(MaxSpacing.sm))
-                            Text("Browse Command Library")
+                            Text(
+                                text = starter.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = starter.prompt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
+                    }
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+            ) {
+                if (!readiness.hasGeminiKey) {
+                    Button(
+                        onClick = onOpenGeminiSetup,
+                        modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                        shape = RoundedCornerShape(MaxRadii.control),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(MaxSpacing.xs))
+                        Text("Configure Cloud Key")
+                    }
+                }
+                OutlinedButton(
+                    onClick = onOpenCommandLibrary,
+                    modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                    shape = RoundedCornerShape(MaxRadii.control),
+                    border = BorderStroke(1.dp, colors.borderStrong),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
+                ) {
+                    Icon(Icons.Rounded.Explore, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(MaxSpacing.xs))
+                    Text("Command Library")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserMessageBubble(message: ChatMessageItem) {
+    val colors = MaxTheme.colors
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 520.dp),
+            shape = RoundedCornerShape(
+                topStart = MaxRadii.card,
+                topEnd = MaxRadii.inner,
+                bottomStart = MaxRadii.card,
+                bottomEnd = MaxRadii.card
+            ),
+            color = colors.accentSubtle,
+            border = BorderStroke(1.dp, colors.borderHairline)
+        ) {
+            Text(
+                text = message.content,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.onAccentSubtle,
+                modifier = Modifier.padding(
+                    horizontal = MaxSpacing.lg,
+                    vertical = MaxSpacing.md
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssistantMessageBlock(
+    message: ChatMessageItem,
+    stage: AssistantStage
+) {
+    val colors = MaxTheme.colors
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var copied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800)
+            copied = false
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+        ) {
+            AudioReactiveOrb(
+                status = if (message.isStreaming) MaxAiStatus.Processing(0.45f) else MaxAiStatus.Idle,
+                orbSize = 20.dp
+            )
+            Text(
+                text = stringResource(R.string.chat_brand_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.textSecondary
+            )
+            message.modelUsed?.let { model ->
+                Text(
+                    text = model,
+                    style = MaxTypographyExtras.CodeLanguageLabel,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (message.isStreaming && message.content.isEmpty()) {
+            Row(
+                modifier = Modifier.padding(vertical = MaxSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+            ) {
+                Text(
+                    text = if (stage == AssistantStage.STREAMING) "Thinking" else stage.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textMuted
+                )
+            }
+        } else {
+            MarkdownRenderer(
+                markdown = message.content,
+                isStreaming = message.isStreaming
+            )
+        }
+
+        if (!message.isStreaming && message.content.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Start
+            ) {
+                TextButton(
+                    onClick = {
+                        copyPlainText(context, label = "MAX AI Response", text = message.content)
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        copied = true
+                    },
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = MaxSpacing.touchTargetMin,
+                        minHeight = MaxSpacing.touchTargetMin
+                    ),
+                    contentPadding = PaddingValues(horizontal = MaxSpacing.sm, vertical = MaxSpacing.xs)
+                ) {
+                    Icon(
+                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = if (copied) "Response copied" else "Copy response",
+                        modifier = Modifier.size(16.dp),
+                        tint = if (copied) colors.success else colors.textMuted
+                    )
+                    Spacer(Modifier.width(MaxSpacing.xs))
+                    Text(
+                        text = if (copied) "Copied" else "Copy",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (copied) colors.success else colors.textMuted
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatErrorCard(
+    message: ChatMessageItem,
+    onRetry: () -> Unit,
+    onOpenGeminiSetup: () -> Unit
+) {
+    val colors = MaxTheme.colors
+    val mentionsKey = message.content.contains("key", ignoreCase = true)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(MaxRadii.card),
+        color = colors.dangerContainer,
+        border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.4f))
+    ) {
+        Column(
+            modifier = Modifier.padding(MaxSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = "Error",
+                    tint = colors.dangerText,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onDangerContainer,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                OutlinedButton(
+                    onClick = onRetry,
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = MaxSpacing.touchTargetMin,
+                        minHeight = MaxSpacing.touchTargetMin
+                    ),
+                    shape = RoundedCornerShape(MaxRadii.control),
+                    border = BorderStroke(1.dp, colors.dangerText.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onDangerContainer)
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(MaxSpacing.xs))
+                    Text("Retry")
+                }
+                if (mentionsKey) {
+                    TextButton(
+                        onClick = onOpenGeminiSetup,
+                        modifier = Modifier.defaultMinSize(
+                            minWidth = MaxSpacing.touchTargetMin,
+                            minHeight = MaxSpacing.touchTargetMin
+                        )
+                    ) {
+                        Text("Cloud Key setup", color = colors.accentText)
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ChatInputBar(
+    text: String,
+    onTextChange: (String) -> Unit,
+    isGenerating: Boolean,
+    stage: AssistantStage,
+    onSend: () -> Unit,
+    onStopGeneration: () -> Unit,
+    onMicClick: () -> Unit
+) {
+    val colors = MaxTheme.colors
+    val isListening = stage == AssistantStage.LISTENING || stage == AssistantStage.PROCESSING
+    val sendEnabled = text.isNotBlank()
+    val listeningInkColor = if (colors.isDark) MaxPalette.AuroraCyan else colors.accentText
+    val listeningBorderColor = if (colors.isDark) {
+        MaxPalette.AuroraCyan.copy(alpha = 0.5f)
+    } else {
+        colors.accent.copy(alpha = 0.7f)
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, colors.borderHairline)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding(),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = MaxSpacing.readingMaxWidth)
+                    .fillMaxWidth()
+                    .padding(horizontal = MaxSpacing.md, vertical = MaxSpacing.sm),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+            ) {
+                IconButton(
+                    onClick = onMicClick,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = MaxSpacing.touchTargetMin,
+                            minHeight = MaxSpacing.touchTargetMin
+                        )
+                        .background(
+                            color = if (isListening) colors.accentSubtle else colors.surfaceRaised,
+                            shape = CircleShape
+                        )
+                        .semantics {
+                            contentDescription = if (isListening) "Stop voice input" else "Start voice input"
+                        }
+                ) {
+                    Icon(
+                        imageVector = if (isListening) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
+                        contentDescription = null,
+                        tint = if (isListening) listeningInkColor else colors.textSecondary
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                    shape = RoundedCornerShape(MaxRadii.sheet),
+                    color = colors.surfaceRaised,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isListening) listeningBorderColor else colors.borderHairline
+                    )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (text.isEmpty()) {
+                            Text(
+                                text = if (isListening) "Listening via JARVIS" else stringResource(R.string.chat_input_placeholder),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = text,
+                            onValueChange = onTextChange,
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
+                            cursorBrush = SolidColor(MaxPalette.AuroraCyan),
+                            maxLines = 5,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences
+                            )
+                        )
+                    }
+                }
+
+                if (isGenerating) {
+                    FilledIconButton(
+                        onClick = onStopGeneration,
+                        modifier = Modifier.defaultMinSize(
+                            minWidth = MaxSpacing.touchTargetMin,
+                            minHeight = MaxSpacing.touchTargetMin
+                        ),
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = colors.dangerContainer,
+                            contentColor = colors.onDangerContainer
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = "Stop generation"
+                        )
+                    }
+                } else {
+                    FilledIconButton(
+                        onClick = onSend,
+                        enabled = sendEnabled,
+                        modifier = Modifier.defaultMinSize(
+                            minWidth = MaxSpacing.touchTargetMin,
+                            minHeight = MaxSpacing.touchTargetMin
+                        ),
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent,
+                            disabledContainerColor = colors.surfaceRaised,
+                            disabledContentColor = colors.textMuted
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Send message"
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JarvisReadinessSheetContent(
+    readiness: JarvisReadiness,
+    onOpenOverlaySettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onRequestMicrophone: () -> Unit,
+    onOpenGeminiSetup: () -> Unit,
+    onToggleWakeWordService: () -> Unit
+) {
+    val colors = MaxTheme.colors
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+    ) {
+        Text(
+            text = stringResource(R.string.chat_readiness_title),
+            style = MaterialTheme.typography.titleLarge,
+            color = colors.textPrimary
+        )
+        Text(
+            text = "Live permissions and background service health for voice and screen automation.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary
+        )
+
+        ReadinessRow(
+            icon = Icons.Rounded.Layers,
+            title = "Overlay permission",
+            statusLabel = if (readiness.hasOverlayPermission) "Ready" else "Required",
+            isReady = readiness.hasOverlayPermission,
+            actionLabel = if (readiness.hasOverlayPermission) "Review" else "Enable",
+            onAction = onOpenOverlaySettings
+        )
+        ReadinessRow(
+            icon = Icons.Rounded.AccessibilityNew,
+            title = "Accessibility service",
+            statusLabel = if (readiness.isAccessibilityEnabled) "Active" else "Disabled",
+            isReady = readiness.isAccessibilityEnabled,
+            actionLabel = if (readiness.isAccessibilityEnabled) "Settings" else "Enable",
+            onAction = onOpenAccessibilitySettings
+        )
+        ReadinessRow(
+            icon = Icons.Rounded.Mic,
+            title = "Microphone",
+            statusLabel = if (readiness.hasMicrophonePermission) "Granted" else "Required",
+            isReady = readiness.hasMicrophonePermission,
+            actionLabel = if (readiness.hasMicrophonePermission) "Manage" else "Grant",
+            onAction = onRequestMicrophone
+        )
+        ReadinessRow(
+            icon = Icons.Rounded.Key,
+            title = "Cloud Gemini key",
+            statusLabel = if (readiness.hasGeminiKey) "Configured" else "Missing",
+            isReady = readiness.hasGeminiKey,
+            actionLabel = if (readiness.hasGeminiKey) "Edit" else "Setup",
+            onAction = onOpenGeminiSetup
+        )
+
+        HorizontalDivider(color = colors.borderHairline)
+
+        Surface(
+            shape = RoundedCornerShape(MaxRadii.card),
+            color = colors.surfaceRaised,
+            border = BorderStroke(1.dp, colors.borderHairline)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Wake-word service",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = if (readiness.isWakeWordRunning) "Running (offline Vosk)" else "Stopped",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (readiness.isWakeWordRunning) colors.success else colors.textMuted
+                    )
+                }
+                Button(
+                    onClick = onToggleWakeWordService,
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = MaxSpacing.touchTargetMin,
+                        minHeight = MaxSpacing.touchTargetMin
+                    ),
+                    shape = RoundedCornerShape(MaxRadii.control),
+                    colors = if (readiness.isWakeWordRunning) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = colors.dangerContainer,
+                            contentColor = colors.onDangerContainer
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent
+                        )
+                    }
+                ) {
+                    Text(if (readiness.isWakeWordRunning) "Stop" else "Start")
+                }
+            }
+        }
+
+        Spacer(Modifier.height(MaxSpacing.sm))
+    }
+}
+
+@Composable
+private fun ReadinessRow(
+    icon: ImageVector,
+    title: String,
+    statusLabel: String,
+    isReady: Boolean,
+    actionLabel: String,
+    onAction: () -> Unit
+) {
+    val colors = MaxTheme.colors
+    Surface(
+        onClick = onAction,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(MaxRadii.card),
+        color = colors.surfaceRaised,
+        border = BorderStroke(1.dp, colors.borderHairline)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isReady) colors.success else colors.textSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isReady) colors.success else colors.warning
+                )
+            }
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.accentText
+            )
+        }
+    }
+}
+
+private fun openAppPermissionSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.fromParts("package", context.packageName, null)
+    }
+    runCatching { context.startActivity(intent) }
 }

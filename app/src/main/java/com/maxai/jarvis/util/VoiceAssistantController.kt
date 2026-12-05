@@ -3,6 +3,7 @@ package com.maxai.jarvis.util
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import android.view.WindowManager
 import com.maxai.jarvis.data.repository.*
 import com.maxai.jarvis.overlay.EdgeGlowOverlayManager
@@ -33,9 +34,13 @@ class VoiceAssistantController @Inject constructor(
     private val _status = MutableStateFlow<MaxAiStatus>(MaxAiStatus.Idle)
     val status = _status.asStateFlow()
 
+    private val _isSystemEdgeGlowActive = MutableStateFlow(false)
+    val isSystemEdgeGlowActive = _isSystemEdgeGlowActive.asStateFlow()
+
     private var overlayManager: MaxAiOverlayManager? = null
     private var edgeGlowOverlayManager: EdgeGlowOverlayManager? = null
     private var isEdgeGlowBoundToService = false
+    private var startedFromInAppUi = false
     private var isProcessingCommand = false
     private var isDictationMode = false
     private var lastCopiedText: String? = null
@@ -239,6 +244,7 @@ class VoiceAssistantController @Inject constructor(
         Timber.d("VoiceAssistantController: Accessibility Service Registered")
         this.accessibilityServiceReference = service
         this.overlayManager = service.overlayManager
+        this.startedFromInAppUi = false
         // Replace any fallback app-context manager with one bound to the live service window token.
         if (edgeGlowOverlayManager == null || !isEdgeGlowBoundToService) {
             edgeGlowOverlayManager?.destroy()
@@ -251,60 +257,63 @@ class VoiceAssistantController @Inject constructor(
         Timber.d("VoiceAssistantController: Accessibility Service Unregistered")
         this.accessibilityServiceReference = null
         this.isSessionActive = false
+        this.startedFromInAppUi = false
         speechRepository.cancelListening()
         overlayManager?.hide()
         edgeGlowOverlayManager?.destroy()
         edgeGlowOverlayManager = null
         isEdgeGlowBoundToService = false
+        _isSystemEdgeGlowActive.value = false
     }
 
     fun startSession() {
         serviceScope.launch {
             Timber.d("VoiceAssistantController: Starting Session")
             isSessionActive = true
-            
-            // Check if overlay is already shown
-            if (overlayManager == null && accessibilityServiceReference != null) {
-                overlayManager = accessibilityServiceReference?.overlayManager
-            }
-            
-            if (overlayManager == null) {
-                overlayManager = MaxAiOverlayManager(context)
-            }
             val attachedService = accessibilityServiceReference
-            if (edgeGlowOverlayManager == null) {
-                edgeGlowOverlayManager = EdgeGlowOverlayManager(attachedService ?: context)
-                isEdgeGlowBoundToService = attachedService != null
-            }
+            val canAttachOverlay = attachedService != null || Settings.canDrawOverlays(context)
 
-            val windowType = if (attachedService != null) {
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-            } else {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            }
-
-            overlayManager?.show(
-                statusFlow = status,
-                windowType = windowType,
-                onClick = {
-                    handlePillTap()
-                },
-                onLongClick = {
-                    if (_status.value !is MaxAiStatus.ActionHub) {
-                        val foregroundApp = accessibilityRepository.getCurrentPackageName() ?: "System"
-                        val appLabel = foregroundApp.substringAfterLast(".").replaceFirstChar { it.uppercase() }
-                        _status.value = MaxAiStatus.ActionHub(appLabel)
-                    }
-                },
-                onProactiveAction = { command ->
-                    if (command == "listen") startListening()
-                    else if (command == "toggle jarvis voice") toggleJarvisVoice()
-                    else processCommand(command)
-                },
-                onCloseHub = {
-                    _status.value = MaxAiStatus.Idle
+            if (canAttachOverlay) {
+                if (overlayManager == null && attachedService != null) {
+                    overlayManager = attachedService.overlayManager
                 }
-            )
+                if (overlayManager == null) {
+                    overlayManager = MaxAiOverlayManager(context)
+                }
+                if (edgeGlowOverlayManager == null) {
+                    edgeGlowOverlayManager = EdgeGlowOverlayManager(attachedService ?: context)
+                    isEdgeGlowBoundToService = attachedService != null
+                }
+
+                val windowType = if (attachedService != null) {
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                } else {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                }
+
+                overlayManager?.show(
+                    statusFlow = status,
+                    windowType = windowType,
+                    onClick = {
+                        handlePillTap()
+                    },
+                    onLongClick = {
+                        if (_status.value !is MaxAiStatus.ActionHub) {
+                            val foregroundApp = accessibilityRepository.getCurrentPackageName() ?: "System"
+                            val appLabel = foregroundApp.substringAfterLast(".").replaceFirstChar { it.uppercase() }
+                            _status.value = MaxAiStatus.ActionHub(appLabel)
+                        }
+                    },
+                    onProactiveAction = { command ->
+                        if (command == "listen") startListening()
+                        else if (command == "toggle jarvis voice") toggleJarvisVoice()
+                        else processCommand(command)
+                    },
+                    onCloseHub = {
+                        _status.value = MaxAiStatus.Idle
+                    }
+                )
+            }
 
             // Sync initial edge-glow window state before starting listening
             syncEdgeGlow(_status.value)
@@ -339,6 +348,38 @@ class VoiceAssistantController @Inject constructor(
             speechRepository.cancelListening()
             startListening(force = true)
         }
+    }
+
+    /**
+     * Triggers voice listening cleanly from in-app Chat controls without leaving orphaned
+     * system overlays behind when the user toggles listening back off.
+     */
+    fun toggleVoiceFromUi() {
+        if (!isSessionActive) {
+            startedFromInAppUi = accessibilityServiceReference == null
+            startSession()
+        } else {
+            val current = _status.value
+            if (startedFromInAppUi &&
+                (current is MaxAiStatus.Listening ||
+                    current is MaxAiStatus.Dictating ||
+                    current is MaxAiStatus.Processing)
+            ) {
+                stopInAppSession()
+            } else {
+                handlePillTap()
+            }
+        }
+    }
+
+    private fun stopInAppSession() {
+        isSessionActive = false
+        startedFromInAppUi = false
+        isProcessingCommand = false
+        speechRepository.cancelListening()
+        _status.value = MaxAiStatus.Idle
+        overlayManager?.hide()
+        hideEdgeGlow()
     }
 
     private fun toggleJarvisVoice() {
@@ -380,9 +421,11 @@ class VoiceAssistantController @Inject constructor(
         val windowType = if (accessibilityServiceReference != null && isEdgeGlowBoundToService) {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         } else {
+            if (!Settings.canDrawOverlays(context)) return
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
         manager.show(statusFlow = status, windowType = windowType)
+        _isSystemEdgeGlowActive.value = manager.isShowing
     }
 
     /**
@@ -391,6 +434,7 @@ class VoiceAssistantController @Inject constructor(
      */
     private fun hideEdgeGlow() {
         edgeGlowOverlayManager?.hide()
+        _isSystemEdgeGlowActive.value = false
     }
 
     fun autoResumeListening(delayBeforeStartMs: Long = 400L) {

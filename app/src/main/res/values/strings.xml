@@ -1,5 +1,12 @@
 <resources>
     <string name="app_name">MAX AI Assistant</string>
+    <string name="chat_brand_title">MAX AI</string>
+    <string name="chat_empty_headline">What can MAX AI help with?</string>
+    <string name="chat_empty_subtitle">Ask for code, concise explanations, or device workflow help.</string>
+    <string name="chat_input_placeholder">Ask MAX AI</string>
+    <string name="chat_readiness_title">Jarvis Engine readiness</string>
+    <string name="chat_new_session">New chat</string>
+    <string name="chat_scroll_to_bottom">Scroll to bottom</string>
     <string name="accessibility_service_description">MAX AI Assistant provides hands-free voice control and UI automation to help you interact with your device using natural language commands.</string>
 
     <!-- Prominent Disclosure Strings (Google Play Compliant) -->

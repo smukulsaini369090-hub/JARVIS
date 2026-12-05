@@ -5,6 +5,7 @@ import androidx.room.Room
 import net.sqlcipher.database.SQLiteDatabase
 import net.sqlcipher.database.SupportFactory
 import com.maxai.jarvis.data.db.AppDatabase
+import com.maxai.jarvis.data.db.ChatDao
 import com.maxai.jarvis.data.db.CustomActionDao
 import com.maxai.jarvis.data.db.MemoryDao
 import com.maxai.jarvis.data.db.NoteDao
@@ -33,6 +34,7 @@ object DatabaseModule {
             "maxai_secure_db",
         )
         .openHelperFactory(factory)
+        .addMigrations(AppDatabase.MIGRATION_5_6)
         .fallbackToDestructiveMigration(dropAllTables = true)
         .build()
     }
@@ -60,5 +62,10 @@ object DatabaseModule {
     @Provides
     fun provideMemoryDao(db: AppDatabase): MemoryDao {
         return db.memoryDao()
+    }
+
+    @Provides
+    fun provideChatDao(db: AppDatabase): ChatDao {
+        return db.chatDao()
     }
 }
