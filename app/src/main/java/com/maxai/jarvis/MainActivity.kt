@@ -43,10 +43,16 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
 
+    companion object {
+        const val ACTION_OPEN_CHAT = "com.maxai.jarvis.ACTION_OPEN_CHAT"
+    }
+
     @Inject lateinit var preferenceManager: PreferenceManager
     @Inject lateinit var authRepository: AuthRepository
     @Inject lateinit var geminiKeyManager: GeminiKeyManager
     @Inject lateinit var promptRegistry: SystemPromptRegistry
+
+    private var openChatSignal by mutableIntStateOf(0)
 
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -100,14 +106,23 @@ class MainActivity : FragmentActivity() {
             Timber.i("MAX AI: Screen Refresh Rate set. Actual: ${display?.refreshRate}Hz")
         }
 
+        val openedForChat = savedInstanceState == null && intent?.action == ACTION_OPEN_CHAT
         if (intent?.action == "com.maxai.jarvis.START_SCREEN_RECORDING") {
             requestScreenCapture()
+        } else if (openedForChat) {
+            openChatSignal++
+            setIntent(Intent(intent).apply { action = null })
         }
 
         enableEdgeToEdge()
         
         setContent {
-            var showSplash by remember { mutableStateOf(true) }
+            var showSplash by remember { mutableStateOf(!openedForChat) }
+            LaunchedEffect(openChatSignal) {
+                if (openChatSignal > 0) {
+                    showSplash = false
+                }
+            }
             val isAgreed by preferenceManager.isDisclosureAgreed.collectAsState(initial = null)
             val isLoggedIn by preferenceManager.isLoggedIn.collectAsState(initial = null)
             val savedEmail by preferenceManager.userEmail.collectAsState(initial = null)
@@ -178,7 +193,12 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
                             "Main" -> {
-                                MainContent(geminiKeyManager, preferenceManager, promptRegistry)
+                                MainContent(
+                                    geminiKeyManager = geminiKeyManager,
+                                    preferenceManager = preferenceManager,
+                                    promptRegistry = promptRegistry,
+                                    openChatSignal = openChatSignal
+                                )
                             }
                             else -> {
                                 // Keep showing splash or a loader while state is null
@@ -193,7 +213,13 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == "com.maxai.jarvis.START_SCREEN_RECORDING") {
+            setIntent(intent)
             requestScreenCapture()
+        } else if (intent.action == ACTION_OPEN_CHAT) {
+            openChatSignal++
+            setIntent(Intent(intent).apply { action = null })
+        } else {
+            setIntent(intent)
         }
     }
 
@@ -292,7 +318,12 @@ fun AuthNavigation(
 
 @OptIn(ExperimentalPermissionsApi::class)
 @Composable
-fun MainContent(geminiKeyManager: GeminiKeyManager, preferenceManager: PreferenceManager, promptRegistry: SystemPromptRegistry) {
+fun MainContent(
+    geminiKeyManager: GeminiKeyManager,
+    preferenceManager: PreferenceManager,
+    promptRegistry: SystemPromptRegistry,
+    openChatSignal: Int = 0
+) {
     val permissionsToRequest = mutableListOf(
         Manifest.permission.RECORD_AUDIO,
         Manifest.permission.CAMERA,
@@ -338,6 +369,19 @@ fun MainContent(geminiKeyManager: GeminiKeyManager, preferenceManager: Preferenc
     val backStack = rememberNavBackStack(Route.Settings)
     val isHeavySkin = remember { OEMManager.isHeavySkin() }
     val reducedMotion = com.maxai.jarvis.ui.theme.MaxTheme.reducedMotion
+
+    LaunchedEffect(openChatSignal) {
+        if (openChatSignal > 0) {
+            val existingChatIndex = backStack.indexOfLast { it == Route.Chat }
+            if (existingChatIndex >= 0) {
+                while (backStack.size - 1 > existingChatIndex) {
+                    backStack.removeAt(backStack.size - 1)
+                }
+            } else {
+                backStack.add(Route.Chat)
+            }
+        }
+    }
     
     NavDisplay(
         backStack = backStack,

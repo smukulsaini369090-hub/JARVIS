@@ -71,11 +71,10 @@ object MotionSpecs {
 }
 
 @Composable
-fun rememberReducedMotion(): Boolean {
+fun rememberSystemReducedMotion(): Boolean {
     if (LocalInspectionMode.current) return false
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val isThrottling by ThermalMonitor.isThrottling.collectAsState()
     var systemReduced by remember(context) { mutableStateOf(MotionSpecs.isSystemReducedMotion(context)) }
 
     DisposableEffect(lifecycleOwner, context) {
@@ -88,6 +87,14 @@ fun rememberReducedMotion(): Boolean {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    return systemReduced
+}
+
+@Composable
+fun rememberReducedMotion(): Boolean {
+    if (LocalInspectionMode.current) return false
+    val systemReduced = rememberSystemReducedMotion()
+    val isThrottling by ThermalMonitor.isThrottling.collectAsState()
     return systemReduced || isThrottling
 }
 

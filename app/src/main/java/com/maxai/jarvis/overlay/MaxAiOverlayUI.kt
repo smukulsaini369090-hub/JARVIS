@@ -1,68 +1,118 @@
 package com.maxai.jarvis.overlay
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Notes
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.ViewQuilt
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPasteOff
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Screenshot
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sos
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.maxai.jarvis.ui.theme.MAXAITheme
+import com.maxai.jarvis.MainActivity
+import com.maxai.jarvis.ui.graphics.AudioReactiveOrb
+import com.maxai.jarvis.ui.graphics.VoiceWaveform
+import com.maxai.jarvis.ui.theme.MaxRadii
+import com.maxai.jarvis.ui.theme.MaxSpacing
+import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 
+/**
+ * Assistant state represented across floating overlays, peripheral edge glow, and accessibility actions.
+ */
 sealed class MaxAiStatus(val message: String) {
     object Idle : MaxAiStatus("")
-    data class Listening(val rms: Float = 0f) : MaxAiStatus("Listening...")
-    data class Processing(val rms: Float = 0f) : MaxAiStatus("Processing...")
-    data class Dictating(val rms: Float = 0f) : MaxAiStatus("Dictating...")
+    data class Listening(val rms: Float = 0f) : MaxAiStatus("Listening")
+    data class Processing(val rms: Float = 0f) : MaxAiStatus("Processing")
+    data class Dictating(val rms: Float = 0f) : MaxAiStatus("Dictating")
     data class Executing(val action: String) : MaxAiStatus(action)
     data class Error(val error: String) : MaxAiStatus(error)
     data class Proactive(val suggestion: String, val actionCommand: String? = null) : MaxAiStatus(suggestion)
     data class Clipboard(val snippet: String, val actions: List<ClipboardChip>) : MaxAiStatus("Copied: $snippet")
-    data class ActionHub(val currentApp: String) : MaxAiStatus("Action Hub")
+    data class ActionHub(val currentApp: String) : MaxAiStatus("Action hub")
 }
 
 data class ContextSuggestion(val label: String, val command: String)
+data class ClipboardChip(val label: String, val command: String)
 
 fun getContextSuggestions(packageName: String): List<ContextSuggestion> {
     val lowerPkg = packageName.lowercase()
     return when {
         lowerPkg.contains("youtube") -> listOf(
             ContextSuggestion("Summarize", "summarize video"),
-            ContextSuggestion("Search Lyrics", "search lyrics for this")
+            ContextSuggestion("Search lyrics", "search lyrics for this")
         )
         lowerPkg.contains("whatsapp") -> listOf(
-            ContextSuggestion("Summarize Chat", "summarize chat"),
-            ContextSuggestion("Reply Busy", "reply that i am busy")
+            ContextSuggestion("Summarize chat", "summarize chat"),
+            ContextSuggestion("Reply busy", "reply that i am busy")
         )
         lowerPkg.contains("amazon") || lowerPkg.contains("flipkart") -> listOf(
-            ContextSuggestion("Price Drop?", "check price history"),
-            ContextSuggestion("Similar", "find similar products")
+            ContextSuggestion("Price history", "check price history"),
+            ContextSuggestion("Similar items", "find similar products")
         )
-        else -> emptyList() // Removed non-functional generic options
+        else -> emptyList()
     }
 }
 
-data class ClipboardChip(val label: String, val command: String)
+private fun openChatInMainActivity(context: Context) {
+    val intent = Intent(context, MainActivity::class.java).apply {
+        action = MainActivity.ACTION_OPEN_CHAT
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    context.startActivity(intent)
+}
 
+/**
+ * Floating assistant pill overlay using calm OLED glass surfaces, [AudioReactiveOrb], and [VoiceWaveform].
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MaxAiOverlayContent(
@@ -73,263 +123,382 @@ fun MaxAiOverlayContent(
     onCloseHub: () -> Unit = {}
 ) {
     if (status is MaxAiStatus.ActionHub) {
-        ActionHubContent(status = status, onClose = onCloseHub, onAction = onProactiveAction)
+        ActionHubContent(
+            status = status,
+            onClose = onCloseHub,
+            onAction = onProactiveAction
+        )
         return
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseScale"
-    )
-
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2000, easing = LinearEasing)
-        ),
-        label = "rotation"
-    )
+    val colors = MaxTheme.colors
+    val isActive = status != MaxAiStatus.Idle
+    val pillShape = RoundedCornerShape(MaxRadii.pill)
+    val a11yDescription = if (isActive) {
+        "MAX AI status: ${status.message}. Tap to control, long press for hub."
+    } else {
+        "MAX AI idle pill. Tap to listen, long press for quick actions hub."
+    }
 
     Surface(
-        modifier = Modifier
-            .padding(16.dp)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
-            .adaptiveGlass(shape = RoundedCornerShape(32.dp)),
-        // Fixed: Set background to surface color with transparency for glass effect
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 8.dp
+        modifier = Modifier.padding(MaxSpacing.lg),
+        color = colors.surface.copy(alpha = 0.94f),
+        contentColor = colors.textPrimary,
+        shadowElevation = 6.dp,
+        shape = pillShape
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (status == MaxAiStatus.Idle) 12.dp else 20.dp, vertical = 8.dp),
+            modifier = Modifier
+                .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                .adaptiveGlass(shape = pillShape)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .semantics { contentDescription = a11yDescription }
+                .padding(
+                    horizontal = if (isActive) MaxSpacing.lg else MaxSpacing.md,
+                    vertical = MaxSpacing.sm
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
         ) {
-            // Original Material 3 AI Orb
-            Box(
-                modifier = Modifier
-                    .size(if (status == MaxAiStatus.Idle) 32.dp else 36.dp)
-                    .graphicsLayer {
-                        if (status is MaxAiStatus.Listening || status is MaxAiStatus.Dictating) {
-                            scaleX = pulseScale
-                            scaleY = pulseScale
-                        }
-                        if (status is MaxAiStatus.Processing || status.message == "Thinking...") {
-                            rotationZ = rotation
-                        }
-                    }
-                    .background(
-                        brush = Brush.radialGradient(
-                            colors = when (status) {
-                                is MaxAiStatus.Error -> listOf(MaterialTheme.colorScheme.error, Color.Transparent)
-                                is MaxAiStatus.Dictating -> listOf(Color(0xFF10B981), Color.Transparent)
-                                else -> listOf(MaterialTheme.colorScheme.primary, Color.Transparent)
-                            }
-                        ),
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = when (status) {
-                        is MaxAiStatus.Error -> Icons.Rounded.Warning
-                        else -> Icons.Rounded.AutoAwesome
-                    },
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(if (status == MaxAiStatus.Idle) 18.dp else 20.dp)
-                )
-            }
-            
-            if (status != MaxAiStatus.Idle) {
-                Column {
+            AudioReactiveOrb(
+                status = status,
+                orbSize = if (isActive) 36.dp else 32.dp
+            )
+
+            if (isActive) {
+                Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)) {
                     Text(
                         text = status.message,
-                        // Fixed: Use onSurface color so it flips between White/Black based on theme
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    
-                    if (status is MaxAiStatus.Clipboard) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            status.actions.take(2).forEach { chip ->
+
+                    when (status) {
+                        is MaxAiStatus.Listening, is MaxAiStatus.Dictating -> {
+                            VoiceWaveform(
+                                status = status,
+                                barCount = 14,
+                                maxHeight = 14.dp
+                            )
+                        }
+                        is MaxAiStatus.Clipboard -> {
+                            Row(horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                                status.actions.take(2).forEach { chip ->
+                                    SuggestionChip(
+                                        onClick = { onProactiveAction(chip.command) },
+                                        label = {
+                                            Text(
+                                                text = chip.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1
+                                            )
+                                        },
+                                        modifier = Modifier.defaultMinSize(
+                                            minWidth = MaxSpacing.touchTargetMin,
+                                            minHeight = MaxSpacing.touchTargetMin
+                                        ),
+                                        colors = SuggestionChipDefaults.suggestionChipColors(
+                                            containerColor = colors.accentSubtle,
+                                            labelColor = colors.onAccentSubtle
+                                        ),
+                                        border = BorderStroke(1.dp, colors.borderHairline)
+                                    )
+                                }
+                            }
+                        }
+                        is MaxAiStatus.Proactive -> {
+                            val command = status.actionCommand
+                            if (command != null) {
+                                SuggestionChip(
+                                    onClick = { onProactiveAction(command) },
+                                    label = {
+                                        Text(
+                                            text = "Run action",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    modifier = Modifier.defaultMinSize(
+                                        minWidth = MaxSpacing.touchTargetMin,
+                                        minHeight = MaxSpacing.touchTargetMin
+                                    ),
+                                    colors = SuggestionChipDefaults.suggestionChipColors(
+                                        containerColor = colors.accentSubtle,
+                                        labelColor = colors.onAccentSubtle
+                                    ),
+                                    border = BorderStroke(1.dp, colors.borderHairline)
+                                )
+                            } else {
                                 Text(
-                                    text = chip.label,
+                                    text = "Long press for hub",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.clickable { onProactiveAction(chip.command) }
+                                    color = colors.textMuted
                                 )
                             }
                         }
-                    } else if (status is MaxAiStatus.Executing || status is MaxAiStatus.Processing) {
-                        Text(
-                            "Tap pill to stop & reply", 
-                            style = MaterialTheme.typography.labelSmall, 
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    } else {
-                        Text(
-                            "MAX AI", 
-                            style = MaterialTheme.typography.labelSmall, 
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
+                        is MaxAiStatus.Processing, is MaxAiStatus.Executing -> {
+                            Text(
+                                text = "Tap to stop",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textMuted
+                            )
+                        }
+                        is MaxAiStatus.Error -> {
+                            Text(
+                                text = "Tap to retry",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.dangerText
+                            )
+                        }
+                        MaxAiStatus.Idle, is MaxAiStatus.ActionHub -> Unit
                     }
                 }
             } else {
                 Text(
-                    "MAX AI", 
-                    style = MaterialTheme.typography.labelMedium, 
-                    fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.primary
+                    text = "MAX AI",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.textSecondary
                 )
             }
         }
     }
 }
 
+/**
+ * Quick-actions overlay hub triggered by long-pressing the floating pill.
+ * Includes a direct "Chat" entry routing to [MainActivity] -> [Route.Chat].
+ */
 @Composable
 fun ActionHubContent(
     status: MaxAiStatus,
     onClose: () -> Unit,
     onAction: (String) -> Unit
 ) {
+    val colors = MaxTheme.colors
+    val hubShape = RoundedCornerShape(MaxRadii.sheet)
+    val context = LocalContext.current
+
     Surface(
         modifier = Modifier
-            .padding(16.dp)
-            .width(320.dp)
-            .adaptiveGlass(shape = RoundedCornerShape(24.dp)),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 16.dp
+            .padding(MaxSpacing.lg)
+            .width(320.dp),
+        color = colors.surface.copy(alpha = 0.98f),
+        contentColor = colors.textPrimary,
+        shadowElevation = 12.dp,
+        shape = hubShape
     ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            // Header
+        Column(
+            modifier = Modifier
+                .adaptiveGlass(shape = hubShape)
+                .verticalScroll(rememberScrollState())
+                .padding(MaxSpacing.xl)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text("MAX AI HUB", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = colors.accentText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "MAX AI",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
                 }
-                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Close, null, modifier = Modifier.size(20.dp))
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = MaxSpacing.touchTargetMin,
+                        minHeight = MaxSpacing.touchTargetMin
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close action hub",
+                        modifier = Modifier.size(20.dp),
+                        tint = colors.textSecondary
+                    )
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(MaxSpacing.lg))
 
-            // Quick Actions Grid (2x3 or flexible)
-            Text("Control Center", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(12.dp))
-            
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Quick actions",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.textSecondary
+            )
+            Spacer(Modifier.height(MaxSpacing.sm))
+
+            Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                ) {
                     HubActionCard(Icons.Rounded.Home, "Home", Modifier.weight(1f)) { onAction("home") }
                     HubActionCard(Icons.Rounded.Search, "Search", Modifier.weight(1f)) { onAction("search") }
                     HubActionCard(Icons.Rounded.Mic, "Listen", Modifier.weight(1f)) { onAction("listen") }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                ) {
                     HubActionCard(Icons.Rounded.FlashlightOn, "Torch", Modifier.weight(1f)) { onAction("flashlight") }
                     HubActionCard(Icons.Rounded.ContentPasteOff, "Clear", Modifier.weight(1f)) { onAction("clear clipboard") }
-                    HubActionCard(Icons.Rounded.Screenshot, "Snap", Modifier.weight(1f)) { onAction("take screenshot") }
+                    HubActionCard(Icons.Rounded.Screenshot, "Capture", Modifier.weight(1f)) { onAction("take screenshot") }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HubActionCard(Icons.Rounded.ViewQuilt, "Recents", Modifier.weight(1f)) { onAction("open recents") }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                ) {
+                    HubActionCard(Icons.AutoMirrored.Rounded.ViewQuilt, "Recents", Modifier.weight(1f)) { onAction("open recents") }
                     HubActionCard(Icons.Rounded.RecordVoiceOver, "Voice", Modifier.weight(1f)) { onAction("toggle jarvis voice") }
-                    HubActionCard(Icons.Rounded.Sos, "SOS", Modifier.weight(1f), isUrgent = true) { onAction("emergency sos") }
+                    HubActionCard(
+                        icon = Icons.AutoMirrored.Rounded.Chat,
+                        label = "Chat",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        openChatInMainActivity(context)
+                        onClose()
+                    }
                 }
+                HubActionCard(
+                    icon = Icons.Rounded.Sos,
+                    label = "Emergency SOS",
+                    modifier = Modifier.fillMaxWidth(),
+                    isUrgent = true
+                ) { onAction("emergency sos") }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(MaxSpacing.xl))
 
-            // --- SMART CONTEXT SECTION ---
             val currentApp = (status as? MaxAiStatus.ActionHub)?.currentApp ?: "System"
-            val suggestions = getContextSuggestions(currentApp)
-            
+            val suggestions = remember(currentApp) { getContextSuggestions(currentApp) }
             if (suggestions.isNotEmpty()) {
-                Text("Recommended for $currentApp", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(10.dp))
-                
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Suggested for $currentApp",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.textSecondary
+                )
+                Spacer(Modifier.height(MaxSpacing.sm))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                ) {
                     suggestions.forEach { suggestion ->
                         SuggestionChip(
                             onClick = { onAction(suggestion.command) },
                             label = { Text(suggestion.label, style = MaterialTheme.typography.labelSmall) },
-                            colors = SuggestionChipDefaults.suggestionChipColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                            modifier = Modifier.defaultMinSize(
+                                minWidth = MaxSpacing.touchTargetMin,
+                                minHeight = MaxSpacing.touchTargetMin
                             ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                            colors = SuggestionChipDefaults.suggestionChipColors(
+                                containerColor = colors.accentSubtle,
+                                labelColor = colors.onAccentSubtle
+                            ),
+                            border = BorderStroke(1.dp, colors.borderHairline)
                         )
                     }
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(MaxSpacing.xl))
             }
-            
-            // Status bar
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.size(8.dp).background(Color(0xFF10B981), CircleShape))
-                Spacer(Modifier.width(8.dp))
-                Text("SYSTEMS SECURE & ONLINE", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF10B981))
+                Canvas(modifier = Modifier.size(6.dp)) {
+                    drawCircle(color = colors.success)
+                }
+                Spacer(Modifier.width(MaxSpacing.sm))
+                Text(
+                    text = "Assistant online",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.textSecondary
+                )
             }
         }
     }
 }
 
+/**
+ * Individual action tile inside [ActionHubContent] meeting Android touch-target minimums.
+ */
 @Composable
 fun HubActionCard(
-    icon: ImageVector, 
-    label: String, 
-    modifier: Modifier = Modifier, 
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
     isUrgent: Boolean = false,
     onClick: () -> Unit
 ) {
+    val colors = MaxTheme.colors
+    val cardShape = RoundedCornerShape(MaxRadii.card)
+
     Surface(
         onClick = onClick,
-        modifier = modifier.height(72.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = if (isUrgent) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-        contentColor = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, if (isUrgent) MaterialTheme.colorScheme.error.copy(alpha = 0.2f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+        modifier = modifier.defaultMinSize(
+            minWidth = MaxSpacing.touchTargetMin,
+            minHeight = 64.dp
+        ),
+        shape = cardShape,
+        color = if (isUrgent) colors.dangerContainer else colors.surfaceRaised,
+        contentColor = if (isUrgent) colors.onDangerContainer else colors.textPrimary,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isUrgent) colors.danger.copy(alpha = 0.4f) else colors.borderHairline
+        )
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = MaxSpacing.sm, horizontal = MaxSpacing.xs),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(icon, null, modifier = Modifier.size(24.dp), tint = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(4.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = if (isUrgent) colors.dangerText else colors.accentText
+            )
+            Spacer(Modifier.height(MaxSpacing.xs))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
+/**
+ * Full-screen accessibility numbered grid overlay used by voice screen-navigation commands.
+ */
 @Composable
 fun GridOverlayContent() {
-    val textColor = Color.White.copy(alpha = 0.6f)
-    val lineColor = Color.White.copy(alpha = 0.2f)
-    
+    val colors = MaxTheme.colors
+    val textColor = colors.textPrimary.copy(alpha = 0.65f)
+    val lineColor = colors.textPrimary.copy(alpha = 0.22f)
+
     Box(modifier = Modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val rows = 10
@@ -337,28 +506,24 @@ fun GridOverlayContent() {
             val cellWidth = size.width / cols
             val cellHeight = size.height / rows
 
-            // Draw vertical lines
             for (i in 1 until cols) {
                 drawLine(
                     color = lineColor,
-                    start = androidx.compose.ui.geometry.Offset(i * cellWidth, 0f),
-                    end = androidx.compose.ui.geometry.Offset(i * cellWidth, size.height),
+                    start = Offset(i * cellWidth, 0f),
+                    end = Offset(i * cellWidth, size.height),
                     strokeWidth = 1.dp.toPx()
                 )
             }
-
-            // Draw horizontal lines
             for (i in 1 until rows) {
                 drawLine(
                     color = lineColor,
-                    start = androidx.compose.ui.geometry.Offset(0f, i * cellHeight),
-                    end = androidx.compose.ui.geometry.Offset(size.width, i * cellHeight),
+                    start = Offset(0f, i * cellHeight),
+                    end = Offset(size.width, i * cellHeight),
                     strokeWidth = 1.dp.toPx()
                 )
             }
         }
 
-        // Draw numbers
         Column(modifier = Modifier.fillMaxSize()) {
             for (r in 0 until 10) {
                 Row(modifier = Modifier.weight(1f)) {
@@ -373,8 +538,8 @@ fun GridOverlayContent() {
                             Text(
                                 text = number.toString(),
                                 color = textColor,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }

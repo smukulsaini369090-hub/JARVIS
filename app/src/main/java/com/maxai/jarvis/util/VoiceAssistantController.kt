@@ -5,8 +5,10 @@ import android.content.Intent
 import android.os.Build
 import android.view.WindowManager
 import com.maxai.jarvis.data.repository.*
+import com.maxai.jarvis.overlay.EdgeGlowOverlayManager
 import com.maxai.jarvis.overlay.MaxAiOverlayManager
 import com.maxai.jarvis.overlay.MaxAiStatus
+import com.maxai.jarvis.ui.graphics.isAuraVisible
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +34,8 @@ class VoiceAssistantController @Inject constructor(
     val status = _status.asStateFlow()
 
     private var overlayManager: MaxAiOverlayManager? = null
+    private var edgeGlowOverlayManager: EdgeGlowOverlayManager? = null
+    private var isEdgeGlowBoundToService = false
     private var isProcessingCommand = false
     private var isDictationMode = false
     private var lastCopiedText: String? = null
@@ -168,6 +172,13 @@ class VoiceAssistantController @Inject constructor(
         }
 
         serviceScope.launch {
+            // Single authoritative collector syncing peripheral edge-glow with status transitions
+            _status.collect { newStatus ->
+                syncEdgeGlow(newStatus)
+            }
+        }
+
+        serviceScope.launch {
             speechRepository.isSpeaking.collect { isSpeaking ->
                 if (isSpeaking) {
                     speechRepository.cancelListening()
@@ -228,6 +239,12 @@ class VoiceAssistantController @Inject constructor(
         Timber.d("VoiceAssistantController: Accessibility Service Registered")
         this.accessibilityServiceReference = service
         this.overlayManager = service.overlayManager
+        // Replace any fallback app-context manager with one bound to the live service window token.
+        if (edgeGlowOverlayManager == null || !isEdgeGlowBoundToService) {
+            edgeGlowOverlayManager?.destroy()
+            edgeGlowOverlayManager = EdgeGlowOverlayManager(service)
+            isEdgeGlowBoundToService = true
+        }
     }
 
     fun unregisterAccessibilityService() {
@@ -236,6 +253,9 @@ class VoiceAssistantController @Inject constructor(
         this.isSessionActive = false
         speechRepository.cancelListening()
         overlayManager?.hide()
+        edgeGlowOverlayManager?.destroy()
+        edgeGlowOverlayManager = null
+        isEdgeGlowBoundToService = false
     }
 
     fun startSession() {
@@ -251,9 +271,13 @@ class VoiceAssistantController @Inject constructor(
             if (overlayManager == null) {
                 overlayManager = MaxAiOverlayManager(context)
             }
-            
-            val isA11yEnabled = ServiceUtils.isAccessibilityServiceEnabled(context)
-            val windowType = if (isA11yEnabled) {
+            val attachedService = accessibilityServiceReference
+            if (edgeGlowOverlayManager == null) {
+                edgeGlowOverlayManager = EdgeGlowOverlayManager(attachedService ?: context)
+                isEdgeGlowBoundToService = attachedService != null
+            }
+
+            val windowType = if (attachedService != null) {
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
             } else {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -281,7 +305,10 @@ class VoiceAssistantController @Inject constructor(
                     _status.value = MaxAiStatus.Idle
                 }
             )
-            
+
+            // Sync initial edge-glow window state before starting listening
+            syncEdgeGlow(_status.value)
+
             startListening()
         }
     }
@@ -328,6 +355,42 @@ class VoiceAssistantController @Inject constructor(
             delay(2000.milliseconds)
             _status.value = MaxAiStatus.Idle
         }
+    }
+
+    // ---------------------------------------------------------------------------
+    // Edge-glow overlay helpers
+    // ---------------------------------------------------------------------------
+
+    private fun syncEdgeGlow(status: MaxAiStatus) {
+        if (isAuraVisible(status)) {
+            showEdgeGlow()
+        } else {
+            hideEdgeGlow()
+        }
+    }
+
+    /**
+     * Shows the edge-glow overlay window when voice is active.
+     * Uses TYPE_ACCESSIBILITY_OVERLAY only when the manager is backed by a live
+     * [MaxAiAccessibilityService] window token, falling back cleanly to
+     * TYPE_APPLICATION_OVERLAY otherwise so [WindowManager.BadTokenException] cannot occur.
+     */
+    private fun showEdgeGlow() {
+        val manager = edgeGlowOverlayManager ?: return
+        val windowType = if (accessibilityServiceReference != null && isEdgeGlowBoundToService) {
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        }
+        manager.show(statusFlow = status, windowType = windowType)
+    }
+
+    /**
+     * Fades out and detaches the edge-glow overlay when status leaves active voice states.
+     * Does NOT destroy the manager — it will be reused for the next session.
+     */
+    private fun hideEdgeGlow() {
+        edgeGlowOverlayManager?.hide()
     }
 
     fun autoResumeListening(delayBeforeStartMs: Long = 400L) {
