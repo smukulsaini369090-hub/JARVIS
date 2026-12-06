@@ -265,8 +265,7 @@ class SpeechRepository @Inject constructor(
                 }
                 
                 override fun onPartialResults(partialResults: Bundle?) {
-                    val data = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val partial = data?.firstOrNull()?.takeIf { it.isNotBlank() }
+                    val partial = extractPartialTranscript(partialResults)
                     if (partial != null) {
                         _partialResults.value = partial
                     }
@@ -397,6 +396,26 @@ class SpeechRepository @Inject constructor(
             tts?.shutdown()
             destroyRecognizer()
             repositoryScope.cancel()
+        }
+    }
+
+    companion object {
+        internal fun extractPartialTranscript(partialResults: Bundle?): String? {
+            if (partialResults == null) return null
+            val stable = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+            val unstable = partialResults.getStringArrayList("android.speech.extra.UNSTABLE_TEXT")?.firstOrNull()
+            return combinePartialSegments(stable, unstable)
+        }
+
+        internal fun combinePartialSegments(stableSegment: String?, unstableSegment: String?): String? {
+            val stable = stableSegment?.trim().orEmpty()
+            val unstable = unstableSegment?.trim().orEmpty()
+            return when {
+                stable.isEmpty() -> unstable.ifEmpty { null }
+                unstable.isEmpty() -> stable
+                stable.equals(unstable, ignoreCase = true) || stable.endsWith(unstable, ignoreCase = true) -> stable
+                else -> "$stable $unstable"
+            }
         }
     }
 }

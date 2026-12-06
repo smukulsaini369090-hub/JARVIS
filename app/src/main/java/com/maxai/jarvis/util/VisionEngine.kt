@@ -54,25 +54,47 @@ object VisionEngine {
 
         if (interactiveElements.isEmpty()) return "I see a screen, but no interactive elements were found."
 
+        return formatScreenDescriptionFromElements(
+            pkgName = pkgName,
+            elements = interactiveElements,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight
+        )
+    }
+
+    internal fun formatScreenDescriptionFromElements(
+        pkgName: String,
+        elements: List<UIElement>,
+        screenWidth: Int,
+        screenHeight: Int
+    ): String {
         val description = StringBuilder("CONTEXT: The user is currently in '$pkgName'.\n")
         description.append("I see the following on the screen:\n")
-        
+
         // Group by vertical zones
         val topZone = screenHeight * 0.25
         val bottomZone = screenHeight * 0.75
 
-        interactiveElements.sortBy { it.bounds.top }
+        val sorted = elements.sortedBy { it.top }
 
-        interactiveElements.forEach { element ->
+        val seenEntries = HashSet<String>()
+        var appendedCount = 0
+        for (element in sorted) {
+            val label = sanitizeScreenElementLabel(
+                rawText = element.text,
+                rawContentDesc = element.contentDescription,
+                isPassword = element.isPassword
+            ) ?: continue
+
             val position = when {
-                element.bounds.centerY() < topZone -> "at the top"
-                element.bounds.centerY() > bottomZone -> "at the bottom"
+                element.centerY() < topZone -> "at the top"
+                element.centerY() > bottomZone -> "at the bottom"
                 else -> "in the middle"
             }
-            
+
             val horizontalPos = when {
-                element.bounds.centerX() < screenWidth * 0.33 -> "left"
-                element.bounds.centerX() > screenWidth * 0.66 -> "right"
+                element.centerX() < screenWidth * 0.33 -> "left"
+                element.centerX() > screenWidth * 0.66 -> "right"
                 else -> "center"
             }
 
@@ -83,11 +105,33 @@ object VisionEngine {
                 else -> "text"
             }
 
-            val label = if (element.isPassword) "[REDACTED_PASSWORD]" else PiiMaskingEngine.sanitize(element.text ?: element.contentDescription ?: "unlabeled")
-            description.append("[$horizontalPos $type $position]: '$label'\n")
+            val entryLine = "[$horizontalPos $type $position]: '$label'"
+            if (seenEntries.add(entryLine)) {
+                description.append(entryLine).append('\n')
+                appendedCount++
+                if (appendedCount >= 60) break
+            }
         }
 
         return description.toString()
+    }
+
+    internal fun sanitizeScreenElementLabel(
+        rawText: String?,
+        rawContentDesc: String?,
+        isPassword: Boolean
+    ): String? {
+        if (isPassword) return "[REDACTED_PASSWORD]"
+        val candidate = rawText?.trim()?.takeIf { it.isNotEmpty() }
+            ?: rawContentDesc?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val sanitized = PiiMaskingEngine.sanitize(candidate).trim()
+        if (sanitized.isEmpty()) return null
+        val lower = sanitized.lowercase()
+        if (lower == "unlabeled" || lower == "status bar" || lower == "navigation bar" || lower == "navigation bar background") {
+            return null
+        }
+        return sanitized
     }
 
     private fun traverseAndCollect(node: AccessibilityNodeInfo?, elements: MutableList<UIElement>) {
@@ -102,7 +146,10 @@ object VisionEngine {
                     UIElement(
                         text = sanitizedText,
                         contentDescription = PiiMaskingEngine.sanitize(node.contentDescription?.toString()),
-                        bounds = bounds,
+                        left = bounds.left,
+                        top = bounds.top,
+                        right = bounds.right,
+                        bottom = bounds.bottom,
                         isClickable = node.isClickable,
                         isEditable = node.isEditable,
                         isPassword = node.isPassword
@@ -147,9 +194,15 @@ object VisionEngine {
     data class UIElement(
         val text: String?,
         val contentDescription: String?,
-        val bounds: Rect,
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
         val isClickable: Boolean,
         val isEditable: Boolean,
         val isPassword: Boolean = false
-    )
+    ) {
+        fun centerX(): Int = (left + right) / 2
+        fun centerY(): Int = (top + bottom) / 2
+    }
 }

@@ -161,6 +161,7 @@ import com.maxai.jarvis.ui.components.copyPlainText
 import com.maxai.jarvis.ui.components.formatMessageTime
 import com.maxai.jarvis.ui.graphics.AudioReactiveOrb
 import com.maxai.jarvis.ui.graphics.AuroraEdgeGlow
+import com.maxai.jarvis.ui.theme.MaxColors
 import com.maxai.jarvis.ui.theme.MaxPalette
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
@@ -876,6 +877,24 @@ private fun ChatInAppEdgeGlowOverlay(
     }
 }
 
+internal fun resolveReadinessIndicatorReady(readiness: JarvisReadiness): Boolean =
+    readiness.hasOverlayPermission &&
+        readiness.isAccessibilityEnabled &&
+        readiness.hasMicrophonePermission &&
+        readiness.hasGeminiKey
+
+internal fun resolveChatTopBarDotColor(
+    stage: AssistantStage,
+    hasGeminiKey: Boolean,
+    colors: MaxColors
+): Color = when (stage) {
+    AssistantStage.READY -> if (hasGeminiKey) colors.success else colors.warning
+    AssistantStage.LISTENING -> if (colors.isDark) MaxPalette.AuroraCyan else colors.accent
+    AssistantStage.PROCESSING -> if (colors.isDark) MaxPalette.AuroraBlue else colors.accent
+    AssistantStage.STREAMING -> if (colors.isDark) MaxPalette.AuroraCyan else colors.accent
+    AssistantStage.ERROR -> colors.dangerText
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatTopBar(
@@ -889,16 +908,13 @@ private fun ChatTopBar(
     onNewChat: () -> Unit
 ) {
     val colors = MaxTheme.colors
-    val stageColor = when (stage) {
-        AssistantStage.READY -> colors.success
-        AssistantStage.LISTENING -> if (colors.isDark) MaxPalette.AuroraCyan else colors.accent
-        AssistantStage.PROCESSING -> if (colors.isDark) MaxPalette.AuroraBlue else colors.accent
-        AssistantStage.STREAMING -> if (colors.isDark) MaxPalette.AuroraCyan else colors.accent
-        AssistantStage.ERROR -> colors.dangerText
+    val stageColor = resolveChatTopBarDotColor(stage, readiness.hasGeminiKey, colors)
+    val coreReady = resolveReadinessIndicatorReady(readiness)
+    val statusText = if (stage == AssistantStage.READY && !readiness.hasGeminiKey) {
+        "${stringResource(R.string.chat_brand_title)} • Local mode"
+    } else {
+        "${stringResource(R.string.chat_brand_title)} • ${stage.label}"
     }
-    val coreReady = readiness.hasOverlayPermission &&
-        readiness.isAccessibilityEnabled &&
-        readiness.hasMicrophonePermission
 
     TopAppBar(
         title = {
@@ -921,7 +937,7 @@ private fun ChatTopBar(
                         color = stageColor
                     ) {}
                     Text(
-                        text = "${stringResource(R.string.chat_brand_title)} • ${stage.label}",
+                        text = statusText,
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.textSecondary,
                         maxLines = 1,

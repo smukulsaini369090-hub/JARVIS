@@ -82,6 +82,7 @@ import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe
 import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.util.InstitutionalLogger
 import com.maxai.jarvis.util.LastActionRegistry
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.VoiceRecorder
@@ -209,6 +210,9 @@ fun ReportIssueScreen(
                 appendLine("Prompt: ${LastActionRegistry.lastPrompt.ifBlank { "None recorded" }}")
                 appendLine("Platform: ${LastActionRegistry.lastPlatform.ifBlank { "None" }}")
                 appendLine("Response/Target: ${LastActionRegistry.lastResponse.ifBlank { "None" }}")
+                appendLine()
+                appendLine("--- Redacted Session Diagnostics ---")
+                appendLine(InstitutionalLogger.getHealthReport().take(1500).trim())
             }
         }
 
@@ -332,8 +336,11 @@ fun ReportIssueScreen(
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = colors.accent,
                                         unfocusedBorderColor = colors.borderStrong,
+                                        focusedLabelColor = colors.accentText,
+                                        unfocusedLabelColor = colors.textSecondary,
                                         focusedTextColor = colors.textPrimary,
-                                        unfocusedTextColor = colors.textPrimary
+                                        unfocusedTextColor = colors.textPrimary,
+                                        cursorColor = colors.accentText
                                     ),
                                     modifier = Modifier
                                         .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)

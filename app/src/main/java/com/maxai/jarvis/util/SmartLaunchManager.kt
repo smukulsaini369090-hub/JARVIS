@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.net.toUri
 import com.maxai.jarvis.ContactManager
 import timber.log.Timber
+import java.net.URLEncoder
 
 class SmartLaunchManager(private val context: Context) {
 
@@ -47,21 +48,29 @@ class SmartLaunchManager(private val context: Context) {
             return false
         }
         Timber.d("searchInApp -> platform: $platform, query: $cleanQuery")
-        
-        val uri = when (platform.lowercase()) {
-            "amazon" -> "amazon://s?k=${Uri.encode(cleanQuery)}"
-            "flipkart" -> "flipkart://search?q=${Uri.encode(cleanQuery)}"
-            "maps" -> "geo:0,0?q=${Uri.encode(cleanQuery)}"
-            "play store" -> "market://search?q=${Uri.encode(cleanQuery)}&c=apps"
-            "youtube" -> "vnd.youtube:results?search_query=${Uri.encode(cleanQuery)}"
-            "twitter" -> "twitter://search?query=${Uri.encode(cleanQuery)}"
-            "gmail" -> "googlegmail:///co?to=&subject=&body=${Uri.encode(cleanQuery)}"
-            else -> null
-        }
 
+        val uri = buildSearchIntentUri(platform, cleanQuery)
         return if (uri != null) {
             safeStartActivity(Intent(Intent.ACTION_VIEW, uri.toUri()), platform)
-        } else false
+        } else {
+            false
+        }
+    }
+
+    internal fun buildSearchIntentUri(platform: String, cleanQuery: String): String? {
+        val encoded = URLEncoder.encode(cleanQuery, Charsets.UTF_8.name()).replace("+", "%20")
+        return when (platform.lowercase()) {
+            "amazon" -> "amazon://s?k=$encoded"
+            "flipkart" -> "flipkart://search?q=$encoded"
+            "maps" -> "geo:0,0?q=$encoded"
+            "play store" -> "market://search?q=$encoded&c=apps"
+            "youtube" -> "vnd.youtube:results?search_query=$encoded"
+            "twitter" -> "twitter://search?query=$encoded"
+            "gmail" -> "googlegmail:///co?to=&subject=&body=$encoded"
+            "spotify" -> "spotify:search:$encoded"
+            "google" -> "https://www.google.com/search?q=$encoded"
+            else -> null
+        }
     }
 
     private fun safeStartActivity(intent: Intent, platformName: String): Boolean {
@@ -86,7 +95,7 @@ class SmartLaunchManager(private val context: Context) {
             setPackage(context.packageName)
             putExtra("text", text)
         }
-        context.sendBroadcast(intent)
+        context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
     }
 
     /**
@@ -250,18 +259,10 @@ class SmartLaunchManager(private val context: Context) {
         val lower = command.lowercase()
         val start = if (lower.contains("play")) lower.indexOf("play") + 4 else 0
         val end = lower.indexOf("on spotify")
-        
+
         if (end > start) {
             val query = command.substring(start, end).trim()
-            return try {
-                val intent = Intent(Intent.ACTION_VIEW, "spotify:search:$query".toUri()).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                true
-            } catch (e: Exception) {
-                false
-            }
+            return playMedia("Spotify", query)
         }
         return false
     }
