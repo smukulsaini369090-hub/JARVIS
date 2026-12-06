@@ -1,6 +1,10 @@
 package com.maxai.jarvis.ui.theme
 
+import androidx.compose.animation.core.SnapSpec
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.ui.graphics.Color
+import com.maxai.jarvis.util.GpuProfiler
+import com.maxai.jarvis.util.OEMManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -115,6 +119,22 @@ class DesignSystemTest {
             val weight = style.fontWeight?.weight ?: 400
             assertTrue("FontWeight $weight exceeds SemiBold (600)", weight in 400..600)
             assertTrue("FontSize ${style.fontSize.value}sp < 12sp", style.fontSize.value >= 12f)
+        }
+    }
+
+    @Test
+    fun `iOS spring physics collapse to snap under reduced motion and zero OEM click lag`() {
+        assertTrue(MotionSpecs.iosPushSpring<Float>(reducedMotion = false) is SpringSpec<Float>)
+        assertTrue(MotionSpecs.iosInteractiveSpring<Float>(reducedMotion = false) is SpringSpec<Float>)
+        assertTrue(MotionSpecs.iosFloatSpring<Float>(reducedMotion = false) is SpringSpec<Float>)
+
+        assertTrue(MotionSpecs.iosPushSpring<Float>(reducedMotion = true) is SnapSpec<Float>)
+        assertTrue(MotionSpecs.iosInteractiveSpring<Float>(reducedMotion = true) is SnapSpec<Float>)
+        assertTrue(MotionSpecs.iosFloatSpring<Float>(reducedMotion = true) is SnapSpec<Float>)
+
+        assertEquals(0L, OEMManager.getInteractionDelayMs())
+        if (!GpuProfiler.isInitialized()) {
+            assertEquals(null, GpuProfiler.peekGpuTier())
         }
     }
 }

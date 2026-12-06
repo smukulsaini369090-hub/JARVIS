@@ -24,6 +24,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -177,6 +179,8 @@ class ChatViewModel @Inject constructor(
     private val dbMutex = Mutex()
     private var activeStreamJob: Job? = null
     private var activeStreamingKey: String? = null
+    @Volatile
+    private var activeStreamBuffer: StringBuilder? = null
     private var lastAssignedTimestamp = 0L
 
     @Volatile
@@ -412,6 +416,8 @@ class ChatViewModel @Inject constructor(
      */
     fun stopGeneration(persistPartial: Boolean = true) {
         val streamKey = activeStreamingKey
+        val capturedBuffer = activeStreamBuffer?.toString().orEmpty()
+        activeStreamBuffer = null
         activeStreamJob?.cancel()
         activeStreamJob = null
         activeStreamingKey = null
@@ -421,8 +427,9 @@ class ChatViewModel @Inject constructor(
             val current = _pendingMessages.value[streamKey]
             if (current != null && current.isStreaming) {
                 val sessionId = _sessionId.value
-                if (persistPartial && current.content.isNotBlank()) {
-                    val finalized = current.copy(isStreaming = false)
+                val partialText = capturedBuffer.ifBlank { current.content }
+                if (persistPartial && partialText.isNotBlank()) {
+                    val finalized = current.copy(content = partialText, isStreaming = false)
                     _pendingMessages.update { it + (streamKey to finalized) }
                     viewModelScope.launch {
                         persistMessage(sessionId = sessionId, item = finalized)
@@ -763,99 +770,139 @@ class ChatViewModel @Inject constructor(
         nextAfterRetryTimestamp: Long? = null
     ) {
         val buffer = StringBuilder()
+        activeStreamBuffer = buffer
         var activeModel: String? = null
         var completedOrErrored = false
+        var lastUiFlushNs = 0L
+        var dirty = false
+        var pendingFlushJob: Job? = null
+        val flushIntervalNs = 32_000_000L
+
+        fun flushBufferToPending() {
+            dirty = false
+            lastUiFlushNs = System.nanoTime()
+            val snapshot = buffer.toString()
+            updatePending(assistantKey) { item ->
+                item.copy(content = snapshot, modelUsed = activeModel)
+            }
+        }
 
         try {
-            aiRepository.streamChatFlow(
-                prompt = prompt,
-                conversationHistory = historySnapshot
-            ).collect { event ->
-                when (event) {
-                    is ChatStreamEvent.Started -> {
-                        activeModel = event.modelName
-                        updatePending(assistantKey) { item ->
-                            item.copy(modelUsed = event.modelName)
+            coroutineScope {
+                aiRepository.streamChatFlow(
+                    prompt = prompt,
+                    conversationHistory = historySnapshot
+                ).collect { event ->
+                    when (event) {
+                        is ChatStreamEvent.Started -> {
+                            activeModel = event.modelName
+                            updatePending(assistantKey) { item ->
+                                item.copy(modelUsed = event.modelName)
+                            }
                         }
-                    }
-                    is ChatStreamEvent.Chunk -> {
-                        buffer.append(event.text)
-                        val snapshot = buffer.toString()
-                        updatePending(assistantKey) { item ->
-                            item.copy(content = snapshot, modelUsed = activeModel)
+                        is ChatStreamEvent.Chunk -> {
+                            buffer.append(event.text)
+                            val nowNs = System.nanoTime()
+                            if (lastUiFlushNs == 0L || nowNs - lastUiFlushNs >= flushIntervalNs) {
+                                pendingFlushJob?.cancel()
+                                pendingFlushJob = null
+                                flushBufferToPending()
+                            } else {
+                                dirty = true
+                                if (pendingFlushJob?.isActive != true) {
+                                    pendingFlushJob = launch {
+                                        delay(32L)
+                                        if (dirty) {
+                                            flushBufferToPending()
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    }
-                    is ChatStreamEvent.Completed -> {
-                        completedOrErrored = true
-                        if (activeStreamingKey == assistantKey) {
-                            activeStreamingKey = null
-                            activeStreamJob = null
-                            _isGenerating.value = false
-                        }
-                        val finalItem = ChatMessageItem(
-                            stableKey = assistantKey,
-                            role = ChatRole.ASSISTANT,
-                            content = event.fullText,
-                            timestamp = assistantTimestamp,
-                            modelUsed = event.modelName,
-                            isStreaming = false,
-                            isError = false
-                        )
-                        _pendingMessages.update { it + (assistantKey to finalItem) }
-                        persistMessage(sessionId = sessionId, item = finalItem)
-                        touchSessionQuietly(sessionId, System.currentTimeMillis())
-                    }
-                    is ChatStreamEvent.Error -> {
-                        completedOrErrored = true
-                        if (activeStreamingKey == assistantKey) {
-                            activeStreamingKey = null
-                            activeStreamJob = null
-                            _isGenerating.value = false
-                        }
-                        val partialContent = buffer.toString().trim()
-                        if (partialContent.isNotEmpty()) {
-                            val partialItem = ChatMessageItem(
+                        is ChatStreamEvent.Completed -> {
+                            pendingFlushJob?.cancel()
+                            pendingFlushJob = null
+                            dirty = false
+                            completedOrErrored = true
+                            if (activeStreamingKey == assistantKey) {
+                                activeStreamingKey = null
+                                activeStreamBuffer = null
+                                activeStreamJob = null
+                                _isGenerating.value = false
+                            }
+                            val finalItem = ChatMessageItem(
                                 stableKey = assistantKey,
                                 role = ChatRole.ASSISTANT,
-                                content = partialContent,
+                                content = event.fullText,
                                 timestamp = assistantTimestamp,
-                                modelUsed = activeModel,
+                                modelUsed = event.modelName,
                                 isStreaming = false,
                                 isError = false
                             )
-                            val errorKey = UUID.randomUUID().toString()
-                            val errorTimestamp = when {
-                                nextAfterRetryTimestamp != null && assistantTimestamp + 1L < nextAfterRetryTimestamp ->
-                                    assistantTimestamp + 1L
-                                nextAfterRetryTimestamp != null ->
-                                    assistantTimestamp
-                                else ->
-                                    nextTimestamp(minFloor = assistantTimestamp + 1L)
+                            _pendingMessages.update { it + (assistantKey to finalItem) }
+                            persistMessage(sessionId = sessionId, item = finalItem)
+                            touchSessionQuietly(sessionId, System.currentTimeMillis())
+                        }
+                        is ChatStreamEvent.Error -> {
+                            pendingFlushJob?.cancel()
+                            pendingFlushJob = null
+                            dirty = false
+                            completedOrErrored = true
+                            if (activeStreamingKey == assistantKey) {
+                                activeStreamingKey = null
+                                activeStreamBuffer = null
+                                activeStreamJob = null
+                                _isGenerating.value = false
                             }
-                            val errorItem = ChatMessageItem(
-                                stableKey = errorKey,
-                                role = ChatRole.ERROR,
-                                content = event.message,
-                                timestamp = errorTimestamp,
-                                isStreaming = false,
-                                isError = true
-                            )
-                            _pendingMessages.update { it + (assistantKey to partialItem) + (errorKey to errorItem) }
-                            persistMessage(sessionId = sessionId, item = partialItem)
-                            persistMessage(sessionId = sessionId, item = errorItem)
-                        } else {
-                            val errorItem = ChatMessageItem(
-                                stableKey = assistantKey,
-                                role = ChatRole.ERROR,
-                                content = event.message,
-                                timestamp = assistantTimestamp,
-                                isStreaming = false,
-                                isError = true
-                            )
-                            _pendingMessages.update { it + (assistantKey to errorItem) }
-                            persistMessage(sessionId = sessionId, item = errorItem)
+                            val partialContent = buffer.toString().trim()
+                            if (partialContent.isNotEmpty()) {
+                                val partialItem = ChatMessageItem(
+                                    stableKey = assistantKey,
+                                    role = ChatRole.ASSISTANT,
+                                    content = partialContent,
+                                    timestamp = assistantTimestamp,
+                                    modelUsed = activeModel,
+                                    isStreaming = false,
+                                    isError = false
+                                )
+                                val errorKey = UUID.randomUUID().toString()
+                                val errorTimestamp = when {
+                                    nextAfterRetryTimestamp != null && assistantTimestamp + 1L < nextAfterRetryTimestamp ->
+                                        assistantTimestamp + 1L
+                                    nextAfterRetryTimestamp != null ->
+                                        assistantTimestamp
+                                    else ->
+                                        nextTimestamp(minFloor = assistantTimestamp + 1L)
+                                }
+                                val errorItem = ChatMessageItem(
+                                    stableKey = errorKey,
+                                    role = ChatRole.ERROR,
+                                    content = event.message,
+                                    timestamp = errorTimestamp,
+                                    isStreaming = false,
+                                    isError = true
+                                )
+                                _pendingMessages.update { it + (assistantKey to partialItem) + (errorKey to errorItem) }
+                                persistMessage(sessionId = sessionId, item = partialItem)
+                                persistMessage(sessionId = sessionId, item = errorItem)
+                            } else {
+                                val errorItem = ChatMessageItem(
+                                    stableKey = assistantKey,
+                                    role = ChatRole.ERROR,
+                                    content = event.message,
+                                    timestamp = assistantTimestamp,
+                                    isStreaming = false,
+                                    isError = true
+                                )
+                                _pendingMessages.update { it + (assistantKey to errorItem) }
+                                persistMessage(sessionId = sessionId, item = errorItem)
+                            }
                         }
                     }
+                }
+                pendingFlushJob?.cancel()
+                if (dirty && !completedOrErrored) {
+                    flushBufferToPending()
                 }
             }
         } catch (e: CancellationException) {
@@ -876,11 +923,13 @@ class ChatViewModel @Inject constructor(
             }
         } finally {
             withContext(NonCancellable) {
+                pendingFlushJob?.cancel()
                 if (!completedOrErrored && buffer.isEmpty()) {
                     _pendingMessages.update { it - assistantKey }
                 }
                 if (activeStreamingKey == assistantKey) {
                     activeStreamingKey = null
+                    activeStreamBuffer = null
                     activeStreamJob = null
                     _isGenerating.value = false
                 }

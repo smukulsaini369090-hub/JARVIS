@@ -31,21 +31,21 @@ object IoProfiler {
             // Simple write/read benchmark to estimate latency
             val appContext = context.applicationContext ?: context
             val benchmarkFile = File(appContext.cacheDir, "io_benchmark.tmp")
-            val data = ByteArray(1024 * 1024) { 0xFF.toByte() } // 1MB dummy data
+            val data = ByteArray(128 * 1024) { 0xFF.toByte() } // 128KB probe avoids startup GC spikes
 
             val time = measureTimeMillis {
                 try {
                     benchmarkFile.writeBytes(data)
                     benchmarkFile.readBytes()
-                    benchmarkFile.delete()
                 } catch (e: Exception) {
                     Timber.e(e, "MAX AI: IO Benchmark failed")
+                } finally {
+                    runCatching { benchmarkFile.delete() }
                 }
             }
 
-            // Heuristic: If 1MB write+read takes > 150ms, it's likely a slow eMMC or throttled device.
-            // UFS typically handles this in < 50ms.
-            cachedTier = if (time > 150) StorageTier.EMMC else StorageTier.UFS
+            // Heuristic: If 128KB write+read takes > 60ms, it's likely a slow eMMC or throttled device.
+            cachedTier = if (time > 60) StorageTier.EMMC else StorageTier.UFS
 
             Timber.i("MAX AI: IO Profiler Result: $cachedTier (Lat: ${time}ms)")
         }

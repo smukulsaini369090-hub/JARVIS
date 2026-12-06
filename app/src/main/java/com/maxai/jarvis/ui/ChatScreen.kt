@@ -10,6 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -107,7 +109,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
@@ -119,6 +121,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -215,7 +218,6 @@ internal fun resolveChatEscapeAction(
 @Immutable
 private data class WorkspaceRenderArgs(
     val uiState: ChatUiState,
-    val inputText: String,
     val activeSpokenKey: String?,
     val isDrawerOpen: Boolean
 )
@@ -235,17 +237,17 @@ fun ChatScreen(
     onInitialDraftConsumed: () -> Unit = {},
     viewModel: ChatViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = MaxTheme.colors
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
 
-    var inputText by rememberSaveable { mutableStateOf("") }
+    val inputTextState = rememberSaveable { mutableStateOf("") }
     LaunchedEffect(initialDraft) {
         if (!initialDraft.isNullOrBlank()) {
-            inputText = initialDraft
+            inputTextState.value = initialDraft
             onInitialDraftConsumed()
         }
     }
@@ -353,8 +355,7 @@ fun ChatScreen(
                 ChatWorkspaceContent(
                     uiState = args.uiState,
                     liveVoiceStatusFlow = viewModel.liveVoiceStatus,
-                    inputText = args.inputText,
-                    onInputTextChange = { inputText = it },
+                    inputTextState = inputTextState,
                     activeSpokenKey = args.activeSpokenKey,
                     isDrawerOpen = args.isDrawerOpen,
                     onToggleSpeak = { msg ->
@@ -419,7 +420,6 @@ fun ChatScreen(
 
         val workspaceArgs = WorkspaceRenderArgs(
             uiState = uiState,
-            inputText = inputText,
             activeSpokenKey = activeSpokenKey,
             isDrawerOpen = effectiveDrawerOpen
         )
@@ -597,8 +597,7 @@ fun ChatScreen(
 private fun ChatWorkspaceContent(
     uiState: ChatUiState,
     liveVoiceStatusFlow: StateFlow<MaxAiStatus>,
-    inputText: String,
-    onInputTextChange: (String) -> Unit,
+    inputTextState: MutableState<String>,
     activeSpokenKey: String?,
     isDrawerOpen: Boolean,
     onToggleSpeak: (ChatMessageItem) -> Unit,
@@ -656,9 +655,11 @@ private fun ChatWorkspaceContent(
     }
 
     var previousCount by remember { mutableIntStateOf(0) }
-    val lastMessageLength = uiState.messages.lastOrNull()?.content?.length ?: 0
+    val currentAutoFollow by rememberUpdatedState(autoFollow)
+    val currentMessagesCount by rememberUpdatedState(uiState.messages.size)
+    val currentLastContentLength by rememberUpdatedState(uiState.messages.lastOrNull()?.content?.length ?: 0)
 
-    LaunchedEffect(uiState.sessionId, uiState.messages.size, lastMessageLength, uiState.isGenerating) {
+    LaunchedEffect(uiState.sessionId, uiState.messages.size, uiState.isGenerating) {
         val count = uiState.messages.size
         if (count > 0) {
             val userAddedMessage = count > previousCount && uiState.messages.lastOrNull()?.role != ChatRole.ERROR
@@ -677,6 +678,18 @@ private fun ChatWorkspaceContent(
             autoFollow = true
         }
         previousCount = count
+    }
+
+    LaunchedEffect(uiState.sessionId, uiState.isGenerating, listState) {
+        if (!uiState.isGenerating) return@LaunchedEffect
+        var lastScrolledLength = -1
+        snapshotFlow { currentLastContentLength }
+            .collect { length ->
+                if (length != lastScrolledLength && currentAutoFollow && currentMessagesCount > 0) {
+                    lastScrolledLength = length
+                    listState.scrollToItem(currentMessagesCount)
+                }
+            }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -779,12 +792,18 @@ private fun ChatWorkspaceContent(
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !isAtBottom && uiState.messages.isNotEmpty(),
                         enter = fadeIn(
+                            animationSpec = MotionSpecs.iosFloatSpring(reducedMotion)
+                        ) + scaleIn(
+                            initialScale = 0.86f,
+                            animationSpec = MotionSpecs.iosFloatSpring(reducedMotion)
+                        ),
+                        exit = fadeOut(
                             animationSpec = MotionSpecs.standardTween(
                                 durationMs = MotionSpecs.FeedbackDurationMs,
                                 reducedMotion = reducedMotion
                             )
-                        ),
-                        exit = fadeOut(
+                        ) + scaleOut(
+                            targetScale = 0.86f,
                             animationSpec = MotionSpecs.standardTween(
                                 durationMs = MotionSpecs.FeedbackDurationMs,
                                 reducedMotion = reducedMotion
@@ -830,17 +849,10 @@ private fun ChatWorkspaceContent(
                 }
 
                 ChatInputBar(
-                    text = inputText,
-                    onTextChange = onInputTextChange,
+                    inputTextState = inputTextState,
                     isGenerating = uiState.isGenerating,
                     stage = uiState.stage,
-                    onSend = {
-                        val prompt = inputText.trim()
-                        if (prompt.isNotEmpty()) {
-                            onInputTextChange("")
-                            onSendPrompt(prompt)
-                        }
-                    },
+                    onSendPrompt = onSendPrompt,
                     onStopGeneration = onStopGeneration,
                     onMicClick = onMicClick
                 )
@@ -861,7 +873,7 @@ private fun ChatInAppEdgeGlowOverlay(
     isSystemEdgeGlowShowing: Boolean,
     liveVoiceStatusFlow: StateFlow<MaxAiStatus>
 ) {
-    val liveVoiceStatus by liveVoiceStatusFlow.collectAsState()
+    val liveVoiceStatus by liveVoiceStatusFlow.collectAsStateWithLifecycle()
     val inAppAuraStatus = when {
         liveVoiceStatus != MaxAiStatus.Idle && !isSystemEdgeGlowShowing -> liveVoiceStatus
         liveVoiceStatus == MaxAiStatus.Idle && stage == AssistantStage.STREAMING ->
@@ -1533,14 +1545,26 @@ private fun ChatErrorCard(
 
 @Composable
 private fun ChatInputBar(
-    text: String,
-    onTextChange: (String) -> Unit,
+    inputTextState: MutableState<String>,
     isGenerating: Boolean,
     stage: AssistantStage,
-    onSend: () -> Unit,
+    onSendPrompt: (String) -> Unit,
     onStopGeneration: () -> Unit,
     onMicClick: () -> Unit
 ) {
+    val text = inputTextState.value
+    val onTextChange: (String) -> Unit = remember(inputTextState) {
+        { updated -> inputTextState.value = updated }
+    }
+    val onSend: () -> Unit = remember(inputTextState, onSendPrompt) {
+        {
+            val prompt = inputTextState.value.trim()
+            if (prompt.isNotEmpty()) {
+                inputTextState.value = ""
+                onSendPrompt(prompt)
+            }
+        }
+    }
     val colors = MaxTheme.colors
     val isListening = stage == AssistantStage.LISTENING || stage == AssistantStage.PROCESSING
     val sendEnabled = text.isNotBlank()

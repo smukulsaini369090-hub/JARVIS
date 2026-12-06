@@ -40,7 +40,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,7 +96,7 @@ fun PersonalDetailsScreen(
             Triple(n.orEmpty(), e.orEmpty(), a.orEmpty())
         }
     }
-    val loadedProfile by loadedProfileFlow.collectAsState(initial = null)
+    val loadedProfile by loadedProfileFlow.collectAsStateWithLifecycle(initialValue = null)
 
     var initialized by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }

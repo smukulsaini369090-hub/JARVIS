@@ -63,6 +63,7 @@ googleDatatransport = "4.1.1"
 googleDatatransportApi = "4.1.1"
 sqlcipher = "4.21.0"
 sqliteKtx = "2.4.0"
+profileinstaller = "1.4.1"
 
 [libraries]
 hilt-android = { group = "com.google.dagger", name = "hilt-android", version.ref = "hilt" }
@@ -139,6 +140,7 @@ gdt-api = { group = "com.google.android.datatransport", name = "transport-api", 
 gdt-backend = { group = "com.google.android.datatransport", name = "transport-backend-cct", version.ref = "googleDatatransport" }
 sqlcipher = { group = "net.zetetic", name = "sqlcipher-android", version.ref = "sqlcipher" }
 sqlite-ktx = { group = "androidx.sqlite", name = "sqlite-ktx", version.ref = "sqliteKtx" }
+androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

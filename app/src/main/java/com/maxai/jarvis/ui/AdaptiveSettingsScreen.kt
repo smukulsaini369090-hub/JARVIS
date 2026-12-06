@@ -6,7 +6,6 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
@@ -86,10 +85,11 @@ import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
 import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
 import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +97,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.maxai.jarvis.ui.components.iosPressScale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -144,7 +146,6 @@ import com.maxai.jarvis.util.BiometricAuthManager
 import com.maxai.jarvis.util.CompatibilityManager
 import com.maxai.jarvis.util.OEMManager
 import kotlinx.coroutines.launch
-import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -166,7 +167,7 @@ fun AdaptiveSettingsScreen(
 ) {
     val navigator = rememberListDetailPaneScaffoldNavigator<String>()
     val coroutineScope = rememberCoroutineScope()
-    val status by viewModel.status.collectAsState()
+    val status by viewModel.status.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val isDualPane = navigator.scaffoldDirective.maxHorizontalPartitions > 1
     val saveableStateHolder = rememberSaveableStateHolder()
@@ -343,7 +344,7 @@ fun SettingsListPane(
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showCompatibilityDetails by remember { mutableStateOf(false) }
-    val updateState by settingsViewModel.updateState.collectAsState()
+    val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
 
     androidx.compose.runtime.LaunchedEffect(updateState) {
         when (val st = updateState) {
@@ -381,17 +382,24 @@ fun SettingsListPane(
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val reducedMotion = MaxTheme.reducedMotion
+    val scrolled by remember(scrollBehavior) {
+        derivedStateOf { scrollBehavior.state.collapsedFraction > 0.02f }
+    }
+    val topBarContainerColor by animateColorAsState(
+        targetValue = if (scrolled) colors.surface.copy(alpha = 0.94f) else Color.Transparent,
+        animationSpec = MotionSpecs.iosInteractiveSpring(reducedMotion),
+        label = "settings_topbar_bg"
+    )
 
     Scaffold(
         modifier = Modifier.fillMaxSize().testTag("settings_screen"),
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            val scrolled = scrollBehavior.state.collapsedFraction > 0.01f
-
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = if (scrolled) colors.surface.copy(alpha = 0.94f) else Color.Transparent,
+                color = topBarContainerColor,
                 contentColor = colors.textPrimary,
                 border = if (scrolled) BorderStroke(1.dp, colors.borderHairline) else null
             ) {
@@ -428,9 +436,9 @@ fun SettingsListPane(
         Box(modifier = Modifier.fillMaxSize()) {
             VisualVibe.LiquidBackground()
 
-            val userEmail by settingsViewModel.preferenceManager.userEmail.collectAsState(initial = "")
-            val userNameState by settingsViewModel.preferenceManager.userName.collectAsState(initial = null)
-            val userImageUri by settingsViewModel.preferenceManager.userImageUri.collectAsState(initial = null)
+            val userEmail by settingsViewModel.preferenceManager.userEmail.collectAsStateWithLifecycle(initialValue = "")
+            val userNameState by settingsViewModel.preferenceManager.userName.collectAsStateWithLifecycle(initialValue = null)
+            val userImageUri by settingsViewModel.preferenceManager.userImageUri.collectAsStateWithLifecycle(initialValue = null)
 
             val displayGreeting = remember(userNameState, userEmail) {
                 val resolvedName = if (!userNameState.isNullOrBlank()) {
@@ -900,11 +908,18 @@ private fun SectionHeader(title: String) {
 @Composable
 private fun ChatEntryCard(onClick: () -> Unit) {
     val colors = MaxTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
-        onClick = onClick,
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        interactionSource = interactionSource,
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+            .iosPressScale(interactionSource),
         shape = RoundedCornerShape(MaxRadii.card),
         color = colors.accentSubtle,
         border = BorderStroke(1.dp, colors.accentText.copy(alpha = 0.45f))
@@ -960,36 +975,30 @@ fun CommandLibraryCard(
     onClick: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
     val colors = MaxTheme.colors
     val reducedMotion = MaxTheme.reducedMotion
-    val delayMs = remember { OEMManager.getInteractionDelayMs() }
+    val interactionSource = remember { MutableInteractionSource() }
     val cardShape = RoundedCornerShape(MaxRadii.card)
 
     val containerTint by animateColorAsState(
         targetValue = if (isSelected) colors.accentSubtle else Color.Transparent,
-        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+        animationSpec = MotionSpecs.iosInteractiveSpring(reducedMotion),
         label = "settings_card_tint"
     )
     var lastClickAt by remember { mutableLongStateOf(0L) }
     Surface(
         onClick = {
             val now = System.currentTimeMillis()
-            if (now - lastClickAt < 400L) return@Surface
+            if (now - lastClickAt < 350L) return@Surface
             lastClickAt = now
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            if (delayMs > 0) {
-                scope.launch {
-                    kotlinx.coroutines.delay(delayMs.milliseconds)
-                    onClick()
-                }
-            } else {
-                onClick()
-            }
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
         },
+        interactionSource = interactionSource,
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+            .iosPressScale(interactionSource)
             .adaptiveGlass(shape = cardShape),
         shape = cardShape,
         color = containerTint,

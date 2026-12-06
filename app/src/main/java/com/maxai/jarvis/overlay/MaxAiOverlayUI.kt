@@ -8,6 +8,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -180,9 +182,15 @@ fun MaxAiOverlayContent(
     AnimatedContent(
         targetState = status is MaxAiStatus.ActionHub,
         transitionSpec = {
-            val dur = MotionSpecs.durationMs(MotionSpecs.FeedbackDurationMs, reducedMotion)
-            fadeIn(MotionSpecs.standardTween(dur, reducedMotion)) togetherWith
-                fadeOut(MotionSpecs.standardTween(dur, reducedMotion))
+            if (reducedMotion) {
+                fadeIn(MotionSpecs.standardTween(0, reducedMotion = true)) togetherWith
+                    fadeOut(MotionSpecs.standardTween(0, reducedMotion = true))
+            } else {
+                (fadeIn(MotionSpecs.iosFloatSpring(reducedMotion = false)) +
+                    scaleIn(initialScale = 0.94f, animationSpec = MotionSpecs.iosFloatSpring(reducedMotion = false))) togetherWith
+                    (fadeOut(MotionSpecs.standardTween(MotionSpecs.FeedbackDurationMs, reducedMotion = false)) +
+                        scaleOut(targetScale = 0.96f, animationSpec = MotionSpecs.standardTween(MotionSpecs.FeedbackDurationMs, reducedMotion = false)))
+            }
         },
         label = "overlayMode"
     ) { showHub ->
@@ -226,7 +234,7 @@ fun MaxAiOverlayContent(
                 modifier = Modifier.padding(MaxSpacing.lg),
                 color = Color.Transparent,
                 contentColor = colors.textPrimary,
-                shadowElevation = 6.dp,
+                shadowElevation = 0.dp,
                 shape = pillShape
             ) {
                 Column(
@@ -464,7 +472,7 @@ fun ActionHubContent(
             .widthIn(min = 280.dp, max = 340.dp),
         color = Color.Transparent,
         contentColor = colors.textPrimary,
-        shadowElevation = 12.dp,
+        shadowElevation = 4.dp,
         shape = hubShape
     ) {
         Column(

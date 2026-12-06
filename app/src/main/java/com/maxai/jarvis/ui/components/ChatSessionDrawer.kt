@@ -264,7 +264,8 @@ private fun DrawerInnerBody(
                     }
                     items(
                         items = pinnedSessions,
-                        key = { "pin_${it.sessionId}" }
+                        key = { "pin_${it.sessionId}" },
+                        contentType = { "session_row" }
                     ) { session ->
                         SessionDrawerRow(
                             session = session,
@@ -293,7 +294,8 @@ private fun DrawerInnerBody(
                     }
                     items(
                         items = recentSessions,
-                        key = { "rec_${it.sessionId}" }
+                        key = { "rec_${it.sessionId}" },
+                        contentType = { "session_row" }
                     ) { session ->
                         SessionDrawerRow(
                             session = session,

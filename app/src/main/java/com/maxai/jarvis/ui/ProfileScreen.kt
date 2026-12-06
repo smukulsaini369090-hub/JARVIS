@@ -51,7 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,7 +90,7 @@ fun ProfileScreen(
     onNavigateToPersonalDetails: () -> Unit,
     viewModel: ProfileViewModel = hiltViewModel()
 ) {
-    val profile by viewModel.profileState.collectAsState()
+    val profile by viewModel.profileState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = MaxTheme.colors

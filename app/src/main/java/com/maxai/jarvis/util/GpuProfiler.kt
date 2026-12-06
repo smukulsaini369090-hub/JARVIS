@@ -19,6 +19,17 @@ object GpuProfiler {
     private val eglLock = Any()
 
     /**
+     * Returns whether GPU renderer probing has completed without blocking.
+     */
+    fun isInitialized(): Boolean = cachedTier != null
+
+    /**
+     * Returns the already-probed GPU tier immediately without acquiring the EGL probe lock,
+     * preventing main-thread stalls during cold launch while IO warmup initializes EGL.
+     */
+    fun peekGpuTier(): GpuTier? = cachedTier
+
+    /**
      * Detects the GPU Renderer and determines a Performance Tier safely, caching the result
      * once warmed in background startup so Compose readers avoid main-thread EGL initialization.
      */

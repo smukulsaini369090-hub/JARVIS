@@ -48,24 +48,18 @@ fun SplashScreen(onAnimationFinished: () -> Unit) {
 
     val contentAlpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = MotionSpecs.standardTween(
-            durationMs = MotionSpecs.EmphasisDurationMs,
-            reducedMotion = reducedMotion
-        ),
+        animationSpec = MotionSpecs.iosFloatSpring(reducedMotion),
         label = "splashAlpha"
     )
     val contentScale by animateFloatAsState(
         targetValue = if (visible) 1f else 0.96f,
-        animationSpec = MotionSpecs.standardTween(
-            durationMs = MotionSpecs.EmphasisDurationMs,
-            reducedMotion = reducedMotion
-        ),
+        animationSpec = MotionSpecs.iosFloatSpring(reducedMotion),
         label = "splashScale"
     )
 
     LaunchedEffect(reducedMotion) {
         visible = true
-        delay(if (reducedMotion) 400L else 950L)
+        delay(if (reducedMotion) 60L else 300L)
         onAnimationFinished()
     }
 

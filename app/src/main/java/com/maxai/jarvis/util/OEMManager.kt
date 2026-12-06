@@ -119,10 +119,8 @@ object OEMManager {
     }
 
     /**
-     * Returns a recommended delay for UI interactions on laggy OEM skins to ensure
-     * touch feedback is properly registered before window composition happens.
+     * Previously added a 50ms delay on heavy OEM skins; Compose RenderThread dispatches
+     * touch feedback immediately, so zero artificial tap lag keeps interactions crisp.
      */
-    fun getInteractionDelayMs(): Long {
-        return if (isHeavySkin()) 50L else 0L
-    }
+    fun getInteractionDelayMs(): Long = 0L
 }

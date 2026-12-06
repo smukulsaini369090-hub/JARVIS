@@ -9,11 +9,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Check
@@ -39,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -87,6 +91,7 @@ enum class CalloutKind(val label: String) {
 /**
  * Structured block AST output produced by [parseStreamingMarkdown].
  */
+@Immutable
 sealed interface MarkdownBlock {
     data class Heading(val level: Int, val text: String) : MarkdownBlock
     data class Paragraph(val text: String) : MarkdownBlock
@@ -158,7 +163,11 @@ private val SQL_KEYWORDS = setOf(
 fun parseStreamingMarkdown(markdown: String): List<MarkdownBlock> {
     if (markdown.isEmpty()) return emptyList()
 
-    val normalized = markdown.replace("\r\n", "\n").replace('\r', '\n')
+    val normalized = if (markdown.indexOf('\r') >= 0) {
+        markdown.replace("\r\n", "\n").replace('\r', '\n')
+    } else {
+        markdown
+    }
     val lines = normalized.split('\n')
     val blocks = mutableListOf<MarkdownBlock>()
     val paragraphLines = mutableListOf<String>()
@@ -403,8 +412,8 @@ private fun parseFenceDelimiter(line: String): Triple<Char, Int, String>? {
 }
 
 /**
- * Renders parsed Markdown blocks with per-block text selection on prose leaves, column-aligned GFM
- * tables, task checklists, callouts, and syntax-highlighted [EnhancedCodeBlock] cards.
+ * Renders parsed Markdown blocks with memoized per-block inline spans, single-pass
+ * blockquotes, column-aligned GFM tables, checklists, callouts, and [EnhancedCodeBlock] cards.
  */
 @Composable
 fun MarkdownRenderer(
@@ -421,184 +430,205 @@ fun MarkdownRenderer(
     ) {
         blocks.forEachIndexed { idx, block ->
             key(idx) {
-                when (block) {
-                is MarkdownBlock.Heading -> {
-                    val headingStyle = when (block.level) {
-                        1 -> MaterialTheme.typography.titleLarge
-                        2 -> MaterialTheme.typography.titleMedium
-                        else -> MaterialTheme.typography.titleSmall
-                    }
-                    SelectionContainer {
-                        Text(
-                            text = buildInlineAnnotatedString(block.text, colors),
-                            style = headingStyle,
-                            color = colors.textPrimary,
-                            modifier = Modifier
-                                .padding(top = MaxSpacing.xs)
-                                .semantics { heading() }
+                MarkdownBlockItem(
+                    block = block,
+                    colors = colors,
+                    isStreaming = isStreaming
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownBlockItem(
+    block: MarkdownBlock,
+    colors: MaxColors,
+    isStreaming: Boolean
+) {
+    when (block) {
+        is MarkdownBlock.Heading -> {
+            val headingStyle = when (block.level) {
+                1 -> MaterialTheme.typography.titleLarge
+                2 -> MaterialTheme.typography.titleMedium
+                else -> MaterialTheme.typography.titleSmall
+            }
+            SelectionContainer {
+                Text(
+                    text = buildInlineAnnotatedString(block.text, colors),
+                    style = headingStyle,
+                    color = colors.textPrimary,
+                    modifier = Modifier
+                        .padding(top = MaxSpacing.xs)
+                        .semantics { heading() }
+                )
+            }
+        }
+        is MarkdownBlock.Paragraph -> {
+            SelectionContainer {
+                Text(
+                    text = buildInlineAnnotatedString(block.text, colors),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textPrimary
+                )
+            }
+        }
+        is MarkdownBlock.BulletItem -> {
+            val bulletPrefix = when {
+                block.marker !in listOf("-", "*", "+") -> block.marker
+                block.indentLevel == 0 -> "•"
+                block.indentLevel == 1 -> "◦"
+                else -> "▪"
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = (block.indentLevel * 16).dp),
+                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+            ) {
+                Text(
+                    text = bulletPrefix,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.accentText
+                )
+                SelectionContainer(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = buildInlineAnnotatedString(block.text, colors),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.textPrimary
+                    )
+                }
+            }
+        }
+        is MarkdownBlock.TaskItem -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = (block.indentLevel * 16).dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+            ) {
+                Icon(
+                    imageVector = if (block.checked) {
+                        Icons.Rounded.CheckBox
+                    } else {
+                        Icons.Rounded.CheckBoxOutlineBlank
+                    },
+                    contentDescription = if (block.checked) "Completed" else "Pending",
+                    tint = if (block.checked) colors.success else colors.textMuted,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(18.dp)
+                )
+                SelectionContainer(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = buildInlineAnnotatedString(block.text, colors),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (block.checked) colors.textSecondary else colors.textPrimary
+                    )
+                }
+            }
+        }
+        is MarkdownBlock.BlockQuote -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(MaxRadii.control))
+                    .background(colors.surface)
+                    .drawBehind {
+                        val barWidth = 3.dp.toPx()
+                        val barCorner = 2.dp.toPx()
+                        drawRoundRect(
+                            color = colors.accentText,
+                            topLeft = Offset.Zero,
+                            size = Size(barWidth, size.height),
+                            cornerRadius = CornerRadius(barCorner, barCorner)
                         )
                     }
+                    .padding(
+                        start = 3.dp + MaxSpacing.md,
+                        end = MaxSpacing.md,
+                        top = MaxSpacing.sm,
+                        bottom = MaxSpacing.sm
+                    )
+            ) {
+                SelectionContainer(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = buildInlineAnnotatedString(block.text, colors),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary
+                    )
                 }
-                is MarkdownBlock.Paragraph -> {
-                    SelectionContainer {
-                        Text(
-                            text = buildInlineAnnotatedString(block.text, colors),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = colors.textPrimary
-                        )
-                    }
-                }
-                is MarkdownBlock.BulletItem -> {
-                    val bulletPrefix = when {
-                        block.marker !in listOf("-", "*", "+") -> block.marker
-                        block.indentLevel == 0 -> "•"
-                        block.indentLevel == 1 -> "◦"
-                        else -> "▪"
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = (block.indentLevel * 16).dp),
-                        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+            }
+        }
+        is MarkdownBlock.Callout -> {
+            val (bg, fg, icon) = when (block.kind) {
+                CalloutKind.WARNING, CalloutKind.CAUTION -> Triple(
+                    colors.warningContainer,
+                    colors.onWarningContainer,
+                    Icons.Rounded.Warning
+                )
+                CalloutKind.TIP -> Triple(
+                    colors.successContainer,
+                    colors.onSuccessContainer,
+                    Icons.Rounded.Lightbulb
+                )
+                CalloutKind.NOTE, CalloutKind.IMPORTANT -> Triple(
+                    colors.accentSubtle,
+                    colors.onAccentSubtle,
+                    Icons.Rounded.Info
+                )
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(MaxRadii.control),
+                color = bg,
+                border = BorderStroke(1.dp, fg.copy(alpha = 0.25f))
+            ) {
+                SelectionContainer {
+                    Column(
+                        modifier = Modifier.padding(MaxSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
                     ) {
-                        Text(
-                            text = bulletPrefix,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.accentText
-                        )
-                        SelectionContainer(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                        ) {
+                            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
                             Text(
-                                text = buildInlineAnnotatedString(block.text, colors),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.textPrimary
+                                text = buildInlineAnnotatedString(block.title, colors),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = fg
                             )
                         }
-                    }
-                }
-                is MarkdownBlock.TaskItem -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = (block.indentLevel * 16).dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                    ) {
-                        Icon(
-                            imageVector = if (block.checked) {
-                                Icons.Rounded.CheckBox
-                            } else {
-                                Icons.Rounded.CheckBoxOutlineBlank
-                            },
-                            contentDescription = if (block.checked) "Completed" else "Pending",
-                            tint = if (block.checked) colors.success else colors.textMuted,
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(18.dp)
-                        )
-                        SelectionContainer(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = buildInlineAnnotatedString(block.text, colors),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (block.checked) colors.textSecondary else colors.textPrimary
-                            )
-                        }
-                    }
-                }
-                is MarkdownBlock.BlockQuote -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .background(colors.surface, RoundedCornerShape(MaxRadii.control))
-                            .padding(end = MaxSpacing.md, top = MaxSpacing.sm, bottom = MaxSpacing.sm),
-                        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .fillMaxHeight()
-                                .background(colors.accentText, RoundedCornerShape(2.dp))
-                        )
-                        SelectionContainer(modifier = Modifier.weight(1f)) {
+                        if (block.text.isNotBlank()) {
                             Text(
                                 text = buildInlineAnnotatedString(block.text, colors),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary
+                                color = fg
                             )
                         }
                     }
                 }
-                is MarkdownBlock.Callout -> {
-                    val (bg, fg, icon) = when (block.kind) {
-                        CalloutKind.WARNING, CalloutKind.CAUTION -> Triple(
-                            colors.warningContainer,
-                            colors.onWarningContainer,
-                            Icons.Rounded.Warning
-                        )
-                        CalloutKind.TIP -> Triple(
-                            colors.successContainer,
-                            colors.onSuccessContainer,
-                            Icons.Rounded.Lightbulb
-                        )
-                        CalloutKind.NOTE, CalloutKind.IMPORTANT -> Triple(
-                            colors.accentSubtle,
-                            colors.onAccentSubtle,
-                            Icons.Rounded.Info
-                        )
-                    }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(MaxRadii.control),
-                        color = bg,
-                        border = BorderStroke(1.dp, fg.copy(alpha = 0.25f))
-                    ) {
-                        SelectionContainer {
-                            Column(
-                                modifier = Modifier.padding(MaxSpacing.md),
-                                verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
-                                ) {
-                                    Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
-                                    Text(
-                                        text = buildInlineAnnotatedString(block.title, colors),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = fg
-                                    )
-                                }
-                                if (block.text.isNotBlank()) {
-                                    Text(
-                                        text = buildInlineAnnotatedString(block.text, colors),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = fg
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                is MarkdownBlock.Table -> {
-                    MarkdownTable(table = block, colors = colors)
-                }
-                is MarkdownBlock.CodeBlock -> {
-                    EnhancedCodeBlock(
-                        language = block.language,
-                        code = block.code,
-                        isStreaming = isStreaming && !block.isClosed
-                    )
-                }
-                MarkdownBlock.Divider -> {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = MaxSpacing.xs),
-                        color = colors.borderHairline
-                    )
-                }
             }
-            }
+        }
+        is MarkdownBlock.Table -> {
+            MarkdownTable(table = block, colors = colors)
+        }
+        is MarkdownBlock.CodeBlock -> {
+            EnhancedCodeBlock(
+                language = block.language,
+                code = block.code,
+                isStreaming = isStreaming && !block.isClosed
+            )
+        }
+        MarkdownBlock.Divider -> {
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = MaxSpacing.xs),
+                color = colors.borderHairline
+            )
         }
     }
 }

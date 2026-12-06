@@ -11,14 +11,13 @@ import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -88,7 +87,6 @@ import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxThemeMode
 import com.maxai.jarvis.ui.theme.MotionSpecs
-import com.maxai.jarvis.util.OEMManager
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.ScreenRecordingService
 import com.maxai.jarvis.util.ServiceUtils
@@ -187,10 +185,10 @@ class MainActivity : FragmentActivity() {
                     Triple(agreed, loggedIn, email)
                 }
             }
-            val launchState by launchStateFlow.collectAsState(initial = null)
+            val launchState by launchStateFlow.collectAsStateWithLifecycle(initialValue = null)
             val savedEmail = launchState?.third
-            val useDynamicColor by preferenceManager.isDynamicColorEnabled.collectAsState(initial = false)
-            val rawThemeMode by preferenceManager.themeMode.collectAsState(initial = MaxThemeMode.SYSTEM.storageValue)
+            val useDynamicColor by preferenceManager.isDynamicColorEnabled.collectAsStateWithLifecycle(initialValue = false)
+            val rawThemeMode by preferenceManager.themeMode.collectAsStateWithLifecycle(initialValue = MaxThemeMode.SYSTEM.storageValue)
             val coroutineScope = rememberCoroutineScope()
 
             SideEffect {
@@ -361,9 +359,28 @@ fun AuthNavigation(
             if (reducedMotion) {
                 fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
             } else {
-                fadeIn(animationSpec = tween(240, easing = LinearOutSlowInEasing)) +
-                    slideInHorizontally(animationSpec = tween(240, easing = LinearOutSlowInEasing)) { it / 12 } togetherWith
-                    fadeOut(animationSpec = tween(180))
+                slideInHorizontally(
+                    animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                    initialOffsetX = { fullWidth -> fullWidth }
+                ) + fadeIn(animationSpec = MotionSpecs.standardTween(MotionSpecs.TransitionDurationMs, reducedMotion)) togetherWith
+                    slideOutHorizontally(
+                        animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                        targetOffsetX = { fullWidth -> -(fullWidth * 0.24f).toInt() }
+                    ) + fadeOut(animationSpec = MotionSpecs.standardTween(MotionSpecs.TransitionDurationMs, reducedMotion))
+            }
+        },
+        popTransitionSpec = {
+            if (reducedMotion) {
+                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+            } else {
+                slideInHorizontally(
+                    animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                    initialOffsetX = { fullWidth -> -(fullWidth * 0.24f).toInt() }
+                ) + fadeIn(animationSpec = MotionSpecs.standardTween(MotionSpecs.TransitionDurationMs, reducedMotion)) togetherWith
+                    slideOutHorizontally(
+                        animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                        targetOffsetX = { fullWidth -> fullWidth }
+                    ) + fadeOut(animationSpec = MotionSpecs.standardTween(MotionSpecs.TransitionDurationMs, reducedMotion))
             }
         }
     ) { route ->
@@ -448,7 +465,7 @@ fun MainContent(
     val hapticFeedback = LocalHapticFeedback.current
     val context = LocalContext.current
     val updateScope = rememberCoroutineScope()
-    val wakeWordEnabled by preferenceManager.isWakeWordEnabled.collectAsState(initial = false)
+    val wakeWordEnabled by preferenceManager.isWakeWordEnabled.collectAsStateWithLifecycle(initialValue = false)
     var requestedPermissionsOnce by rememberSaveable { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var updatePromptDismissed by rememberSaveable { mutableStateOf(false) }
@@ -482,7 +499,6 @@ fun MainContent(
     }
 
     val backStack = rememberNavBackStack(Route.Settings)
-    val isHeavySkin = remember { OEMManager.isHeavySkin() }
     val reducedMotion = MaxTheme.reducedMotion
     var pendingChatDraft by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -608,14 +624,61 @@ fun MainContent(
             rememberViewModelStoreNavEntryDecorator()
         ),
         transitionSpec = {
-            if (reducedMotion || isHeavySkin) {
-                val dur = MotionSpecs.durationMs(240, reducedMotion)
-                fadeIn(animationSpec = tween(dur)) togetherWith fadeOut(animationSpec = tween(dur))
+            if (reducedMotion) {
+                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
             } else {
-                val emphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-                fadeIn(animationSpec = tween(300, easing = emphasizedEasing)) +
-                    scaleIn(initialScale = 0.96f, animationSpec = tween(300, easing = emphasizedEasing)) togetherWith
-                    fadeOut(animationSpec = tween(220))
+                // Apple-style GPU-composited horizontal spring parallax across all device tiers
+                slideInHorizontally(
+                    animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                    initialOffsetX = { fullWidth -> fullWidth }
+                ) togetherWith
+                    slideOutHorizontally(
+                        animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                        targetOffsetX = { fullWidth -> -(fullWidth * 0.24f).toInt() }
+                    ) + fadeOut(
+                        animationSpec = tween(
+                            durationMillis = MotionSpecs.TransitionDurationMs,
+                            easing = MotionSpecs.IosDecelerationEasing
+                        )
+                    )
+            }
+        },
+        popTransitionSpec = {
+            if (reducedMotion) {
+                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+            } else {
+                slideInHorizontally(
+                    animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                    initialOffsetX = { fullWidth -> -(fullWidth * 0.24f).toInt() }
+                ) + fadeIn(
+                    animationSpec = tween(
+                        durationMillis = MotionSpecs.TransitionDurationMs,
+                        easing = MotionSpecs.IosDecelerationEasing
+                    )
+                ) togetherWith
+                    slideOutHorizontally(
+                        animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                        targetOffsetX = { fullWidth -> fullWidth }
+                    )
+            }
+        },
+        predictivePopTransitionSpec = {
+            if (reducedMotion) {
+                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+            } else {
+                slideInHorizontally(
+                    animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                    initialOffsetX = { fullWidth -> -(fullWidth * 0.24f).toInt() }
+                ) + fadeIn(
+                    animationSpec = tween(
+                        durationMillis = MotionSpecs.TransitionDurationMs,
+                        easing = MotionSpecs.IosDecelerationEasing
+                    )
+                ) togetherWith
+                    slideOutHorizontally(
+                        animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                        targetOffsetX = { fullWidth -> fullWidth }
+                    )
             }
         }
     ) { route ->

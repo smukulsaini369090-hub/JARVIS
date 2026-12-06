@@ -45,7 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,8 +78,8 @@ fun EvalDashboardScreen(
     promptRegistry: SystemPromptRegistry,
     onBack: () -> Unit
 ) {
-    val activeVersion by promptRegistry.activeVersion.collectAsState()
-    val metrics by promptRegistry.latestMetrics.collectAsState()
+    val activeVersion by promptRegistry.activeVersion.collectAsStateWithLifecycle()
+    val metrics by promptRegistry.latestMetrics.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = MaxTheme.colors

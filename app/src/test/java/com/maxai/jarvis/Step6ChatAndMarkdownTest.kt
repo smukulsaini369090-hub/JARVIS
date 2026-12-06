@@ -352,6 +352,65 @@ class Step6ChatAndMarkdownTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun chatViewModel_coalescesRapidTokenBurstAndPreservesBufferedPartialOnStop() = runTest {
+        val dao = InMemoryChatDao()
+        val aiRepository = mock(AiRepository::class.java)
+        val context = mock(Context::class.java)
+        val systemRepository = mock(SystemRepository::class.java)
+        val keyManager = mock(GeminiKeyManager::class.java)
+        val preferenceManager = mock(PreferenceManager::class.java)
+        val voiceController = mock(VoiceAssistantController::class.java)
+
+        `when`(voiceController.status).thenReturn(MutableStateFlow<MaxAiStatus>(MaxAiStatus.Idle))
+        `when`(voiceController.isSystemEdgeGlowActive).thenReturn(MutableStateFlow(false))
+        `when`(voiceController.isSpeaking).thenReturn(MutableStateFlow(false))
+        `when`(voiceController.partialRecognitionResult).thenReturn(MutableStateFlow(null))
+        `when`(preferenceManager.isWakeWordEnabled).thenReturn(flowOf(false))
+        `when`(keyManager.hasValidKey()).thenReturn(true)
+
+        `when`(aiRepository.streamChatFlow("Stream burst test", emptyList())).thenReturn(
+            flow {
+                emit(ChatStreamEvent.Started("gemini-3.5-flash-lite"))
+                emit(ChatStreamEvent.Chunk("Alpha "))
+                emit(ChatStreamEvent.Chunk("Beta "))
+                emit(ChatStreamEvent.Chunk("Gamma"))
+                delay(500)
+                emit(ChatStreamEvent.Completed("Alpha Beta Gamma Tail", "gemini-3.5-flash-lite"))
+            }
+        )
+
+        val vm = ChatViewModel(
+            context = context,
+            chatDao = dao,
+            aiRepository = aiRepository,
+            systemRepository = systemRepository,
+            geminiKeyManager = keyManager,
+            preferenceManager = preferenceManager,
+            voiceAssistantController = voiceController
+        )
+        val collectJob = launch { vm.uiState.collect {} }
+
+        vm.sendMessage("Stream burst test")
+        runCurrent()
+        // Advance past immediate 0ms + 32ms coalescing flush but before 500ms completion
+        testScheduler.advanceTimeBy(40)
+        runCurrent()
+
+        val partialBeforeStop = vm.uiState.value.messages.lastOrNull { it.role == ChatRole.ASSISTANT }?.content
+        assertEquals("Alpha Beta Gamma", partialBeforeStop)
+
+        vm.stopGeneration(persistPartial = true)
+        advanceUntilIdle()
+
+        val finalized = vm.uiState.value.messages.lastOrNull { it.role == ChatRole.ASSISTANT }
+        assertFalse(vm.uiState.value.isGenerating)
+        assertFalse(finalized?.isStreaming == true)
+        assertEquals("Alpha Beta Gamma", finalized?.content)
+
+        collectJob.cancel()
+    }
+
     private class InMemoryChatDao : ChatDao {
         private val items = MutableStateFlow<List<ChatMessageEntity>>(emptyList())
         private val sessions = MutableStateFlow<List<ChatSessionEntity>>(emptyList())

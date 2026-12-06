@@ -9,6 +9,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ object MotionSpecs {
     const val EmphasisDurationMs = 360
 
     val StandardEasing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    val IosDecelerationEasing: Easing = CubicBezierEasing(0.28f, 0.12f, 0.22f, 1.0f)
 
     fun durationMs(normalMs: Int, reducedMotion: Boolean): Int {
         return if (reducedMotion) 0 else normalMs
@@ -52,11 +54,53 @@ object MotionSpecs {
 
     fun <T> settleSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<T> {
         return if (reducedMotion) {
-            tween(durationMillis = 0)
+            snap()
         } else {
             spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMediumLow
+            )
+        }
+    }
+
+    /**
+     * Interruptible iOS-style push/pop transition spring (critically damped, brisk settle).
+     */
+    fun <T> iosPushSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<T> {
+        return if (reducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.94f,
+                stiffness = 420f
+            )
+        }
+    }
+
+    /**
+     * Crisp spring for tactile micro-interactions (cards, pills, chips, press release).
+     */
+    fun <T> iosInteractiveSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<T> {
+        return if (reducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.86f,
+                stiffness = 500f
+            )
+        }
+    }
+
+    /**
+     * Fluid spring for floating surfaces, FABs, and overlay expansions.
+     */
+    fun <T> iosFloatSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<T> {
+        return if (reducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.84f,
+                stiffness = 380f
             )
         }
     }

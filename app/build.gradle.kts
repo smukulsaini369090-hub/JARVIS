@@ -73,6 +73,10 @@ android {
         buildConfig = true
     }
 
+    composeCompiler {
+        stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_stability.conf"))
+    }
+
     val isBundling = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
     splits {
         abi {
@@ -124,6 +128,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.navigation3.ui)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.room.runtime)
     implementation(libs.sqlcipher)
