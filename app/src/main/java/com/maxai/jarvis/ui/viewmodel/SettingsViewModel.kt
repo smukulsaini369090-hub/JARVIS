@@ -152,6 +152,9 @@ class SettingsViewModel private constructor(
     }
 
     fun wipeAllLocalMemory(onComplete: () -> Unit = {}) {
+        updateRepository?.cancelDownload()
+        updateRepository?.resetDownloadState()
+        _updateState.value = SettingsUpdateState.Idle
         viewModelScope.launch {
             localDataWiper.wipeAll()
             refreshStatusNow()

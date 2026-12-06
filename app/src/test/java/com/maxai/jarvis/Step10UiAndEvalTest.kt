@@ -1,11 +1,15 @@
 package com.maxai.jarvis
 
 import android.content.Context
+import com.maxai.jarvis.data.remote.AppUpdateRepository
+import com.maxai.jarvis.data.remote.ApkDownloadState
+import com.maxai.jarvis.data.remote.UpdateCheckResult
 import com.maxai.jarvis.data.repository.LocalDataWiper
 import com.maxai.jarvis.data.repository.SystemRepository
 import com.maxai.jarvis.data.repository.buildConversationalPrompt
 import com.maxai.jarvis.overlay.MaxAiStatus
 import com.maxai.jarvis.ui.validateGeminiApiKeyInput
+import com.maxai.jarvis.ui.viewmodel.SettingsUpdateState
 import com.maxai.jarvis.ui.viewmodel.SettingsViewModel
 import com.maxai.jarvis.ui.viewmodel.normalizeVoiceStatusForUiState
 import com.maxai.jarvis.util.PreferenceManager
@@ -136,6 +140,43 @@ class Step10UiAndEvalTest {
 
         assertTrue(missingMicCalled)
         verify(prefs, never()).setWakeWordEnabled(true)
+    }
+
+    @Test
+    fun `SettingsViewModel wipeAllLocalMemory cancels updates and resets updateState to Idle`() = runTest {
+        val context = mock(Context::class.java)
+        val systemRepo = mock(SystemRepository::class.java)
+        val prefs = mock(PreferenceManager::class.java)
+        val wiper = mock(LocalDataWiper::class.java)
+        val updateRepo = mock(AppUpdateRepository::class.java)
+
+        `when`(systemRepo.isAccessibilityEnabled()).thenReturn(true)
+        `when`(systemRepo.hasNotificationAccess()).thenReturn(false)
+        `when`(systemRepo.hasMicrophonePermission()).thenReturn(true)
+        `when`(systemRepo.hasOverlayPermission()).thenReturn(true)
+        `when`(systemRepo.hasWriteSettingsPermission()).thenReturn(false)
+        `when`(systemRepo.isIgnoringBatteryOptimizations()).thenReturn(true)
+        `when`(prefs.isWakeWordEnabled).thenReturn(flowOf(false))
+        `when`(prefs.isDynamicColorEnabled).thenReturn(flowOf(false))
+        `when`(prefs.themeMode).thenReturn(flowOf("SYSTEM"))
+        `when`(updateRepo.checkForUpdates(forceManual = true)).thenReturn(UpdateCheckResult.UpToDate("1.0.3"))
+
+        val vm = SettingsViewModel(context, systemRepo, prefs, wiper, updateRepo)
+        advanceUntilIdle()
+
+        vm.checkForUpdatesManually()
+        advanceUntilIdle()
+        assertEquals(SettingsUpdateState.UpToDate("1.0.3"), vm.updateState.value)
+
+        var completed = false
+        vm.wipeAllLocalMemory { completed = true }
+        advanceUntilIdle()
+
+        assertTrue(completed)
+        assertEquals(SettingsUpdateState.Idle, vm.updateState.value)
+        verify(updateRepo).cancelDownload()
+        verify(updateRepo).resetDownloadState()
+        verify(wiper).wipeAll()
     }
 
     @Test

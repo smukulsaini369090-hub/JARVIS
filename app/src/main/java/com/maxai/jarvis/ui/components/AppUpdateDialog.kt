@@ -2,6 +2,8 @@ package com.maxai.jarvis.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +65,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.maxai.jarvis.BuildConfig
 import com.maxai.jarvis.data.remote.ApkDownloadState
+import com.maxai.jarvis.data.remote.ApkInstallCompatibility
 import com.maxai.jarvis.data.remote.AppReleaseInfo
 import com.maxai.jarvis.data.remote.AppUpdateRepository
 import com.maxai.jarvis.data.remote.InstallLaunchResult
@@ -89,7 +92,24 @@ fun AppUpdateDialog(
 
     var pendingUnknownSourceIntent by remember { mutableStateOf<Intent?>(null) }
     var installError by remember { mutableStateOf<String?>(null) }
+    var saveNotice by remember { mutableStateOf<String?>(null) }
     var canInstallNow by remember { mutableStateOf(updateRepository.canInstallPackages()) }
+
+    val saveApkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { destUri ->
+        val readyState = downloadState as? ApkDownloadState.ReadyToInstall
+        if (destUri != null && readyState != null) {
+            scope.launch {
+                val exported = updateRepository.exportApkToUri(readyState.apkFile, destUri)
+                saveNotice = if (exported) {
+                    "APK saved! Open it after uninstalling this test build once."
+                } else {
+                    "Could not export APK file. You can also download it from GitHub Releases."
+                }
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -313,10 +333,19 @@ fun AppUpdateDialog(
                         }
                     }
                     is ApkDownloadState.ReadyToInstall -> {
+                        val compat = state.compatibility
+                        val isSignatureMismatch = compat is ApkInstallCompatibility.SignatureMismatch
+                        val isHardIncompatible = compat is ApkInstallCompatibility.PackageMismatch ||
+                            compat is ApkInstallCompatibility.VersionDowngrade ||
+                            compat is ApkInstallCompatibility.CorruptArchive
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(MaxRadii.control),
-                            color = colors.successContainer
+                            color = when {
+                                isHardIncompatible -> colors.dangerContainer
+                                isSignatureMismatch -> colors.warningContainer
+                                else -> colors.successContainer
+                            }
                         ) {
                             Row(
                                 modifier = Modifier.padding(MaxSpacing.md),
@@ -324,19 +353,41 @@ fun AppUpdateDialog(
                                 horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    imageVector = if (isSignatureMismatch || isHardIncompatible) {
+                                        Icons.Rounded.Security
+                                    } else {
+                                        Icons.Rounded.VerifiedUser
+                                    },
                                     contentDescription = null,
-                                    tint = colors.onSuccessContainer,
+                                    tint = when {
+                                        isHardIncompatible -> colors.onDangerContainer
+                                        isSignatureMismatch -> colors.onWarningContainer
+                                        else -> colors.onSuccessContainer
+                                    },
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = if (canInstallNow) {
-                                        "Update verified and ready to install."
-                                    } else {
-                                        "Verified. Allow 'Install unknown apps' to apply this update."
+                                    text = when (compat) {
+                                        ApkInstallCompatibility.Compatible -> if (canInstallNow) {
+                                            "Update verified and ready to install."
+                                        } else {
+                                            "Verified. Allow 'Install unknown apps' to apply this update."
+                                        }
+                                        ApkInstallCompatibility.SignatureMismatch ->
+                                            "One-time reinstall needed: your current build uses a different signing key, so Android will block direct overwrite ('App not installed'). Save the APK, uninstall this build once via App Info, and install cleanly."
+                                        is ApkInstallCompatibility.PackageMismatch ->
+                                            "Variant mismatch (${compat.archivePackage} vs ${compat.installedPackage}). Download matching release/debug variant or reinstall cleanly."
+                                        is ApkInstallCompatibility.VersionDowngrade ->
+                                            "Installed version (${compat.installedVersionCode}) is already newer than or equal to ${compat.archiveVersionCode}."
+                                        ApkInstallCompatibility.CorruptArchive ->
+                                            "Downloaded APK could not be parsed cleanly. Please retry."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSuccessContainer
+                                    color = when {
+                                        isHardIncompatible -> colors.onDangerContainer
+                                        isSignatureMismatch -> colors.onWarningContainer
+                                        else -> colors.onSuccessContainer
+                                    }
                                 )
                             }
                         }
@@ -356,6 +407,21 @@ fun AppUpdateDialog(
                         }
                     }
                     ApkDownloadState.Idle -> Unit
+                }
+
+                if (saveNotice != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(MaxRadii.control),
+                        color = colors.accentSubtle
+                    ) {
+                        Text(
+                            text = saveNotice!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onAccentSubtle,
+                            modifier = Modifier.padding(MaxSpacing.md)
+                        )
+                    }
                 }
 
                 if (installError != null) {
@@ -414,9 +480,54 @@ fun AppUpdateDialog(
                         }
                     }
                     is ApkDownloadState.ReadyToInstall -> {
+                        val compat = state.compatibility
                         Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
                             val needsPermIntent = pendingUnknownSourceIntent
-                            if (needsPermIntent != null && !canInstallNow) {
+                            if (compat is ApkInstallCompatibility.SignatureMismatch) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                                ) {
+                                    Button(
+                                        onClick = { saveApkLauncher.launch(release.apkAssetName) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                        shape = RoundedCornerShape(MaxRadii.control),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.accent,
+                                            contentColor = colors.onAccent
+                                        )
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(MaxSpacing.xs))
+                                        Text("Save APK")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching { context.startActivity(updateRepository.createAppInfoIntent()) }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                        shape = RoundedCornerShape(MaxRadii.control),
+                                        border = BorderStroke(1.dp, colors.borderStrong)
+                                    ) {
+                                        Text("App Info", color = colors.textPrimary)
+                                    }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        triggerInstall(state.apkFile)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                                ) {
+                                    Text("Try Install Anyway", color = colors.textMuted)
+                                }
+                            } else if (needsPermIntent != null && !canInstallNow) {
                                 Button(
                                     onClick = {
                                         runCatching { context.startActivity(needsPermIntent) }
@@ -434,7 +545,7 @@ fun AppUpdateDialog(
                                     Spacer(Modifier.width(MaxSpacing.sm))
                                     Text("Allow Install Permission")
                                 }
-                            } else {
+                            } else if (compat == ApkInstallCompatibility.Compatible) {
                                 Button(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)

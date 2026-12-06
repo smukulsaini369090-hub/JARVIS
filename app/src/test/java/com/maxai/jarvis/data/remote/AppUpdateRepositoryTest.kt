@@ -1,6 +1,15 @@
 package com.maxai.jarvis.data.remote
 
 import android.content.Context
+import com.maxai.jarvis.data.db.ChatDao
+import com.maxai.jarvis.data.db.CustomActionDao
+import com.maxai.jarvis.data.db.KnowledgeDao
+import com.maxai.jarvis.data.db.MemoryDao
+import com.maxai.jarvis.data.db.NoteDao
+import com.maxai.jarvis.data.db.UserDao
+import com.maxai.jarvis.data.repository.LocalDataWiper
+import com.maxai.jarvis.data.security.GeminiKeyManager
+import com.maxai.jarvis.util.ContextManager
 import com.maxai.jarvis.util.PreferenceManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -273,5 +282,143 @@ class AppUpdateRepositoryTest {
 
         val universalFallback = AppUpdateRepository.parseReleaseJson(sampleReleaseJson("v1.0.1"), isDebugBuild = false, supportedAbis = listOf("x86_64"))
         assertEquals("JARVIS-v1.0.1-release.apk", universalFallback?.apkAssetName)
+    }
+
+    @Test
+    fun `resolveApkInstallCompatibility detects signature, package, downgrade, and valid matches`() {
+        val certA = setOf("a".repeat(64))
+        val certB = setOf("b".repeat(64))
+
+        assertEquals(
+            ApkInstallCompatibility.Compatible,
+            AppUpdateRepository.resolveApkInstallCompatibility(
+                installedPackageName = "com.maxai.assistant",
+                installedVersionCode = 10002L,
+                installedCertSha256s = certA,
+                archivePackageName = "com.maxai.assistant",
+                archiveVersionCode = 10003L,
+                archiveCertSha256s = certA
+            )
+        )
+
+        assertEquals(
+            ApkInstallCompatibility.SignatureMismatch,
+            AppUpdateRepository.resolveApkInstallCompatibility(
+                installedPackageName = "com.maxai.assistant",
+                installedVersionCode = 10002L,
+                installedCertSha256s = certA,
+                archivePackageName = "com.maxai.assistant",
+                archiveVersionCode = 10003L,
+                archiveCertSha256s = certB
+            )
+        )
+
+        assertEquals(
+            ApkInstallCompatibility.PackageMismatch("com.maxai.assistant.debug", "com.maxai.assistant"),
+            AppUpdateRepository.resolveApkInstallCompatibility(
+                installedPackageName = "com.maxai.assistant.debug",
+                installedVersionCode = 10002L,
+                installedCertSha256s = certA,
+                archivePackageName = "com.maxai.assistant",
+                archiveVersionCode = 10003L,
+                archiveCertSha256s = certA
+            )
+        )
+
+        assertEquals(
+            ApkInstallCompatibility.VersionDowngrade(10004L, 10003L),
+            AppUpdateRepository.resolveApkInstallCompatibility(
+                installedPackageName = "com.maxai.assistant",
+                installedVersionCode = 10004L,
+                installedCertSha256s = certA,
+                archivePackageName = "com.maxai.assistant",
+                archiveVersionCode = 10003L,
+                archiveCertSha256s = certA
+            )
+        )
+
+        assertEquals(
+            ApkInstallCompatibility.CorruptArchive,
+            AppUpdateRepository.resolveApkInstallCompatibility(
+                installedPackageName = "com.maxai.assistant",
+                installedVersionCode = 10002L,
+                installedCertSha256s = certA,
+                archivePackageName = null,
+                archiveVersionCode = 0L,
+                archiveCertSha256s = emptySet()
+            )
+        )
+
+        // Key-rotation / multi-signer overlap should resolve as Compatible when at least one signer matches
+        assertEquals(
+            ApkInstallCompatibility.Compatible,
+            AppUpdateRepository.resolveApkInstallCompatibility(
+                installedPackageName = "com.maxai.assistant",
+                installedVersionCode = 10002L,
+                installedCertSha256s = setOf("a".repeat(64), "c".repeat(64)),
+                archivePackageName = "com.maxai.assistant",
+                archiveVersionCode = 10003L,
+                archiveCertSha256s = setOf("c".repeat(64), "b".repeat(64))
+            )
+        )
+    }
+
+    @Test
+    fun `skipVersion persists clearSkippedVersion resets and LocalDataWiper clears updates cache`() = runTest {
+        val tempDir = Files.createTempDirectory("jarvis-update-wipe").toFile()
+        try {
+            val updatesDir = File(tempDir, "updates").apply { mkdirs() }
+            val cachedApk = File(updatesDir, "JARVIS-v1.0.3-arm64-v8a-release.apk").apply { writeText("apk") }
+            val stalePart = File(updatesDir, "JARVIS-v1.0.3-arm64-v8a-release.apk.part").apply { writeText("part") }
+
+            val context = mock(Context::class.java)
+            `when`(context.cacheDir).thenReturn(tempDir)
+            `when`(context.packageName).thenReturn("com.maxai.assistant")
+
+            val prefs = mock(PreferenceManager::class.java)
+            var persistedSkip: String? = null
+            val skippedFlow = MutableStateFlow<String?>(null)
+            `when`(prefs.skippedUpdateTag).thenReturn(skippedFlow)
+            org.mockito.Mockito.doAnswer { inv ->
+                persistedSkip = inv.getArgument(0)
+                skippedFlow.value = persistedSkip
+                Unit
+            }.`when`(prefs).setSkippedUpdateTag(org.mockito.Mockito.any())
+
+            val okHttp = OkHttpClient.Builder().build()
+            val repo = AppUpdateRepository(
+                context = context,
+                preferenceManager = prefs,
+                client = okHttp,
+                installedVersionName = "1.0.2"
+            )
+
+            repo.skipVersion("v1.0.3")
+            assertEquals("v1.0.3", persistedSkip)
+
+            repo.clearSkippedVersion()
+            assertNull(persistedSkip)
+
+            val wiper = LocalDataWiper(
+                context = context,
+                chatDao = mock(ChatDao::class.java),
+                memoryDao = mock(MemoryDao::class.java),
+                knowledgeDao = mock(KnowledgeDao::class.java),
+                noteDao = mock(NoteDao::class.java),
+                customActionDao = mock(CustomActionDao::class.java),
+                userDao = mock(UserDao::class.java),
+                preferenceManager = prefs,
+                geminiKeyManager = mock(GeminiKeyManager::class.java),
+                contextManager = mock(ContextManager::class.java)
+            )
+            wiper.wipeAll()
+
+            assertFalse(cachedApk.exists())
+            assertFalse(stalePart.exists())
+            assertFalse(updatesDir.exists())
+            org.mockito.Mockito.verify(prefs).clearAllData()
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

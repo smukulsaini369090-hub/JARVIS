@@ -10,6 +10,10 @@ on:
         description: "Release tag to attach APKs to (must already exist)"
         required: true
         default: "v1.0.0"
+      allow_ephemeral_debug:
+        description: "Allow ephemeral keystore fallback when RELEASE_KEYSTORE_BASE64 is unset (breaks OTA updates!)"
+        required: false
+        default: "false"
 
 permissions:
   contents: write
@@ -65,6 +69,7 @@ jobs:
       - name: Sign, verify 16KB alignment, and package release assets
         env:
           INPUT_TAG: ${{ inputs.tag_name }}
+          ALLOW_EPHEMERAL_DEBUG: ${{ inputs.allow_ephemeral_debug }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
@@ -90,8 +95,6 @@ jobs:
           REL_ARM64_OUT="${STAGE}/JARVIS-${TAG}-arm64-v8a-release.apk"
           REL_ARM32_OUT="${STAGE}/JARVIS-${TAG}-armeabi-v7a-release.apk"
 
-          cp "$DBG_ARM64_SRC" "$DBG_ARM64_OUT"
-
           sign_apk() {
             local src="$1"
             local dst="$2"
@@ -100,8 +103,8 @@ jobs:
                 --min-sdk-version 29 \
                 --ks "${RUNNER_TEMP}/release.jks" \
                 --ks-pass "env:RELEASE_KEYSTORE_PASS" \
-                --key-pass "env:RELEASE_KEY_PASS" \
-                --ks-key-alias "$RELEASE_KEY_ALIAS" \
+                --key-pass "env:EFFECTIVE_KEY_PASS" \
+                --ks-key-alias "$EFFECTIVE_KEY_ALIAS" \
                 --out "$dst" \
                 "$src"
             else
@@ -116,27 +119,54 @@ jobs:
             fi
           }
 
+          cleanup_signing_temp() {
+            rm -f "${RUNNER_TEMP}/release.jks" "${RUNNER_TEMP}/dbg-arm64-aligned.apk"
+          }
+          trap cleanup_signing_temp EXIT
+
           if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ]; then
-            echo "Signing release APKs with repository release keystore..."
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/release.jks"
-            SIGN_NOTE="Signed with repository release keystore"
+            if [ -z "${RELEASE_KEYSTORE_PASS:-}" ] || [ -z "${RELEASE_KEY_ALIAS:-}" ]; then
+              echo "ERROR: RELEASE_KEYSTORE_BASE64 is set, but RELEASE_KEYSTORE_PASS or RELEASE_KEY_ALIAS is missing."
+              exit 1
+            fi
+            export EFFECTIVE_KEY_PASS="${RELEASE_KEY_PASS:-$RELEASE_KEYSTORE_PASS}"
+            export EFFECTIVE_KEY_ALIAS="${RELEASE_KEY_ALIAS%$'\r'}"
+            echo "Signing ALL release & debug APKs with persistent repository keystore..."
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > "${RUNNER_TEMP}/release.jks"
+            SIGN_NOTE="Signed with permanent repository signing key (seamless in-app OTA updates)"
           else
-            echo "Signing release APKs with Android debug keystore for sideloading..."
+            if [ "${ALLOW_EPHEMERAL_DEBUG:-false}" != "true" ]; then
+              echo "ERROR: RELEASE_KEYSTORE_BASE64 secret is missing!"
+              echo "Publishing with a freshly generated runner debug keystore breaks Android OTA upgrades ('App not installed')."
+              echo "Configure RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASS, RELEASE_KEY_ALIAS, RELEASE_KEY_PASS in GitHub Actions Secrets."
+              exit 1
+            fi
+            echo "WARNING: Signing with ephemeral runner debug keystore (in-place OTA updates across releases will mismatch)..."
             KS_FILE="${HOME}/.android/debug.keystore"
             if [ ! -f "$KS_FILE" ]; then
               mkdir -p "${HOME}/.android"
               keytool -genkey -v -keystore "$KS_FILE" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
             fi
-            SIGN_NOTE="Signed with standard Android debug certificate for universal sideloading"
+            SIGN_NOTE="Signed with ephemeral debug certificate (reinstall required across runners)"
           fi
 
+          "${BUILD_TOOLS}/zipalign" -p -f -P 16 4 "$DBG_ARM64_SRC" "${RUNNER_TEMP}/dbg-arm64-aligned.apk"
+          sign_apk "${RUNNER_TEMP}/dbg-arm64-aligned.apk" "$DBG_ARM64_OUT"
           sign_apk "$REL_ARM64_SRC" "$REL_ARM64_OUT"
           sign_apk "$REL_ARM32_SRC" "$REL_ARM32_OUT"
-          rm -f "${RUNNER_TEMP}/release.jks" "${STAGE}"/*.idsig
+          cleanup_signing_temp
+          rm -f "${STAGE}"/*.idsig
 
+          PREV_SIG=""
           for APK in "$DBG_ARM64_OUT" "$REL_ARM64_OUT" "$REL_ARM32_OUT"; do
             echo "=== Verifying $(basename "$APK") ==="
-            "${BUILD_TOOLS}/apksigner" verify --print-certs "$APK"
+            SIG_LINE=$("${BUILD_TOOLS}/apksigner" verify --print-certs "$APK" | grep "Signer #1 certificate SHA-256" | head -n 1)
+            echo "$SIG_LINE"
+            if [ -n "$PREV_SIG" ] && [ "$SIG_LINE" != "$PREV_SIG" ]; then
+              echo "ERROR: Signing certificate mismatch across release artifacts!"
+              exit 1
+            fi
+            PREV_SIG="$SIG_LINE"
             "${BUILD_TOOLS}/zipalign" -c -P 16 4 "$APK"
             "${BUILD_TOOLS}/aapt2" dump badging "$APK" | grep -E '^(package:|targetSdkVersion:|application-label:|native-code:)' || true
           done

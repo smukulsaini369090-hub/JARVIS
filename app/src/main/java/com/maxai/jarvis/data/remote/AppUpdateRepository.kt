@@ -1,12 +1,17 @@
 package com.maxai.jarvis.data.remote
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -61,6 +66,14 @@ sealed interface UpdateCheckResult {
     data class Failed(val message: String) : UpdateCheckResult
 }
 
+sealed interface ApkInstallCompatibility {
+    data object Compatible : ApkInstallCompatibility
+    data object SignatureMismatch : ApkInstallCompatibility
+    data class PackageMismatch(val installedPackage: String, val archivePackage: String) : ApkInstallCompatibility
+    data class VersionDowngrade(val installedVersionCode: Long, val archiveVersionCode: Long) : ApkInstallCompatibility
+    data object CorruptArchive : ApkInstallCompatibility
+}
+
 sealed interface ApkDownloadState {
     data object Idle : ApkDownloadState
     data class Downloading(
@@ -69,7 +82,11 @@ sealed interface ApkDownloadState {
         val progress: Float
     ) : ApkDownloadState
     data class Verifying(val apkFile: File) : ApkDownloadState
-    data class ReadyToInstall(val apkFile: File, val tagName: String) : ApkDownloadState
+    data class ReadyToInstall(
+        val apkFile: File,
+        val tagName: String,
+        val compatibility: ApkInstallCompatibility = ApkInstallCompatibility.Compatible
+    ) : ApkDownloadState
     data class Error(val message: String) : ApkDownloadState
 }
 
@@ -197,7 +214,8 @@ class AppUpdateRepository private constructor(
         if (targetFile.exists() && !release.expectedSha256.isNullOrBlank()) {
             val existingHash = runCatching { computeFileSha256(targetFile) }.getOrNull()
             if (existingHash.equals(release.expectedSha256, ignoreCase = true)) {
-                val ready = ApkDownloadState.ReadyToInstall(targetFile, release.tagName)
+                val compat = inspectApkInstallCompatibility(targetFile)
+                val ready = ApkDownloadState.ReadyToInstall(targetFile, release.tagName, compat)
                 _downloadState.value = ready
                 return@withContext ready
             }
@@ -265,7 +283,14 @@ class AppUpdateRepository private constructor(
                 tempFile.delete()
             }
 
-            val ready = ApkDownloadState.ReadyToInstall(targetFile, release.tagName)
+            val compat = inspectApkInstallCompatibility(targetFile)
+            if (compat is ApkInstallCompatibility.CorruptArchive) {
+                targetFile.delete()
+                val err = ApkDownloadState.Error("Downloaded APK archive is invalid or incomplete. Please retry.")
+                _downloadState.value = err
+                return@withContext err
+            }
+            val ready = ApkDownloadState.ReadyToInstall(targetFile, release.tagName, compat)
             _downloadState.value = ready
             ready
         } catch (c: CancellationException) {
@@ -300,9 +325,67 @@ class AppUpdateRepository private constructor(
         }
     }
 
+    fun inspectApkInstallCompatibility(apkFile: File): ApkInstallCompatibility {
+        if (!apkFile.exists() || apkFile.length() == 0L) return ApkInstallCompatibility.CorruptArchive
+        val pm = runCatching { context.packageManager }.getOrNull() ?: return ApkInstallCompatibility.Compatible
+        val archiveInfo = readPackageArchiveInfo(pm, apkFile) ?: return ApkInstallCompatibility.CorruptArchive
+        val installedInfo = readInstalledPackageInfo(pm, context.packageName)
+
+        val installedVersionCode = installedInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 0L
+        val installedSigners = readInstalledSignerDigests(pm, context.packageName)
+        val archiveVersionCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
+        val archiveSigners = extractArchiveSignerDigests(archiveInfo)
+
+        return resolveApkInstallCompatibility(
+            installedPackageName = context.packageName,
+            installedVersionCode = installedVersionCode,
+            installedCertSha256s = installedSigners,
+            archivePackageName = archiveInfo.packageName,
+            archiveVersionCode = archiveVersionCode,
+            archiveCertSha256s = archiveSigners
+        )
+    }
+
+    suspend fun exportApkToUri(apkFile: File, destinationUri: Uri): Boolean = withContext(Dispatchers.IO) {
+        if (!apkFile.exists() || apkFile.length() == 0L) return@withContext false
+        runCatching {
+            context.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                apkFile.inputStream().use { input ->
+                    input.copyTo(out, bufferSize = 64 * 1024)
+                }
+                out.flush()
+            } ?: return@withContext false
+            true
+        }.onFailure { e ->
+            Timber.e(e, "Failed exporting update APK to user storage")
+        }.getOrDefault(false)
+    }
+
+    fun createAppInfoIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.parse("package:${context.packageName}")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
     fun launchApkInstaller(apkFile: File): InstallLaunchResult {
         if (!apkFile.exists() || apkFile.length() == 0L) {
             return InstallLaunchResult.Failed("Downloaded installer file is missing.")
+        }
+        when (val compat = inspectApkInstallCompatibility(apkFile)) {
+            ApkInstallCompatibility.CorruptArchive -> {
+                return InstallLaunchResult.Failed("Downloaded APK is corrupted. Please download again.")
+            }
+            is ApkInstallCompatibility.PackageMismatch -> {
+                return InstallLaunchResult.Failed(
+                    "Package ID mismatch (${compat.archivePackage} vs ${compat.installedPackage}). Save the APK, uninstall this build, and install manually."
+                )
+            }
+            is ApkInstallCompatibility.VersionDowngrade -> {
+                return InstallLaunchResult.Failed(
+                    "Cannot overwrite installed version (${compat.installedVersionCode}) with older build (${compat.archiveVersionCode})."
+                )
+            }
+            ApkInstallCompatibility.SignatureMismatch,
+            ApkInstallCompatibility.Compatible -> Unit
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
@@ -319,6 +402,7 @@ class AppUpdateRepository private constructor(
             )
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, APK_MIME_TYPE)
+                clipData = ClipData.newRawUri("MAX AI Update", contentUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(installIntent)
@@ -544,6 +628,88 @@ class AppUpdateRepository private constructor(
             if (bytes <= 0L) return "Unknown size"
             val mib = bytes.toDouble() / (1024.0 * 1024.0)
             return String.format(Locale.US, "%.1f MB", mib)
+        }
+
+        internal fun resolveApkInstallCompatibility(
+            installedPackageName: String,
+            installedVersionCode: Long,
+            installedCertSha256s: Set<String>,
+            archivePackageName: String?,
+            archiveVersionCode: Long,
+            archiveCertSha256s: Set<String>
+        ): ApkInstallCompatibility {
+            if (archivePackageName.isNullOrBlank()) {
+                return ApkInstallCompatibility.CorruptArchive
+            }
+            if (archivePackageName != installedPackageName) {
+                return ApkInstallCompatibility.PackageMismatch(
+                    installedPackage = installedPackageName,
+                    archivePackage = archivePackageName
+                )
+            }
+            if (installedVersionCode > 0L && archiveVersionCode > 0L && archiveVersionCode < installedVersionCode) {
+                return ApkInstallCompatibility.VersionDowngrade(
+                    installedVersionCode = installedVersionCode,
+                    archiveVersionCode = archiveVersionCode
+                )
+            }
+            if (installedCertSha256s.isNotEmpty() &&
+                archiveCertSha256s.isNotEmpty() &&
+                installedCertSha256s.intersect(archiveCertSha256s).isEmpty()
+            ) {
+                return ApkInstallCompatibility.SignatureMismatch
+            }
+            return ApkInstallCompatibility.Compatible
+        }
+
+        private fun readPackageArchiveInfo(pm: PackageManager, apkFile: File): PackageInfo? {
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageArchiveInfo(
+                        apkFile.absolutePath,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+                }
+            }.getOrNull()
+        }
+
+        private fun readInstalledPackageInfo(pm: PackageManager, packageName: String): PackageInfo? {
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(
+                        packageName,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                }
+            }.getOrNull()
+        }
+
+        private fun readInstalledSignerDigests(pm: PackageManager, packageName: String): Set<String> {
+            return runCatching {
+                PackageInfoCompat.getSignatures(pm, packageName)
+                    .map(::sha256SignatureHex)
+                    .toSet()
+            }.getOrDefault(emptySet())
+        }
+
+        private fun extractArchiveSignerDigests(archiveInfo: PackageInfo): Set<String> {
+            val signingInfo = archiveInfo.signingInfo
+            val signers: Array<out Signature>? = signingInfo?.apkContentsSigners
+                ?: signingInfo?.signingCertificateHistory
+                ?: @Suppress("DEPRECATION") archiveInfo.signatures
+            if (signers.isNullOrEmpty()) return emptySet()
+            return signers.map(::sha256SignatureHex).toSet()
+        }
+
+        private fun sha256SignatureHex(sig: Signature): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())
+            return digest.joinToString("") { "%02x".format(it) }
         }
 
         private fun computeFileSha256(file: File): String {
