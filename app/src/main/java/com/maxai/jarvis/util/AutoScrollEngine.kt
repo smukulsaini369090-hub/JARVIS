@@ -100,6 +100,7 @@ class AutoScrollEngine @Inject constructor(
                     stopScrolling()
                 }
             }
+            else -> Unit
         }
     }
 

@@ -14,30 +14,35 @@ object ContextEngine {
     fun getProactiveSuggestion(context: Context): Suggestion? {
         val monitor = MaxAiSystemMonitor(context)
         val battery = monitor.getBatteryLevel()
+        val charging = monitor.isCharging()
         val temp = monitor.getDeviceTemperature()
-        val calendar = Calendar.getInstance()
-        val hour = calendar.get(Calendar.HOUR_OF_DAY)
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return resolveProactiveSuggestion(battery, charging, temp, hour)
+    }
 
-        // 1. Low Battery
-        if (battery < 20 && !monitor.isCharging()) {
+    internal fun resolveProactiveSuggestion(
+        batteryLevel: Int,
+        isCharging: Boolean,
+        temperatureC: Float,
+        hourOfDay: Int
+    ): Suggestion? {
+        if (batteryLevel in 0 until 20 && !isCharging) {
             return Suggestion(
                 "LOW_BATTERY",
-                "Sir, battery is low, at $battery percent. Shall I enable power saving or dim the brightness?",
+                "Sir, battery is low, at $batteryLevel percent. Shall I enable power saving or dim the brightness?",
                 AiAction(type = "SYSTEM_CONTROL", target = "brightness", value = "10%")
             )
         }
 
-        // 2. High Temperature
-        if (temp > 45f) {
+        if (temperatureC > 45f) {
             return Suggestion(
                 "HIGH_TEMP",
-                "Sir, the device is heating up ($temp degrees). I recommend closing heavy background apps.",
+                "Sir, the device is heating up ($temperatureC degrees). I recommend closing heavy background apps.",
                 AiAction(type = "NAVIGATION", value = "recents")
             )
         }
 
-        // 3. Night Routine (after 10 PM)
-        if (hour >= 22 || hour < 5) {
+        if (hourOfDay >= 22 || hourOfDay < 5) {
             return Suggestion(
                 "NIGHT_ROUTINE",
                 "Sir, it is late. Shall I set your morning alarm for 7 AM?",

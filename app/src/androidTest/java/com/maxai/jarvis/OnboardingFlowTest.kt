@@ -22,11 +22,10 @@ class OnboardingFlowTest {
 
     @Before
     fun setup() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        preferenceManager = TestStateUtility.getPreferenceManager(context)
-        runBlocking {
-            preferenceManager.clearAllData()
-        }
+        TestStateUtility.clearAllData()
+        preferenceManager = TestStateUtility.getPreferenceManager(
+            InstrumentationRegistry.getInstrumentation().targetContext
+        )
     }
 
     private fun waitUntilNodeExists(tag: String, timeout: Long = 10000) {
@@ -66,12 +65,13 @@ class OnboardingFlowTest {
 
     @Test
     fun testLoginFlowForExistingUser() {
-        // Seed user data
-        runBlocking {
-            preferenceManager.setDisclosureAgreed(true)
-            preferenceManager.signupUser("Existing User", "existing@test.com", "pass123")
-            preferenceManager.setLoggedIn(false)
-        }
+        // Seed real Room + DataStore user record cleanly
+        TestStateUtility.seedUser(
+            name = "Existing User",
+            email = "existing@test.com",
+            password = "pass123",
+            loggedIn = false
+        )
 
         // Wait for Login screen (since email is saved)
         waitUntilNodeExists("login_screen")

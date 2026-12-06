@@ -137,12 +137,16 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.StateFlow
 import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -347,6 +351,7 @@ fun ChatScreen(
             movableContentOf<WorkspaceRenderArgs> { args ->
                 ChatWorkspaceContent(
                     uiState = args.uiState,
+                    liveVoiceStatusFlow = viewModel.liveVoiceStatus,
                     inputText = args.inputText,
                     onInputTextChange = { inputText = it },
                     activeSpokenKey = args.activeSpokenKey,
@@ -590,6 +595,7 @@ fun ChatScreen(
 @Composable
 private fun ChatWorkspaceContent(
     uiState: ChatUiState,
+    liveVoiceStatusFlow: StateFlow<MaxAiStatus>,
     inputText: String,
     onInputTextChange: (String) -> Unit,
     activeSpokenKey: String?,
@@ -670,13 +676,6 @@ private fun ChatWorkspaceContent(
             autoFollow = true
         }
         previousCount = count
-    }
-
-    val inAppAuraStatus = when {
-        uiState.voiceStatus != MaxAiStatus.Idle && !uiState.isSystemEdgeGlowShowing -> uiState.voiceStatus
-        uiState.voiceStatus == MaxAiStatus.Idle && uiState.stage == AssistantStage.STREAMING ->
-            MaxAiStatus.Processing(0.45f)
-        else -> MaxAiStatus.Idle
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -847,13 +846,33 @@ private fun ChatWorkspaceContent(
             }
         }
 
-        if (inAppAuraStatus != MaxAiStatus.Idle) {
-            AuroraEdgeGlow(
-                status = inAppAuraStatus,
-                cornerRadius = 12.dp,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+        ChatInAppEdgeGlowOverlay(
+            stage = uiState.stage,
+            isSystemEdgeGlowShowing = uiState.isSystemEdgeGlowShowing,
+            liveVoiceStatusFlow = liveVoiceStatusFlow
+        )
+    }
+}
+
+@Composable
+private fun ChatInAppEdgeGlowOverlay(
+    stage: AssistantStage,
+    isSystemEdgeGlowShowing: Boolean,
+    liveVoiceStatusFlow: StateFlow<MaxAiStatus>
+) {
+    val liveVoiceStatus by liveVoiceStatusFlow.collectAsState()
+    val inAppAuraStatus = when {
+        liveVoiceStatus != MaxAiStatus.Idle && !isSystemEdgeGlowShowing -> liveVoiceStatus
+        liveVoiceStatus == MaxAiStatus.Idle && stage == AssistantStage.STREAMING ->
+            MaxAiStatus.Processing(0.45f)
+        else -> MaxAiStatus.Idle
+    }
+    if (inAppAuraStatus != MaxAiStatus.Idle) {
+        AuroraEdgeGlow(
+            status = inAppAuraStatus,
+            cornerRadius = 12.dp,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
@@ -1059,7 +1078,8 @@ private fun LiveTranscriptCaption(transcript: String) {
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onAccentSubtle,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
         }
@@ -1099,7 +1119,8 @@ private fun ChatEmptyState(
                 Text(
                     text = stringResource(R.string.chat_empty_headline),
                     style = MaterialTheme.typography.headlineMedium,
-                    color = colors.textPrimary
+                    color = colors.textPrimary,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = stringResource(R.string.chat_empty_subtitle),
@@ -1616,7 +1637,7 @@ private fun ChatInputBar(
                                     }
                                 },
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
-                            cursorBrush = SolidColor(MaxPalette.AuroraCyan),
+                            cursorBrush = SolidColor(colors.accentText),
                             maxLines = 5,
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.Sentences

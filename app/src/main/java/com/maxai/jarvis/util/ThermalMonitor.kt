@@ -28,18 +28,16 @@ object ThermalMonitor {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         powerManager = pm
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                pm.addThermalStatusListener { status ->
-                    val throttling = status >= PowerManager.THERMAL_STATUS_MODERATE
-                    if (_isThrottling.value != throttling) {
-                        _isThrottling.value = throttling
-                        Timber.w("MAX AI: Thermal Status Changed. Throttling: $throttling (Status Level: $status)")
-                    }
+        try {
+            pm.addThermalStatusListener { status ->
+                val throttling = status >= PowerManager.THERMAL_STATUS_MODERATE
+                if (_isThrottling.value != throttling) {
+                    _isThrottling.value = throttling
+                    Timber.w("MAX AI: Thermal Status Changed. Throttling: $throttling (Status Level: $status)")
                 }
-            } catch (e: Exception) {
-                Timber.e(e, "MAX AI: Failed to register ThermalStatusListener")
             }
+        } catch (e: Exception) {
+            Timber.e(e, "MAX AI: Failed to register ThermalStatusListener")
         }
     }
 

@@ -35,6 +35,7 @@ class PreferenceManager @Inject constructor(
         private val IS_JARVIS_VOICE_ENABLED = booleanPreferencesKey("is_jarvis_voice_enabled")
         private val IS_DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("is_dynamic_color_enabled")
         private val THEME_MODE = stringPreferencesKey("theme_mode")
+        private val PROMPT_VERSION = stringPreferencesKey("prompt_version")
         
         // Keys for EncryptedSharedPreferences
         private const val KEY_USER_NAME = "secure_user_name"
@@ -76,6 +77,15 @@ class PreferenceManager @Inject constructor(
     suspend fun setThemeMode(mode: String) {
         context.dataStore.edit { preferences ->
             preferences[THEME_MODE] = mode
+        }
+    }
+
+    val promptVersion: Flow<String> = context.dataStore.data
+        .map { preferences -> preferences[PROMPT_VERSION] ?: "VERSION_A_VERBOSE" }
+
+    suspend fun setPromptVersion(versionName: String) {
+        context.dataStore.edit { preferences ->
+            preferences[PROMPT_VERSION] = versionName
         }
     }
 

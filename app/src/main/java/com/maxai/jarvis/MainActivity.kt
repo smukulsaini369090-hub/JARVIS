@@ -136,9 +136,16 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         splashScreen.setKeepOnScreenCondition { keepSystemSplash }
 
-        // Display Refresh Rate Optimization (kept lightweight on startup)
+        // Display Refresh Rate Optimization matching active physical resolution
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bestMode = display?.supportedModes?.maxByOrNull { it.refreshRate }
+            val activeMode = display?.mode
+            val bestMode = if (activeMode != null) {
+                display?.supportedModes
+                    ?.filter { it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight }
+                    ?.maxByOrNull { it.refreshRate }
+            } else {
+                display?.supportedModes?.maxByOrNull { it.refreshRate }
+            }
             val params = window.attributes
             if (bestMode != null && bestMode.refreshRate > 60f) {
                 params.preferredDisplayModeId = bestMode.modeId
@@ -215,7 +222,7 @@ class MainActivity : FragmentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = colors.background
                 ) {
-                    if (showSecurityWarning) {
+                    if (showSecurityWarning && !showSplash && appState != "Loading") {
                         AlertDialog(
                             onDismissRequest = {},
                             properties = DialogProperties(
@@ -489,20 +496,68 @@ fun MainContent(
         }
     }
 
+    var showTeachingDialog by rememberSaveable { mutableStateOf(false) }
+    var teachingRequiresAccessibility by rememberSaveable { mutableStateOf(false) }
+
     fun launchTeachingFlow() {
         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-        val isEnabled = ServiceUtils.isAccessibilityServiceEnabled(context)
-        if (!isEnabled) {
-            runCatching {
-                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }.onFailure { Timber.w(it, "Unable to open Accessibility Settings") }
-        } else {
-            val intent = Intent("com.maxai.jarvis.START_TEACHING").apply {
-                setPackage(context.packageName)
-                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        teachingRequiresAccessibility = !ServiceUtils.isAccessibilityServiceEnabled(context)
+        showTeachingDialog = true
+    }
+
+    if (showTeachingDialog) {
+        AlertDialog(
+            onDismissRequest = { showTeachingDialog = false },
+            containerColor = MaxTheme.colors.surfaceElevated,
+            titleContentColor = MaxTheme.colors.textPrimary,
+            textContentColor = MaxTheme.colors.textSecondary,
+            shape = RoundedCornerShape(MaxRadii.card),
+            title = {
+                Text(
+                    text = if (teachingRequiresAccessibility) {
+                        "Enable Accessibility Service"
+                    } else {
+                        "Teach Custom Workflow"
+                    }
+                )
+            },
+            text = {
+                Text(
+                    text = if (teachingRequiresAccessibility) {
+                        "To record a custom macro by demonstrating taps on screen, first enable the MAX AI Accessibility Service in Android Settings."
+                    } else {
+                        "MAX AI will display a floating recording bar so you can demonstrate your workflow step-by-step and replay it by voice."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showTeachingDialog = false
+                    if (teachingRequiresAccessibility) {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }.onFailure { Timber.w(it, "Unable to open Accessibility Settings") }
+                    } else {
+                        val intent = Intent("com.maxai.jarvis.START_TEACHING").apply {
+                            setPackage(context.packageName)
+                            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                        }
+                        context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
+                    }
+                }) {
+                    Text(
+                        text = if (teachingRequiresAccessibility) "Open Settings" else "Start Recording",
+                        color = MaxTheme.colors.accentText
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTeachingDialog = false }) {
+                    Text("Cancel", color = MaxTheme.colors.textSecondary)
+                }
             }
-            context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
-        }
+        )
     }
 
     NavDisplay(

@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -418,8 +419,9 @@ fun MarkdownRenderer(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
     ) {
-        blocks.forEach { block ->
-            when (block) {
+        blocks.forEachIndexed { idx, block ->
+            key(idx) {
+                when (block) {
                 is MarkdownBlock.Heading -> {
                     val headingStyle = when (block.level) {
                         1 -> MaterialTheme.typography.titleLarge
@@ -596,6 +598,7 @@ fun MarkdownRenderer(
                     )
                 }
             }
+            }
         }
     }
 }
@@ -746,8 +749,12 @@ fun EnhancedCodeBlock(
 
     val shape = RoundedCornerShape(MaxRadii.card)
     val displayLang = language.trim().ifEmpty { "code" }
-    val highlighted = remember(code, displayLang, colors) {
-        highlightCodeSyntax(code = code, language = displayLang, colors = colors)
+    val highlighted = remember(code, displayLang, colors, isStreaming) {
+        if (isStreaming) {
+            AnnotatedString(code)
+        } else {
+            highlightCodeSyntax(code = code, language = displayLang, colors = colors)
+        }
     }
 
     Surface(

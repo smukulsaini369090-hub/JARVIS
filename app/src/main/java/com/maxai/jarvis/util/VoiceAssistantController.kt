@@ -288,7 +288,7 @@ class VoiceAssistantController @Inject constructor(
         // Replace any fallback app-context manager with one bound to the live service window token.
         if (edgeGlowOverlayManager == null || !isEdgeGlowBoundToService) {
             edgeGlowOverlayManager?.destroy()
-            edgeGlowOverlayManager = EdgeGlowOverlayManager(service)
+            edgeGlowOverlayManager = EdgeGlowOverlayManager(service, preferenceManager)
             isEdgeGlowBoundToService = true
         }
     }
@@ -374,7 +374,7 @@ class VoiceAssistantController @Inject constructor(
                     isOverlayBoundToService = false
                 }
                 if (edgeGlowOverlayManager == null) {
-                    edgeGlowOverlayManager = EdgeGlowOverlayManager(attachedService ?: context)
+                    edgeGlowOverlayManager = EdgeGlowOverlayManager(attachedService ?: context, preferenceManager)
                     isEdgeGlowBoundToService = attachedService != null
                 }
 

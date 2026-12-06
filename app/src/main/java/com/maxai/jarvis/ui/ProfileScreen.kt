@@ -74,6 +74,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.maxai.jarvis.data.model.ActionType
 import com.maxai.jarvis.data.model.CustomAction
+import com.maxai.jarvis.service.MaxWakeWordService
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
@@ -95,6 +96,8 @@ fun ProfileScreen(
     val colors = MaxTheme.colors
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var showLogoutConfirm by rememberSaveable { mutableStateOf(false) }
+    var imageLoadFailed by remember(profile.imageUri) { mutableStateOf(false) }
 
     val cardShape = RoundedCornerShape(MaxRadii.card)
 
@@ -189,12 +192,13 @@ fun ProfileScreen(
                                 border = BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.5f))
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    if (!profile.imageUri.isNullOrBlank()) {
+                                    if (!profile.imageUri.isNullOrBlank() && !imageLoadFailed) {
                                         AsyncImage(
                                             model = profile.imageUri,
                                             contentDescription = null,
                                             modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.Crop
+                                            contentScale = ContentScale.Crop,
+                                            onError = { imageLoadFailed = true }
                                         )
                                     } else {
                                         Icon(
@@ -220,6 +224,20 @@ fun ProfileScreen(
                                         modifier = Modifier.size(14.dp)
                                     )
                                 }
+                            }
+                        }
+
+                        if (!profile.imageUri.isNullOrBlank()) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.updateProfileImage(null)
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Profile photo removed")
+                                    }
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                            ) {
+                                Text("Remove photo", color = colors.textSecondary)
                             }
                         }
 
@@ -361,7 +379,7 @@ fun ProfileScreen(
                         )
 
                         OutlinedButton(
-                            onClick = { viewModel.logout() },
+                            onClick = { showLogoutConfirm = true },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
@@ -401,6 +419,45 @@ fun ProfileScreen(
                 }
             }
         }
+    }
+
+    if (showLogoutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            containerColor = colors.surfaceElevated,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            shape = RoundedCornerShape(MaxRadii.card),
+            title = { Text("Log out of MAX AI?", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "Your encrypted local history and saved facts will remain safely on this device, and background wake-word listening will stop.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLogoutConfirm = false
+                        runCatching {
+                            context.stopService(Intent(context, MaxWakeWordService::class.java))
+                        }
+                        viewModel.logout()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent
+                    )
+                ) {
+                    Text("Log Out")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirm = false }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            }
+        )
     }
 
     if (showDeleteConfirm) {

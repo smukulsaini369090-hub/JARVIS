@@ -1,5 +1,6 @@
 package com.maxai.jarvis
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -24,6 +25,7 @@ class SystemMonitorTest {
         systemMonitor = MaxAiSystemMonitor(context)
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     @Test
     fun testBatteryLevel() {
         val batteryIntent = Intent().apply {
@@ -36,6 +38,7 @@ class SystemMonitorTest {
         assertEquals(75, level)
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     @Test
     fun testIsCharging() {
         val chargingIntent = Intent().apply {
@@ -52,6 +55,7 @@ class SystemMonitorTest {
         assertTrue(systemMonitor.isCharging())
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     @Test
     fun testGetDeviceTemperature() {
         val tempIntent = Intent().apply {

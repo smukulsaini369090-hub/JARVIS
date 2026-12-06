@@ -457,13 +457,17 @@ private fun KnowledgeFactCard(
             Spacer(Modifier.width(MaxSpacing.sm))
 
             IconButton(
-                onClick = onDelete,
+                onClick = { if (isMasked) onUnlockRequest() else onDelete() },
                 modifier = Modifier.size(MaxSpacing.touchTargetMin)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Delete,
-                    contentDescription = "Delete ${item.category} memory",
-                    tint = colors.dangerText
+                    imageVector = if (isMasked) Icons.Rounded.Lock else Icons.Rounded.Delete,
+                    contentDescription = if (isMasked) {
+                        "Unlock private vault to manage Private memory"
+                    } else {
+                        "Delete ${item.category} memory"
+                    },
+                    tint = if (isMasked) colors.warningText else colors.dangerText
                 )
             }
         }

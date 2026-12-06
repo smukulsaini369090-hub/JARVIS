@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -226,8 +227,14 @@ class ChatViewModel @Inject constructor(
     }
 
     @Suppress("USELESS_ELVIS")
+    val liveVoiceStatus: StateFlow<MaxAiStatus> =
+        voiceAssistantController.status ?: MutableStateFlow(MaxAiStatus.Idle)
+
+    @Suppress("USELESS_ELVIS")
     private val liveVoiceMetaFlow = combine(
-        voiceAssistantController.status ?: flowOf(MaxAiStatus.Idle),
+        liveVoiceStatus
+            .map(::normalizeVoiceStatusForUiState)
+            .distinctUntilChanged(),
         voiceAssistantController.isSystemEdgeGlowActive ?: flowOf(false),
         voiceAssistantController.isSpeaking ?: flowOf(false),
         voiceAssistantController.partialRecognitionResult ?: flowOf(null)
@@ -915,7 +922,6 @@ class ChatViewModel @Inject constructor(
         if (initiatedSpeechFromChat) {
             runCatching { voiceAssistantController.stopSpeaking() }
         }
-        super.onCleared()
     }
 }
 
@@ -990,6 +996,12 @@ internal fun resolveRetryPlan(
         anchorTimestamp = firstRemovedTimestamp,
         nextMessageTimestamp = nextMessageTimestamp
     )
+}
+
+internal fun normalizeVoiceStatusForUiState(status: MaxAiStatus): MaxAiStatus = when (status) {
+    is MaxAiStatus.Listening -> MaxAiStatus.Listening(rms = 0f)
+    is MaxAiStatus.Dictating -> MaxAiStatus.Dictating(rms = 0f)
+    else -> status
 }
 
 /**

@@ -28,35 +28,35 @@ class AccessibilityActionTest {
         // We trigger it via broadcasts which it should be listening to
     }
 
+    private fun sendInternalCommand(action: String, command: String? = null) {
+        val intent = Intent(action).apply {
+            setPackage(context.packageName)
+            if (command != null) {
+                putExtra("command", command)
+            }
+        }
+        context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
+    }
+
     @Test
     fun testOpenAppAction() {
-        val command = "Open Settings"
-        val intent = Intent("com.maxai.jarvis.EXECUTE_COMMAND").apply {
-            putExtra("command", command)
-        }
-        context.sendBroadcast(intent)
+        sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Open Settings")
 
         // Verify Settings is in foreground
         val success = device.wait(Until.hasObject(By.pkg("com.android.settings")), 10000)
         assertTrue("Settings did not open in response to command", success)
-        
+
         // Go back home
         device.pressHome()
     }
 
     @Test
     fun testNavigationHomeAction() {
-        // First open some app
         device.pressRecentApps()
         Thread.sleep(1000)
-        
-        val command = "Go Home"
-        val intent = Intent("com.maxai.jarvis.EXECUTE_COMMAND").apply {
-            putExtra("command", command)
-        }
-        context.sendBroadcast(intent)
 
-        // Verify we are back home (check for common launcher package or lack of specific app)
+        sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Go Home")
+
         val launcherPkg = device.launcherPackageName
         val success = device.wait(Until.hasObject(By.pkg(launcherPkg)), 5000)
         assertTrue("Device did not return home", success)
@@ -64,77 +64,42 @@ class AccessibilityActionTest {
 
     @Test
     fun testVisionReadScreenAction() {
-        // Trigger vision test
-        val intent = Intent("com.maxai.jarvis.TEST_OCR")
-        context.sendBroadcast(intent)
-        
-        // Vision test triggers a Toast. UI Automator can sometimes find toasts if they are in the accessibility tree,
-        // but it's hard to verify reliably. We can check if the status overlay changes.
-        // Since MaxAiOverlayManager shows status, we could look for it.
+        sendInternalCommand("com.maxai.jarvis.TEST_OCR")
     }
 
     @Test
     fun testSystemControlFlashlight() {
-        val command = "Turn on flashlight"
-        val intent = Intent("com.maxai.jarvis.EXECUTE_COMMAND").apply {
-            putExtra("command", command)
-        }
-        context.sendBroadcast(intent)
-        // Service should process without crash
+        sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Turn on flashlight")
     }
 
     @Test
     fun testSystemControlVolume() {
-        val command = "Set volume to 80 percent"
-        val intent = Intent("com.maxai.jarvis.EXECUTE_COMMAND").apply {
-            putExtra("command", command)
-        }
-        context.sendBroadcast(intent)
+        sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Set volume to 80 percent")
     }
 
     @Test
     fun testSystemControlBrightness() {
-        val command = "Set brightness to maximum"
-        val intent = Intent("com.maxai.jarvis.EXECUTE_COMMAND").apply {
-            putExtra("command", command)
-        }
-        context.sendBroadcast(intent)
+        sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Set brightness to maximum")
     }
 
     @Test
     fun testMediaCommands() {
         val commands = listOf("Play", "Pause", "Next", "Stop")
         commands.forEach { cmd ->
-            val intent = Intent("com.maxai.jarvis.EXECUTE_COMMAND").apply {
-                putExtra("command", cmd)
-            }
-            context.sendBroadcast(intent)
+            sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", cmd)
             Thread.sleep(500)
         }
     }
 
     @Test
     fun testNavigationBackAction() {
-        val command = "Go Back"
-        val intent = Intent("com.maxai.jarvis.EXECUTE_COMMAND").apply {
-            putExtra("command", command)
-        }
-        context.sendBroadcast(intent)
+        sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Go Back")
     }
 
     @Test
     fun testDictationModeToggle() {
-        val startCommand = "Start dictation"
-        val startIntent = Intent("com.maxai.jarvis.EXECUTE_COMMAND").apply {
-            putExtra("command", startCommand)
-        }
-        context.sendBroadcast(startIntent)
+        sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Start dictation")
         Thread.sleep(1000)
-
-        val stopCommand = "Stop dictation"
-        val stopIntent = Intent("com.maxai.jarvis.EXECUTE_COMMAND").apply {
-            putExtra("command", stopCommand)
-        }
-        context.sendBroadcast(stopIntent)
+        sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Stop dictation")
     }
 }

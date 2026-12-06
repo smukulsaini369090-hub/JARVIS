@@ -57,14 +57,15 @@ object VisualVibe {
 
         val fillModifier = when (tier) {
             PerformanceTier.HIGH_END -> {
-                Modifier.background(
-                    brush = Brush.verticalGradient(
+                val glassBrush = remember(colors.surfaceElevated, colors.surfaceRaised) {
+                    Brush.verticalGradient(
                         colors = listOf(
                             colors.surfaceElevated.copy(alpha = 0.78f),
                             colors.surfaceRaised.copy(alpha = 0.88f)
                         )
                     )
-                )
+                }
+                Modifier.background(brush = glassBrush)
             }
             PerformanceTier.MID_RANGE -> {
                 Modifier.background(colors.surfaceRaised.copy(alpha = 0.92f))

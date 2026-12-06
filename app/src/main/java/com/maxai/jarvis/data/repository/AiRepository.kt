@@ -12,6 +12,7 @@ import com.maxai.jarvis.util.ContextManager
 import com.maxai.jarvis.util.MemoryManager
 import com.maxai.jarvis.util.MessageParser
 import com.maxai.jarvis.util.PreferenceManager
+import com.maxai.jarvis.util.PromptVersion
 import com.maxai.jarvis.util.SystemPromptRegistry
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -117,11 +118,14 @@ class AiRepository @Inject constructor(
 
         val isJarvis = runCatching { preferenceManager.isJarvisVoiceEnabled.first() }.getOrDefault(false)
         val memorySummary = runCatching { MemoryManager.getAllFactsSummary(context) }.getOrDefault("None")
+        val activePromptVersion = runCatching { promptRegistry.activeVersion.value }
+            .getOrNull() ?: PromptVersion.VERSION_A_VERBOSE
         val fullPrompt = buildConversationalPrompt(
             userMessage = trimmed,
             conversationHistory = conversationHistory,
             memorySummary = memorySummary,
-            isJarvisPersona = isJarvis
+            isJarvisPersona = isJarvis,
+            promptVersion = activePromptVersion
         )
 
         val pipeline = keyManager.getOrderedModelPipeline()
@@ -130,6 +134,7 @@ class AiRepository @Inject constructor(
         for (modelName in pipeline) {
             val buffer = StringBuilder()
             var emittedStart = false
+            val startedAt = System.currentTimeMillis()
             try {
                 val model = GenerativeModel(modelName = modelName, apiKey = cloudKey)
                 model.generateContentStream(fullPrompt).collect { response ->
@@ -144,6 +149,10 @@ class AiRepository @Inject constructor(
                     }
                 }
                 if (buffer.isNotEmpty()) {
+                    val latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                    runCatching {
+                        promptRegistry.updateMetrics(latencyMs = latencyMs, promptLength = fullPrompt.length)
+                    }
                     keyManager.saveWorkingModel(modelName)
                     emit(ChatStreamEvent.Completed(buffer.toString(), modelName))
                     return@flow
@@ -224,18 +233,26 @@ internal fun buildConversationalPrompt(
     userMessage: String,
     conversationHistory: List<Pair<String, String>>,
     memorySummary: String,
-    isJarvisPersona: Boolean
+    isJarvisPersona: Boolean,
+    promptVersion: PromptVersion = PromptVersion.VERSION_A_VERBOSE
 ): String {
-    val persona = if (isJarvisPersona) {
-        "You are MAX AI (JARVIS persona), a crisp, polite, deeply capable Android assistant. Respond concisely in clean Markdown, using fenced code blocks with language tags for code."
-    } else {
-        "You are MAX AI, a helpful, concise, technical Android assistant. Format structured answers in clean Markdown and use fenced code blocks with language tags for code."
+    val concise = promptVersion == PromptVersion.VERSION_B_CONCISE
+    val persona = when {
+        concise && isJarvisPersona ->
+            "MAX AI (JARVIS): concise, polite British tone. Reply in clean Markdown with tagged code fences."
+        concise ->
+            "MAX AI: concise technical Android assistant. Reply in clean Markdown with tagged code fences."
+        isJarvisPersona ->
+            "You are MAX AI (JARVIS persona), a crisp, polite, deeply capable Android assistant. Respond concisely in clean Markdown, using fenced code blocks with language tags for code."
+        else ->
+            "You are MAX AI, a helpful, concise, technical Android assistant. Format structured answers in clean Markdown and use fenced code blocks with language tags for code."
     }
 
+    val historyWindow = if (concise) 4 else 8
     val historyBlock = if (conversationHistory.isEmpty()) {
         "None"
     } else {
-        conversationHistory.takeLast(8).joinToString("\n") { (role, text) ->
+        conversationHistory.takeLast(historyWindow).joinToString("\n") { (role, text) ->
             val label = if (role.equals("user", ignoreCase = true)) "User" else "Assistant"
             "$label: $text"
         }
@@ -245,16 +262,16 @@ internal fun buildConversationalPrompt(
         appendLine(persona)
         if (memorySummary.isNotBlank() && memorySummary != "None") {
             appendLine()
-            appendLine("Known preferences/memory:")
+            appendLine(if (concise) "Memory:" else "Known preferences/memory:")
             appendLine(memorySummary)
         }
         if (historyBlock != "None") {
             appendLine()
-            appendLine("Recent conversation:")
+            appendLine(if (concise) "Recent:" else "Recent conversation:")
             appendLine(historyBlock)
         }
         appendLine()
-        appendLine("User message:")
+        appendLine(if (concise) "Query:" else "User message:")
         append(userMessage)
     }
 }

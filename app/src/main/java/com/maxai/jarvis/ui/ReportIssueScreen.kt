@@ -415,8 +415,11 @@ fun ReportIssueScreen(
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = colors.accent,
                                     unfocusedBorderColor = colors.borderStrong,
+                                    focusedLabelColor = colors.accentText,
+                                    unfocusedLabelColor = colors.textSecondary,
                                     focusedTextColor = colors.textPrimary,
-                                    unfocusedTextColor = colors.textPrimary
+                                    unfocusedTextColor = colors.textPrimary,
+                                    cursorColor = colors.accentText
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             )

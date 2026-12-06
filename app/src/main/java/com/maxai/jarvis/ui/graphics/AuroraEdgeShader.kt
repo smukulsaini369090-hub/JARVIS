@@ -229,10 +229,11 @@ fun rememberAuraRenderMode(status: MaxAiStatus): AuraRenderMode {
 @Composable
 fun AuroraEdgeGlow(
     status: MaxAiStatus,
-    modifier: Modifier = Modifier.fillMaxSize(),
+    modifier: Modifier = Modifier,
     glowSpread: Dp = 18.dp,
     cornerRadius: Dp = 28.dp
 ) {
+    val resolvedModifier = Modifier.fillMaxSize().then(modifier)
     val mode = rememberAuraRenderMode(status)
     if (mode == AuraRenderMode.NONE) return
 
@@ -260,7 +261,7 @@ fun AuroraEdgeGlow(
                     intensityState = smoothIntensityState,
                     glowSpread = glowSpread,
                     cornerRadius = cornerRadius,
-                    modifier = modifier
+                    modifier = resolvedModifier
                 )
             } else {
                 SweepGradientEdgeAura(
@@ -268,7 +269,7 @@ fun AuroraEdgeGlow(
                     intensityState = smoothIntensityState,
                     glowSpread = glowSpread,
                     cornerRadius = cornerRadius,
-                    modifier = modifier
+                    modifier = resolvedModifier
                 )
             }
         }
@@ -278,14 +279,14 @@ fun AuroraEdgeGlow(
                 intensityState = smoothIntensityState,
                 glowSpread = glowSpread,
                 cornerRadius = cornerRadius,
-                modifier = modifier
+                modifier = resolvedModifier
             )
         }
         AuraRenderMode.HAIRLINE -> {
             HairlineEdgeAura(
                 auraColors = auraColors,
                 cornerRadius = cornerRadius,
-                modifier = modifier
+                modifier = resolvedModifier
             )
         }
         AuraRenderMode.NONE -> Unit

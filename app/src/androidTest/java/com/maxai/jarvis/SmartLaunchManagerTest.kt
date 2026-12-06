@@ -28,7 +28,7 @@ class SmartLaunchManagerTest {
         MockitoAnnotations.openMocks(this)
         context = mock(Context::class.java)
         `when`(context.packageManager).thenReturn(mockPackageManager)
-        `when`(context.packageName).thenReturn("com.maxai.jarvis")
+        `when`(context.packageName).thenReturn(BuildConfig.APPLICATION_ID)
         
         val resolveInfo = ResolveInfo().apply {
             activityInfo = android.content.pm.ActivityInfo().apply {

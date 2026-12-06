@@ -29,9 +29,9 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.maxai.jarvis.ui.graphics.AuroraEdgeGlow
 import com.maxai.jarvis.ui.graphics.isAuraVisible
-import com.maxai.jarvis.ui.theme.MAXAITheme
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MotionSpecs
+import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.ThermalMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +51,8 @@ import timber.log.Timber
  * ensuring underlying apps never have touch events intercepted or blocked by `BLOCK_UNTRUSTED_TOUCHES`.
  */
 class EdgeGlowOverlayManager(
-    private val context: Context
+    private val context: Context,
+    private val preferenceManager: PreferenceManager? = null
 ) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
 
     companion object {
@@ -136,7 +137,7 @@ class EdgeGlowOverlayManager(
 
             setContent {
                 val status by statusFlow.collectAsState()
-                MAXAITheme {
+                OverlayMaxTheme(preferenceManager = preferenceManager) {
                     val reducedMotion = MaxTheme.reducedMotion
                     var lastActiveStatus by remember { mutableStateOf<MaxAiStatus?>(null) }
                     if (isAuraVisible(status)) {
@@ -186,10 +187,8 @@ class EdgeGlowOverlayManager(
                 sdkInt = Build.VERSION.SDK_INT,
                 maxObscuringOpacity = maxObscuring
             )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                lp.layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
 
         runCatching {

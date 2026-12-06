@@ -17,8 +17,8 @@ import org.junit.Assert.*
 class ExampleInstrumentedTest {
     @Test
     fun useAppContext() {
-        // Context of the app under test.
+        // Context of the app under test matches active variant applicationId.
         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals("com.maxai.jarvis", appContext.packageName)
+        assertEquals(BuildConfig.APPLICATION_ID, appContext.packageName)
     }
 }

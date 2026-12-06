@@ -1,7 +1,12 @@
 package com.maxai.jarvis.util
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -21,7 +26,22 @@ data class EvalMetrics(
  * Manages active system instructions for LLM and stores evaluation metrics (latency/tokens).
  */
 @Singleton
-class SystemPromptRegistry @Inject constructor() {
+class SystemPromptRegistry() {
+
+    private var preferenceManager: PreferenceManager? = null
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Inject
+    constructor(preferenceManager: PreferenceManager) : this() {
+        this.preferenceManager = preferenceManager
+        persistScope.launch {
+            val savedRaw = runCatching { preferenceManager.promptVersion.first() }.getOrNull()
+            val saved = PromptVersion.entries.firstOrNull { it.name == savedRaw }
+            if (saved != null) {
+                _activeVersion.value = saved
+            }
+        }
+    }
 
     private val _activeVersion = MutableStateFlow(PromptVersion.VERSION_A_VERBOSE)
     val activeVersion = _activeVersion.asStateFlow()
@@ -31,6 +51,11 @@ class SystemPromptRegistry @Inject constructor() {
 
     fun setVersion(version: PromptVersion) {
         _activeVersion.value = version
+        preferenceManager?.let { prefs ->
+            persistScope.launch {
+                runCatching { prefs.setPromptVersion(version.name) }
+            }
+        }
     }
 
     fun updateMetrics(latencyMs: Long, promptLength: Int) {

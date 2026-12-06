@@ -25,9 +25,7 @@ class MaxAiUiTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         preferenceManager = TestStateUtility.getPreferenceManager(context)
         // Default to clean state, but individual tests can seed if needed
-        runBlocking {
-            preferenceManager.clearAllData()
-        }
+        TestStateUtility.clearAllData()
 
         // Grant essential permissions
         val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -56,12 +54,13 @@ class MaxAiUiTest {
 
     @Test
     fun testDeepDashboardNavigation() {
-        // 1. Bypass Auth Screens
-        runBlocking {
-            preferenceManager.setDisclosureAgreed(true)
-            preferenceManager.signupUser("Stress Tester", "stress@maxai.com", "chaos123")
-            preferenceManager.setLoggedIn(true)
-        }
+        // 1. Bypass Auth Screens via real Room + DataStore seed
+        TestStateUtility.seedUser(
+            name = "Stress Tester",
+            email = "stress@maxai.com",
+            password = "chaos123",
+            loggedIn = true
+        )
 
         // Wait for Settings Screen
         safeWaitUntil(20000) {
@@ -73,7 +72,9 @@ class MaxAiUiTest {
         composeTestRule.onNodeWithText("Accessibility Service", substring = true).assertIsDisplayed()
 
         // 3. Test Command Library Categories
-        composeTestRule.onNodeWithText("Command Library", substring = true).performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasText("Command Library", substring = true))
+        composeTestRule.onNodeWithText("Command Library", substring = true).performClick()
         
         // Verify Categories in Library
         safeWaitUntil {
@@ -111,28 +112,34 @@ class MaxAiUiTest {
 
         composeTestRule.onNodeWithText("MAX AI", substring = true).assertIsDisplayed()
         
-        repeat(5) {
-            if (composeTestRule.onAllNodesWithText("Command Library", substring = true).fetchSemanticsNodes().isEmpty()) {
-                composeTestRule.onNodeWithTag("settings_screen").performTouchInput { swipeUp() }
-            }
-        }
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasText("Command Library", substring = true))
         composeTestRule.onNodeWithText("Command Library", substring = true).performClick()
     }
 
     @Test
     fun testNavigationToHelpAndReport() {
-        runBlocking {
-            preferenceManager.setDisclosureAgreed(true)
-            preferenceManager.signupUser("Tester", "test@maxai.com", "pass")
-        }
-        
-        // Restart or wait for activity to react to preference change
+        TestStateUtility.seedUser(
+            name = "Tester",
+            email = "test@maxai.com",
+            password = "pass",
+            loggedIn = true
+        )
+
         safeWaitUntil(20000) {
             composeTestRule.onAllNodesWithTag("settings_screen").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Verify Help Screen (Usually in a dialog or drawer in this app, or a separate screen)
-        // Since onNavigateToHelp was removed, I should check how help is accessed now.
-        // Actually help was removed from the settings screen parameters too.
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasText("Help and support", substring = true))
+        composeTestRule.onNodeWithText("Help and support", substring = true).performClick()
+
+        safeWaitUntil {
+            composeTestRule.onAllNodesWithText("Setup Guide & Help", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Report an Issue", substring = true).performScrollTo().performClick()
+        safeWaitUntil {
+            composeTestRule.onAllNodesWithText("Prepare Email / Share Report", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 }

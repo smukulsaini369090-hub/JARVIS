@@ -69,24 +69,38 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun toggleWakeWord() {
+    fun toggleWakeWord(onMissingMicPermission: () -> Unit = {}) {
         viewModelScope.launch {
             val current = preferenceManager.isWakeWordEnabled.first()
             val next = !current
-            preferenceManager.setWakeWordEnabled(next)
-
-            val intent = Intent(context, MaxWakeWordService::class.java)
-            if (next) {
-                if (systemRepository.hasMicrophonePermission()) {
-                    runCatching { context.startForegroundService(intent) }
-                        .onFailure { Timber.w(it, "Failed to start MaxWakeWordService") }
-                }
-            } else {
-                runCatching { context.stopService(intent) }
-                    .onFailure { Timber.w(it, "Failed to stop MaxWakeWordService") }
+            if (next && !systemRepository.hasMicrophonePermission()) {
+                onMissingMicPermission()
+                refreshStatusNow()
+                return@launch
             }
-            refreshStatusNow()
+            applyWakeWordState(next)
         }
+    }
+
+    fun enableWakeWordAfterPermissionGrant() {
+        viewModelScope.launch {
+            if (systemRepository.hasMicrophonePermission()) {
+                applyWakeWordState(true)
+            }
+        }
+    }
+
+    private suspend fun applyWakeWordState(enabled: Boolean) {
+        preferenceManager.setWakeWordEnabled(enabled)
+        val intent = Intent(context, MaxWakeWordService::class.java)
+        if (enabled) {
+            runCatching { context.startForegroundService(intent) }
+                .onFailure { Timber.w(it, "Failed to start MaxWakeWordService") }
+        } else {
+            runCatching { context.stopService(intent) }
+                .onFailure { Timber.w(it, "Failed to stop MaxWakeWordService") }
+        }
+        refreshStatusNow()
     }
 
     fun toggleDynamicColor() {

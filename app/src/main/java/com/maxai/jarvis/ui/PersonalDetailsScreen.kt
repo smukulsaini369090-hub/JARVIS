@@ -140,7 +140,7 @@ fun PersonalDetailsScreen(
         unfocusedLabelColor = colors.textSecondary,
         focusedTextColor = colors.textPrimary,
         unfocusedTextColor = colors.textPrimary,
-        cursorColor = colors.accent
+        cursorColor = colors.accentText
     )
 
     Scaffold(

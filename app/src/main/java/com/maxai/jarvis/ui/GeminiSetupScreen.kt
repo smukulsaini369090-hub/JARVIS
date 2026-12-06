@@ -61,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +87,7 @@ import com.maxai.jarvis.ui.theme.VisualVibe
 import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -120,15 +122,16 @@ fun GeminiSetupScreen(
     val colors = MaxTheme.colors
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var apiKeyInput by remember { mutableStateOf("") }
-    var isPasswordVisible by remember { mutableStateOf(false) }
+    var apiKeyInput by rememberSaveable { mutableStateOf("") }
+    var isPasswordVisible by rememberSaveable { mutableStateOf(false) }
     var isVerifying by remember { mutableStateOf(false) }
+    var verifyJob by remember { mutableStateOf<Job?>(null) }
     var pingResult by remember { mutableStateOf<GeminiPingResult?>(null) }
-    var hasCustomKey by remember { mutableStateOf(false) }
-    var activeModelName by remember { mutableStateOf("") }
-    var maskedKeySummary by remember { mutableStateOf("") }
-    var encryptionInfoText by remember { mutableStateOf("AES-256 GCM (Hardware-backed Android KeyStore)") }
-    var showSecurityInfoDialog by remember { mutableStateOf(false) }
+    var hasCustomKey by rememberSaveable { mutableStateOf(false) }
+    var activeModelName by rememberSaveable { mutableStateOf("") }
+    var maskedKeySummary by rememberSaveable { mutableStateOf("") }
+    var encryptionInfoText by rememberSaveable { mutableStateOf("AES-256 GCM (Hardware-backed Android KeyStore)") }
+    var showSecurityInfoDialog by rememberSaveable { mutableStateOf(false) }
 
     val cardShape = RoundedCornerShape(MaxRadii.card)
 
@@ -158,23 +161,29 @@ fun GeminiSetupScreen(
             return
         }
         keyboard?.hide()
+        verifyJob?.cancel()
         isVerifying = true
         pingResult = null
 
-        coroutineScope.launch {
-            val pipeline = withContext(Dispatchers.IO) { keyManager.getOrderedModelPipeline() }
-            val result = pingGeminiPipeline(candidate, pipeline)
-            isVerifying = false
-            pingResult = result
-            if (result is GeminiPingResult.Verified) {
-                withContext(Dispatchers.IO) {
-                    keyManager.saveApiKey(candidate)
-                    keyManager.saveWorkingModel(result.modelName)
+        verifyJob = coroutineScope.launch {
+            try {
+                val pipeline = withContext(Dispatchers.IO) { keyManager.getOrderedModelPipeline() }
+                val result = pingGeminiPipeline(candidate, pipeline)
+                isVerifying = false
+                pingResult = result
+                if (result is GeminiPingResult.Verified) {
+                    withContext(Dispatchers.IO) {
+                        keyManager.saveApiKey(candidate)
+                        keyManager.saveWorkingModel(result.modelName)
+                    }
+                    apiKeyInput = ""
+                    refreshKeyStatus()
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    snackbarHostState.showSnackbar("Verified & encrypted (${result.modelName})")
                 }
-                apiKeyInput = ""
-                refreshKeyStatus()
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                snackbarHostState.showSnackbar("Verified & encrypted (${result.modelName})")
+            } catch (e: CancellationException) {
+                isVerifying = false
+                throw e
             }
         }
     }
@@ -403,6 +412,24 @@ fun GeminiSetupScreen(
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold
                                     )
+                                }
+                            }
+
+                            if (isVerifying) {
+                                OutlinedButton(
+                                    onClick = {
+                                        verifyJob?.cancel()
+                                        verifyJob = null
+                                        isVerifying = false
+                                        pingResult = GeminiPingResult.Failed("Verification cancelled.")
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                    shape = RoundedCornerShape(MaxRadii.control),
+                                    border = BorderStroke(1.dp, colors.borderStrong)
+                                ) {
+                                    Text("Cancel Verification", color = colors.textSecondary)
                                 }
                             }
 

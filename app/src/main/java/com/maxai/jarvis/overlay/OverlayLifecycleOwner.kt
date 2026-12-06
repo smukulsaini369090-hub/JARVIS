@@ -1,5 +1,6 @@
 package com.maxai.jarvis.overlay
 
+import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -32,6 +33,7 @@ class OverlayLifecycleOwner internal constructor(
 
     constructor() : this(useMainThreadEnforcement = true)
 
+    @SuppressLint("VisibleForTests")
     private val lifecycleRegistry = if (useMainThreadEnforcement) {
         LifecycleRegistry(this)
     } else {

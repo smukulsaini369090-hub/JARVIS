@@ -1,49 +1,70 @@
 package com.maxai.jarvis.util
 
 import android.content.Context
-import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import androidx.test.platform.app.InstrumentationRegistry
+import com.maxai.jarvis.data.db.AppDatabase
+import com.maxai.jarvis.data.repository.AuthRepository
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.runBlocking
 
 object TestStateUtility {
 
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    interface TestAppEntryPoint {
+        fun preferenceManager(): PreferenceManager
+        fun authRepository(): AuthRepository
+        fun appDatabase(): AppDatabase
+    }
+
+    private fun entryPoint(context: Context): TestAppEntryPoint {
+        val appContext = context.applicationContext ?: context
+        return EntryPointAccessors.fromApplication(appContext, TestAppEntryPoint::class.java)
+    }
+
     fun getPreferenceManager(context: Context): PreferenceManager {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        val securePrefs = EncryptedSharedPreferences.create(
-            context,
-            "maxai_secure_prefs_test",
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-        return PreferenceManager(context, securePrefs)
+        return entryPoint(context).preferenceManager()
     }
 
     /**
-     * Programmatically seeds the DataStore to bypass Disclosure and Login screens.
+     * Programmatically seeds both Room user credentials and encrypted preferences.
      */
-    fun seedLoggedInState() {
+    fun seedUser(
+        name: String = "Stress Test User",
+        email: String = "chaos@maxai.com",
+        password: String = "chaos123",
+        loggedIn: Boolean = true
+    ) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val preferenceManager = getPreferenceManager(context)
+        val ep = entryPoint(context)
         runBlocking {
-            preferenceManager.setDisclosureAgreed(true)
-            preferenceManager.signupUser("Stress Test User", "chaos@maxai.com", "chaos123")
-            preferenceManager.setLoggedIn(true)
+            ep.appDatabase().userDao().deleteAllUsers()
+            ep.preferenceManager().clearAllData()
+            ep.preferenceManager().setDisclosureAgreed(true)
+            ep.authRepository().signup(name, email, password)
+            ep.preferenceManager().setLoggedIn(loggedIn)
         }
     }
 
     /**
-     * Clears all app data for a fresh start.
+     * Programmatically seeds the app into an authenticated state bypassing Disclosure and Login.
+     */
+    fun seedLoggedInState() {
+        seedUser(loggedIn = true)
+    }
+
+    /**
+     * Clears both Room user records and encrypted preferences for a clean onboarding start.
      */
     fun clearAllData() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val preferenceManager = getPreferenceManager(context)
+        val ep = entryPoint(context)
         runBlocking {
-            preferenceManager.clearAllData()
+            ep.appDatabase().userDao().deleteAllUsers()
+            ep.preferenceManager().clearAllData()
         }
     }
 }

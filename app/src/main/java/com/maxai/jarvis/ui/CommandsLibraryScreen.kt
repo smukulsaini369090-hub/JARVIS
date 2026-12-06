@@ -30,6 +30,9 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -43,6 +46,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -57,6 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -146,6 +152,7 @@ fun CommandsLibraryScreen(
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf("All") }
+    var actionToDelete by remember { mutableStateOf<CustomAction?>(null) }
 
     val filteredCustomActions = remember(customActions, searchQuery, selectedCategory) {
         if (selectedCategory != "All" && selectedCategory != "Learned") {
@@ -309,6 +316,7 @@ fun CommandsLibraryScreen(
                                 .widthIn(max = MaxSpacing.readingMaxWidth)
                                 .fillMaxWidth()
                                 .padding(top = MaxSpacing.xs)
+                                .semantics { heading() }
                         )
                     }
 
@@ -373,7 +381,7 @@ fun CommandsLibraryScreen(
                             ) {
                                 CustomCommandItem(
                                     action = action,
-                                    onDelete = { viewModel.deleteAction(action) },
+                                    onDelete = { actionToDelete = action },
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onCommandSelected(action.command)
@@ -395,6 +403,7 @@ fun CommandsLibraryScreen(
                                 .widthIn(max = MaxSpacing.readingMaxWidth)
                                 .fillMaxWidth()
                                 .padding(top = MaxSpacing.xs)
+                                .semantics { heading() }
                         )
                     }
                     items(
@@ -416,6 +425,42 @@ fun CommandsLibraryScreen(
                 }
             }
         }
+    }
+
+    actionToDelete?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { actionToDelete = null },
+            containerColor = colors.surfaceElevated,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            shape = RoundedCornerShape(MaxRadii.card),
+            title = { Text("Delete learned command?", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "Remove \"${pending.command}\" from your saved commands?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteAction(pending)
+                        actionToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.danger,
+                        contentColor = colors.onDanger
+                    )
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { actionToDelete = null }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            }
+        )
     }
 }
 

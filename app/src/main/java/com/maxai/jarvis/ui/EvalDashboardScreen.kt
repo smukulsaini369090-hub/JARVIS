@@ -56,6 +56,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,7 +98,9 @@ fun EvalDashboardScreen(
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("eval_dashboard_screen"),
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
@@ -163,7 +167,8 @@ fun EvalDashboardScreen(
                                 Text(
                                     text = "System Prompt Strategy",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = colors.textPrimary
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.semantics { heading() }
                                 )
                             }
 

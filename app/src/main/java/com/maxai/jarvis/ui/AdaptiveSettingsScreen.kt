@@ -1,10 +1,15 @@
 package com.maxai.jarvis.ui
 
+import android.Manifest
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,6 +90,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -102,7 +108,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
@@ -200,6 +210,7 @@ fun AdaptiveSettingsScreen(
                 SettingsListPane(
                     status = status,
                     settingsViewModel = viewModel,
+                    selectedDetailKey = if (isDualPane) navigator.currentDestination?.contentKey else null,
                     onNavigateToChat = onNavigateToChat,
                     onNavigateToLibrary = { openDetailOrNavigate("library", onNavigateToLibrary) },
                     onNavigateToGemini = { openDetailOrNavigate("gemini", onNavigateToGemini) },
@@ -309,6 +320,7 @@ fun AdaptiveSettingsScreen(
 fun SettingsListPane(
     status: SettingsViewModel.SystemStatus,
     settingsViewModel: SettingsViewModel,
+    selectedDetailKey: String? = null,
     onNavigateToChat: () -> Unit = {},
     onNavigateToLibrary: () -> Unit,
     onNavigateToGemini: () -> Unit,
@@ -328,6 +340,17 @@ fun SettingsListPane(
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showCompatibilityDetails by remember { mutableStateOf(false) }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            settingsViewModel.enableWakeWordAfterPermissionGrant()
+        } else {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Microphone permission is required for Hey Max voice wake-up.")
+            }
+        }
+    }
 
     fun launchSystemIntent(intent: Intent, unavailableMessage: String) {
         runCatching {
@@ -410,6 +433,7 @@ fun SettingsListPane(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("settings_list")
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
                     start = innerPadding.calculateStartPadding(layoutDirection) + MaxSpacing.screenHorizontal,
@@ -435,12 +459,14 @@ fun SettingsListPane(
                             border = BorderStroke(1.dp, colors.borderHairline)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                if (!userImageUri.isNullOrBlank()) {
+                                var profileImageFailed by remember(userImageUri) { mutableStateOf(false) }
+                                if (!userImageUri.isNullOrBlank() && !profileImageFailed) {
                                     AsyncImage(
                                         model = userImageUri,
                                         contentDescription = "Profile picture",
                                         modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
+                                        contentScale = ContentScale.Crop,
+                                        onError = { profileImageFailed = true }
                                     )
                                 } else {
                                     Icon(
@@ -622,7 +648,13 @@ fun SettingsListPane(
                         description = "Activate voice listening hands-free.",
                         icon = Icons.Rounded.Mic,
                         isGranted = status.isWakeWordEnabled,
-                        onClick = { settingsViewModel.toggleWakeWord() }
+                        onClick = {
+                            settingsViewModel.toggleWakeWord(
+                                onMissingMicPermission = {
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            )
+                        }
                     )
                 }
 
@@ -631,6 +663,7 @@ fun SettingsListPane(
                         title = "Set as default assistant",
                         subtitle = "Enable system-level Hey Max trigger",
                         icon = Icons.Rounded.ManageAccounts,
+                        isExternal = true,
                         onClick = {
                             launchSystemIntent(
                                 Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
@@ -649,6 +682,7 @@ fun SettingsListPane(
                         title = "MAX AI Cloud Assistant",
                         subtitle = "Configure your Gemini API key",
                         icon = Icons.Rounded.AutoAwesome,
+                        isSelected = selectedDetailKey == "gemini" || selectedDetailKey == "eval",
                         onClick = onNavigateToGemini
                     )
                 }
@@ -658,6 +692,7 @@ fun SettingsListPane(
                         title = "Personal Knowledge Base",
                         subtitle = "Train the assistant with your own facts",
                         icon = Icons.Rounded.Storage,
+                        isSelected = selectedDetailKey == "knowledge",
                         onClick = onNavigateToKnowledgeBase
                     )
                 }
@@ -667,6 +702,7 @@ fun SettingsListPane(
                         title = "Suggest features",
                         subtitle = "Share ideas for upcoming capabilities",
                         icon = Icons.Rounded.Lightbulb,
+                        isSelected = selectedDetailKey == "suggestions",
                         onClick = onNavigateToSuggestions
                     )
                 }
@@ -676,6 +712,7 @@ fun SettingsListPane(
                         title = "Command Library",
                         subtitle = "Explore voice and automation commands",
                         icon = Icons.Rounded.Explore,
+                        isSelected = selectedDetailKey == "library",
                         onClick = onNavigateToLibrary
                     )
                 }
@@ -685,6 +722,7 @@ fun SettingsListPane(
                         title = "Help and support",
                         subtitle = "Guide and issue reporting",
                         icon = Icons.AutoMirrored.Rounded.Help,
+                        isSelected = selectedDetailKey == "help" || selectedDetailKey == "report",
                         onClick = onNavigateToHelp
                     )
                 }
@@ -694,6 +732,7 @@ fun SettingsListPane(
                         title = "Privacy policy",
                         subtitle = "Read how local encryption protects your data",
                         icon = Icons.Rounded.Shield,
+                        isSelected = selectedDetailKey == "privacy",
                         onClick = onNavigateToPrivacy
                     )
                 }
@@ -703,6 +742,7 @@ fun SettingsListPane(
                         title = "Terms of service",
                         subtitle = "Usage rules and guidelines",
                         icon = Icons.Rounded.Gavel,
+                        isSelected = selectedDetailKey == "terms",
                         onClick = onNavigateToTerms
                     )
                 }
@@ -712,6 +752,7 @@ fun SettingsListPane(
                         title = "Share MAX AI",
                         subtitle = "Share with friends and colleagues",
                         icon = Icons.Rounded.Share,
+                        isExternal = true,
                         onClick = {
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
@@ -819,7 +860,9 @@ private fun SectionHeader(title: String) {
         text = title,
         style = MaterialTheme.typography.titleSmall,
         color = MaxTheme.colors.accentText,
-        modifier = Modifier.padding(top = MaxSpacing.sm, bottom = MaxSpacing.xs)
+        modifier = Modifier
+            .padding(top = MaxSpacing.sm, bottom = MaxSpacing.xs)
+            .semantics { heading() }
     )
 }
 
@@ -881,15 +924,23 @@ fun CommandLibraryCard(
     title: String,
     subtitle: String,
     icon: ImageVector,
+    isSelected: Boolean = false,
+    isExternal: Boolean = false,
     onClick: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val colors = MaxTheme.colors
+    val reducedMotion = MaxTheme.reducedMotion
     val delayMs = remember { OEMManager.getInteractionDelayMs() }
     val cardShape = RoundedCornerShape(MaxRadii.card)
 
-    var lastClickAt by remember { mutableStateOf(0L) }
+    val containerTint by animateColorAsState(
+        targetValue = if (isSelected) colors.accentSubtle else Color.Transparent,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+        label = "settings_card_tint"
+    )
+    var lastClickAt by remember { mutableLongStateOf(0L) }
     Surface(
         onClick = {
             val now = System.currentTimeMillis()
@@ -910,7 +961,8 @@ fun CommandLibraryCard(
             .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
             .adaptiveGlass(shape = cardShape),
         shape = cardShape,
-        color = Color.Transparent
+        color = containerTint,
+        border = if (isSelected) BorderStroke(1.5.dp, colors.accent) else null
     ) {
         Row(
             modifier = Modifier.padding(MaxSpacing.lg),
@@ -919,14 +971,22 @@ fun CommandLibraryCard(
             Icon(icon, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(MaxSpacing.lg))
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (isSelected) colors.onAccentSubtle else colors.textPrimary
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isSelected) colors.onAccentSubtle.copy(alpha = 0.85f) else colors.textSecondary
+                )
             }
             Icon(
-                Icons.AutoMirrored.Rounded.OpenInNew,
+                imageVector = if (isExternal) Icons.AutoMirrored.Rounded.OpenInNew else Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = colors.textMuted,
-                modifier = Modifier.size(18.dp)
+                tint = if (isSelected) colors.accentText else colors.textMuted,
+                modifier = Modifier.size(if (isExternal) 18.dp else 20.dp)
             )
         }
     }
@@ -1134,10 +1194,14 @@ fun PermissionToggle(title: String, description: String, icon: ImageVector, isGr
     val colors = MaxTheme.colors
     val cardShape = RoundedCornerShape(MaxRadii.card)
     Surface(
-        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+            .toggleable(
+                value = isGranted,
+                role = Role.Switch,
+                onValueChange = { onClick() }
+            )
             .adaptiveGlass(shape = cardShape),
         shape = cardShape,
         color = Color.Transparent
@@ -1160,7 +1224,7 @@ fun PermissionToggle(title: String, description: String, icon: ImageVector, isGr
             Spacer(Modifier.width(MaxSpacing.sm))
             Switch(
                 checked = isGranted,
-                onCheckedChange = { onClick() },
+                onCheckedChange = null,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = colors.onAccent,
                     checkedTrackColor = colors.accent
