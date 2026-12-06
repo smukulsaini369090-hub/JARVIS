@@ -28,6 +28,8 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -138,8 +140,23 @@ jobs:
           DBG_SHA=$(sha256sum "$DBG_OUT" | awk '{print $1}')
           REL_SHA=$(sha256sum "$REL_OUT" | awk '{print $1}')
 
+          PREV_TAG=$(git tag --sort=-v:refname | grep -E '^v[0-9]' | grep -Fxv "$TAG" | head -n 1 || true)
+          if [ -n "$PREV_TAG" ]; then
+            CHANGELOG_LINES=$(git log --no-merges --pretty=format:"- %s" "${PREV_TAG}..HEAD" | head -n 25 || true)
+          else
+            CHANGELOG_LINES=$(git log --no-merges --pretty=format:"- %s" -n 10 || true)
+          fi
+          if [ -z "$CHANGELOG_LINES" ]; then
+            CHANGELOG_LINES="- Latest performance, stability, and AI engine improvements."
+          fi
+
           cat > "${STAGE}/RELEASE_NOTES.md" <<EOF
           ## MAX AI / JARVIS ${TAG}
+
+          ### What's Fixed & Improved
+          ${CHANGELOG_LINES}
+
+          ---
 
           Verified CI build from source (all JVM unit tests passed, **16KB page-aligned** via \`zipalign -P 16\`, \`apksigner\` verified, \`DEFAULT_GEMINI_KEY=""\` BYOK, Android 10+ / API 29+, Target SDK 37).
 
@@ -151,7 +168,7 @@ jobs:
           - **\`SHA256SUMS.txt\`**: Verified SHA-256 checksums for both APKs.
 
           ### Quick Install
-          1. Download either APK onto an Android 10+ device and allow **Install unknown apps**.
+          1. Download either APK onto an Android 10+ device and allow **Install unknown apps** (future updates notify automatically inside the app).
           2. Grant Accessibility, Overlay, and Microphone permissions as prompted, and enter your own Gemini API key in Settings / Onboarding.
           EOF
 
