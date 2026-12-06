@@ -42,6 +42,9 @@ class SpeechRepository @Inject constructor(
     private val _recognitionResults = MutableStateFlow<String?>(null)
     val recognitionResults = _recognitionResults.asStateFlow()
 
+    private val _partialResults = MutableStateFlow<String?>(null)
+    val partialResults = _partialResults.asStateFlow()
+
     private val _recognitionError = MutableStateFlow<Int?>(null)
     val recognitionError = _recognitionError.asStateFlow()
 
@@ -250,12 +253,19 @@ class SpeechRepository @Inject constructor(
                 override fun onResults(results: Bundle?) {
                     Timber.d("SpeechRecognizer: onResults")
                     val data = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val result = data?.get(0)
+                    val result = data?.firstOrNull()
                     resetState()
+                    _partialResults.value = null
                     _recognitionResults.value = result
                 }
                 
-                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val data = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val partial = data?.firstOrNull()?.takeIf { it.isNotBlank() }
+                    if (partial != null) {
+                        _partialResults.value = partial
+                    }
+                }
                 
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
@@ -296,6 +306,7 @@ class SpeechRepository @Inject constructor(
 
             isCurrentlyListening = true
             _recognitionResults.value = null
+            _partialResults.value = null
             _recognitionError.value = null
 
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -344,6 +355,7 @@ class SpeechRepository @Inject constructor(
         isCurrentlyListening = false
         _isMicActive.value = false
         _rms.value = 0f
+        _partialResults.value = null
         broadcastMicState(false)
     }
 

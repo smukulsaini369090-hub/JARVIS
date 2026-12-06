@@ -6,7 +6,9 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.maxai.jarvis.data.db.ChatDao
+import com.maxai.jarvis.data.db.ChatSessionSummary
 import com.maxai.jarvis.data.model.ChatMessageEntity
+import com.maxai.jarvis.data.model.ChatSessionEntity
 import com.maxai.jarvis.data.repository.AiRepository
 import com.maxai.jarvis.data.repository.ChatStreamEvent
 import com.maxai.jarvis.data.repository.SystemRepository
@@ -22,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,11 +32,15 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.util.UUID
@@ -94,10 +101,16 @@ data class JarvisReadiness(
 @Immutable
 data class ChatUiState(
     val sessionId: String = "",
+    val activeSessionTitle: String = "New Conversation",
+    val sessions: List<ChatSessionSummary> = emptyList(),
+    val sessionSearchQuery: String = "",
     val messages: List<ChatMessageItem> = emptyList(),
+    val followUpPrompts: List<String> = emptyList(),
     val isGenerating: Boolean = false,
+    val isSpeaking: Boolean = false,
     val stage: AssistantStage = AssistantStage.READY,
     val voiceStatus: MaxAiStatus = MaxAiStatus.Idle,
+    val livePartialTranscript: String? = null,
     val isSystemEdgeGlowShowing: Boolean = false,
     val readiness: JarvisReadiness = JarvisReadiness(),
     val starterPrompts: List<StarterPrompt> = DEFAULT_STARTER_PROMPTS
@@ -109,6 +122,18 @@ internal data class RetryPlan(
     val keysToRemove: List<String>,
     val anchorTimestamp: Long,
     val nextMessageTimestamp: Long? = null
+)
+
+private data class SessionDrawerMeta(
+    val sessions: List<ChatSessionSummary>,
+    val query: String
+)
+
+private data class LiveVoiceState(
+    val status: MaxAiStatus,
+    val isSystemEdgeGlowShowing: Boolean,
+    val isSpeaking: Boolean,
+    val partialTranscript: String?
 )
 
 val DEFAULT_STARTER_PROMPTS = listOf(
@@ -127,8 +152,9 @@ val DEFAULT_STARTER_PROMPTS = listOf(
 )
 
 /**
- * ViewModel managing persistent Room v6 chat sessions, cancellation-safe token streaming,
- * zero-flicker stable message identity across optimistic-to-persisted handoff, and live voice/service state.
+ * ViewModel managing persistent Room v7 multi-session chat history, cancellation-safe token streaming,
+ * serialized SQLite mutations, zero-flicker stable message identity, per-message edit/regenerate/delete/TTS
+ * actions, and live voice/service state.
  */
 @HiltViewModel
 class ChatViewModel @Inject constructor(
@@ -145,7 +171,9 @@ class ChatViewModel @Inject constructor(
     private val _pendingMessages = MutableStateFlow<Map<String, ChatMessageItem>>(emptyMap())
     private val _isGenerating = MutableStateFlow(false)
     private val _readiness = MutableStateFlow(JarvisReadiness())
+    private val _sessionSearchQuery = MutableStateFlow("")
 
+    private val dbMutex = Mutex()
     private var activeStreamJob: Job? = null
     private var activeStreamingKey: String? = null
     private var lastAssignedTimestamp = 0L
@@ -156,9 +184,13 @@ class ChatViewModel @Inject constructor(
     @Volatile
     private var isWakeStopPending = false
 
+    @Volatile
+    private var initiatedSpeechFromChat = false
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val persistedMessagesFlow = _sessionId.flatMapLatest { sessionId ->
         chatDao.observeMessagesForSession(sessionId).onEach { persisted ->
+            persisted.maxOfOrNull { it.timestamp }?.let { advanceTimestampFloor(it) }
             val persistedKeys = persisted.asSequence().map { it.stableKey }.toHashSet()
             // Evict only settled non-streaming messages once Room has already emitted that stableKey.
             _pendingMessages.update { currentPending ->
@@ -173,45 +205,81 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    private val liveVoiceMetaFlow = combine(
-        voiceAssistantController.status,
-        voiceAssistantController.isSystemEdgeGlowActive
-    ) { voiceStatus, systemEdgeGlow ->
-        voiceStatus to systemEdgeGlow
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val filteredSessionsFlow = combine(
+        chatDao.observeSessionSummaries(),
+        _sessionSearchQuery.flatMapLatest { query ->
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) {
+                flowOf("" to emptySet<String>())
+            } else {
+                chatDao.observeMatchingSessionIds(trimmed).map { ids -> trimmed to ids.toHashSet() }
+            }
+        }
+    ) { allSessions, (query, matchingIds) ->
+        val filtered = if (query.isEmpty()) {
+            allSessions
+        } else {
+            allSessions.filter { it.sessionId in matchingIds }
+        }
+        SessionDrawerMeta(sessions = filtered, query = _sessionSearchQuery.value)
     }
 
-    val uiState: StateFlow<ChatUiState> = combine(
+    @Suppress("USELESS_ELVIS")
+    private val liveVoiceMetaFlow = combine(
+        voiceAssistantController.status ?: flowOf(MaxAiStatus.Idle),
+        voiceAssistantController.isSystemEdgeGlowActive ?: flowOf(false),
+        voiceAssistantController.isSpeaking ?: flowOf(false),
+        voiceAssistantController.partialRecognitionResult ?: flowOf(null)
+    ) { voiceStatus, systemEdgeGlow, isSpeaking, partial ->
+        LiveVoiceState(
+            status = voiceStatus,
+            isSystemEdgeGlowShowing = systemEdgeGlow,
+            isSpeaking = isSpeaking,
+            partialTranscript = partial
+        )
+    }
+
+    private val coreChatFlow = combine(
         _sessionId,
         persistedMessagesFlow,
         _pendingMessages,
-        _isGenerating,
+        _isGenerating
+    ) { sessionId, persisted, pending, generating ->
+        Triple(sessionId, mergeChatMessages(persisted, pending), generating)
+    }
+
+    val uiState: StateFlow<ChatUiState> = combine(
+        coreChatFlow,
         liveVoiceMetaFlow,
-        _readiness
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val sessionId = values[0] as String
-        @Suppress("UNCHECKED_CAST")
-        val persisted = values[1] as List<ChatMessageEntity>
-        @Suppress("UNCHECKED_CAST")
-        val pending = values[2] as Map<String, ChatMessageItem>
-        val generating = values[3] as Boolean
-        @Suppress("UNCHECKED_CAST")
-        val voiceMeta = values[4] as Pair<MaxAiStatus, Boolean>
-        val readiness = values[5] as JarvisReadiness
-
-        val voiceStatus = voiceMeta.first
-        val systemEdgeGlow = voiceMeta.second
-
-        val merged = mergeChatMessages(persisted, pending)
-        val stage = resolveAssistantStage(generating, voiceStatus)
+        _readiness,
+        filteredSessionsFlow
+    ) { (sessionId, merged, generating), voiceMeta, readiness, sessionMeta ->
+        val stage = resolveAssistantStage(generating, voiceMeta.status)
+        val activeSession = sessionMeta.sessions.firstOrNull { it.sessionId == sessionId }
+        val activeTitle = activeSession?.title
+            ?: merged.firstOrNull { it.role == ChatRole.USER }?.let { deriveSessionTitle(it.content) }
+            ?: "New Conversation"
+        val lastAssistant = merged.lastOrNull { it.role == ChatRole.ASSISTANT && !it.isStreaming && !it.isError }
+        val followUps = if (!generating && lastAssistant != null) {
+            buildFollowUpSuggestions(lastAssistant.content)
+        } else {
+            emptyList()
+        }
 
         ChatUiState(
             sessionId = sessionId,
+            activeSessionTitle = activeTitle,
+            sessions = sessionMeta.sessions,
+            sessionSearchQuery = sessionMeta.query,
             messages = merged,
+            followUpPrompts = followUps,
             isGenerating = generating,
+            isSpeaking = voiceMeta.isSpeaking,
             stage = stage,
-            voiceStatus = voiceStatus,
-            isSystemEdgeGlowShowing = systemEdgeGlow,
+            voiceStatus = voiceMeta.status,
+            livePartialTranscript = voiceMeta.partialTranscript,
+            isSystemEdgeGlowShowing = voiceMeta.isSystemEdgeGlowShowing,
             readiness = readiness
         )
     }.stateIn(
@@ -239,9 +307,21 @@ class ChatViewModel @Inject constructor(
                 _pendingMessages.value.isEmpty() &&
                 !_isGenerating.value
             ) {
+                val persistedForExisting = runCatching {
+                    chatDao.observeMessagesForSession(existingSessionId).first()
+                }.getOrDefault(emptyList())
+                persistedForExisting.maxOfOrNull { it.timestamp }?.let { advanceTimestampFloor(it) }
                 _sessionId.value = existingSessionId
+                ensureSessionRecord(existingSessionId, titleCandidate = "Previous Conversation", now = nextTimestamp())
             }
             refreshReadiness()
+        }
+    }
+
+    @Synchronized
+    private fun advanceTimestampFloor(floor: Long) {
+        if (floor > lastAssignedTimestamp) {
+            lastAssignedTimestamp = floor
         }
     }
 
@@ -251,6 +331,15 @@ class ChatViewModel @Inject constructor(
         val next = if (candidate > lastAssignedTimestamp) candidate else lastAssignedTimestamp + 1L
         lastAssignedTimestamp = next
         return next
+    }
+
+    private suspend fun snapshotMessagesForSession(sessionId: String): List<ChatMessageItem> {
+        val state = uiState.value
+        if (state.sessionId == sessionId && state.messages.isNotEmpty()) {
+            return state.messages
+        }
+        val persisted = runCatching { chatDao.observeMessagesForSession(sessionId).first() }.getOrDefault(emptyList())
+        return mergeChatMessages(persisted, _pendingMessages.value)
     }
 
     /**
@@ -263,7 +352,7 @@ class ChatViewModel @Inject constructor(
 
         hasSessionLock = true
         if (_isGenerating.value) {
-            stopGeneration()
+            stopGeneration(persistPartial = true)
         }
 
         val sessionId = _sessionId.value
@@ -298,6 +387,7 @@ class ChatViewModel @Inject constructor(
         activeStreamingKey = assistantKey
 
         activeStreamJob = viewModelScope.launch {
+            ensureSessionRecord(sessionId = sessionId, titleCandidate = deriveSessionTitle(text), now = userTimestamp)
             persistMessage(sessionId = sessionId, item = userItem)
             streamAssistantResponse(
                 sessionId = sessionId,
@@ -310,9 +400,10 @@ class ChatViewModel @Inject constructor(
     }
 
     /**
-     * Cancels in-flight token streaming cleanly and persists any partial text received so far.
+     * Cancels in-flight token streaming cleanly. When [persistPartial] is true (user tapped Stop),
+     * any partial tokens generated so far are finalized and persisted sequentially via [dbMutex].
      */
-    fun stopGeneration() {
+    fun stopGeneration(persistPartial: Boolean = true) {
         val streamKey = activeStreamingKey
         activeStreamJob?.cancel()
         activeStreamJob = null
@@ -323,11 +414,12 @@ class ChatViewModel @Inject constructor(
             val current = _pendingMessages.value[streamKey]
             if (current != null && current.isStreaming) {
                 val sessionId = _sessionId.value
-                if (current.content.isNotBlank()) {
+                if (persistPartial && current.content.isNotBlank()) {
                     val finalized = current.copy(isStreaming = false)
                     _pendingMessages.update { it + (streamKey to finalized) }
                     viewModelScope.launch {
                         persistMessage(sessionId = sessionId, item = finalized)
+                        touchSessionQuietly(sessionId, System.currentTimeMillis())
                     }
                 } else {
                     _pendingMessages.update { it - streamKey }
@@ -337,48 +429,218 @@ class ChatViewModel @Inject constructor(
     }
 
     /**
-     * Retries the user prompt immediately preceding [errorStableKey], removing the failed card
-     * and any broken partial fragment from that same turn while keeping chronological order.
+     * Retries or regenerates the assistant turn associated with [errorStableKey] (which can belong
+     * either to a failed ERROR card or a completed ASSISTANT message), keeping conversation flow clean.
      */
     fun retryMessage(errorStableKey: String) {
         hasSessionLock = true
-        val currentMessages = uiState.value.messages
-        val plan = resolveRetryPlan(currentMessages, errorStableKey) ?: return
-
         if (_isGenerating.value) {
-            stopGeneration()
+            stopGeneration(persistPartial = false)
         }
 
         val sessionId = _sessionId.value
-        val newAssistantKey = UUID.randomUUID().toString()
-        val placeholder = ChatMessageItem(
-            stableKey = newAssistantKey,
-            role = ChatRole.ASSISTANT,
-            content = "",
-            timestamp = plan.anchorTimestamp,
-            isStreaming = true,
-            isError = false
-        )
+        viewModelScope.launch {
+            val currentMessages = snapshotMessagesForSession(sessionId)
+            val plan = resolveRetryPlan(currentMessages, errorStableKey) ?: return@launch
 
-        _pendingMessages.update { (it - plan.keysToRemove.toSet()) + (newAssistantKey to placeholder) }
-        _isGenerating.value = true
-        activeStreamingKey = newAssistantKey
+            val newAssistantKey = UUID.randomUUID().toString()
+            val placeholder = ChatMessageItem(
+                stableKey = newAssistantKey,
+                role = ChatRole.ASSISTANT,
+                content = "",
+                timestamp = plan.anchorTimestamp,
+                isStreaming = true,
+                isError = false
+            )
 
-        activeStreamJob = viewModelScope.launch {
+            _pendingMessages.update { (it - plan.keysToRemove.toSet()) + (newAssistantKey to placeholder) }
+            _isGenerating.value = true
+            activeStreamingKey = newAssistantKey
+
+            activeStreamJob = viewModelScope.launch {
+                withContext(NonCancellable) {
+                    dbMutex.withLock {
+                        plan.keysToRemove.forEach { key ->
+                            runCatching { chatDao.deleteByStableKey(key) }
+                        }
+                    }
+                }
+                streamAssistantResponse(
+                    sessionId = sessionId,
+                    prompt = plan.prompt,
+                    historySnapshot = plan.historyBeforePrompt,
+                    assistantKey = newAssistantKey,
+                    assistantTimestamp = plan.anchorTimestamp,
+                    nextAfterRetryTimestamp = plan.nextMessageTimestamp
+                )
+            }
+        }
+    }
+
+    fun regenerateMessage(assistantStableKey: String) = retryMessage(assistantStableKey)
+
+    /**
+     * Atomically updates a sent USER message in Room via [ChatDao.applyEditedTurn], removes stale
+     * subsequent turns, and streams a fresh response using the updated prompt without UI flicker.
+     */
+    fun editAndResendMessage(userStableKey: String, rawNewPrompt: String) {
+        val updatedPrompt = rawNewPrompt.trim()
+        if (updatedPrompt.isEmpty()) return
+
+        hasSessionLock = true
+        if (_isGenerating.value) {
+            stopGeneration(persistPartial = false)
+        }
+
+        val sessionId = _sessionId.value
+        viewModelScope.launch {
+            val currentMessages = snapshotMessagesForSession(sessionId)
+            val userIdx = currentMessages.indexOfFirst { it.stableKey == userStableKey && it.role == ChatRole.USER }
+            if (userIdx == -1) return@launch
+
+            val originalUser = currentMessages[userIdx]
+            val trailingKeys = currentMessages.subList(userIdx + 1, currentMessages.size).map { it.stableKey }
+            val historyBefore = currentMessages.subList(0, userIdx)
+                .filter { !it.isError && it.content.isNotBlank() }
+                .map { it.role.name to it.content }
+
+            val updatedUser = originalUser.copy(content = updatedPrompt)
+            val assistantKey = UUID.randomUUID().toString()
+            val assistantTs = nextTimestamp(minFloor = originalUser.timestamp + 1L)
+            val assistantPlaceholder = ChatMessageItem(
+                stableKey = assistantKey,
+                role = ChatRole.ASSISTANT,
+                content = "",
+                timestamp = assistantTs,
+                isStreaming = true,
+                isError = false
+            )
+
+            _pendingMessages.update {
+                (it - trailingKeys.toSet()) + (userStableKey to updatedUser) + (assistantKey to assistantPlaceholder)
+            }
+            _isGenerating.value = true
+            activeStreamingKey = assistantKey
+
+            activeStreamJob = viewModelScope.launch {
+                val now = System.currentTimeMillis()
+                withContext(NonCancellable) {
+                    dbMutex.withLock {
+                        runCatching {
+                            chatDao.applyEditedTurn(
+                                editedMessage = ChatMessageEntity(
+                                    stableKey = updatedUser.stableKey,
+                                    sessionId = sessionId,
+                                    role = updatedUser.role.name.lowercase(),
+                                    content = updatedUser.content,
+                                    timestamp = updatedUser.timestamp,
+                                    modelUsed = updatedUser.modelUsed,
+                                    isError = updatedUser.isError
+                                ),
+                                keysToRemove = trailingKeys,
+                                updatedAt = now
+                            )
+                        }.onFailure { e ->
+                            Timber.e(e, "Failed atomic applyEditedTurn for $userStableKey")
+                        }
+                    }
+                }
+                streamAssistantResponse(
+                    sessionId = sessionId,
+                    prompt = updatedPrompt,
+                    historySnapshot = historyBefore,
+                    assistantKey = assistantKey,
+                    assistantTimestamp = assistantTs
+                )
+            }
+        }
+    }
+
+    /**
+     * Removes an individual message cleanly from both pending memory and Room storage.
+     */
+    fun deleteMessage(stableKey: String) {
+        if (activeStreamingKey == stableKey) {
+            stopGeneration(persistPartial = false)
+        }
+        _pendingMessages.update { it - stableKey }
+        viewModelScope.launch {
             withContext(NonCancellable) {
-                plan.keysToRemove.forEach { key ->
-                    runCatching { chatDao.deleteByStableKey(key) }
+                dbMutex.withLock {
+                    runCatching { chatDao.deleteByStableKey(stableKey) }
+                        .onFailure { Timber.w(it, "Failed to delete message $stableKey") }
                 }
             }
-            streamAssistantResponse(
-                sessionId = sessionId,
-                prompt = plan.prompt,
-                historySnapshot = plan.historyBeforePrompt,
-                assistantKey = newAssistantKey,
-                assistantTimestamp = plan.anchorTimestamp,
-                nextAfterRetryTimestamp = plan.nextMessageTimestamp
-            )
         }
+    }
+
+    /**
+     * Switches the active conversation session cleanly without destroying historical sessions.
+     */
+    fun switchSession(sessionId: String) {
+        if (_sessionId.value == sessionId) return
+        hasSessionLock = true
+        stopGeneration(persistPartial = true)
+        _pendingMessages.value = emptyMap()
+        _sessionId.value = sessionId
+    }
+
+    fun renameSession(sessionId: String, newTitle: String) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            dbMutex.withLock {
+                runCatching { chatDao.renameSession(sessionId, trimmed.take(80), System.currentTimeMillis()) }
+                    .onFailure { Timber.w(it, "Failed to rename session $sessionId") }
+            }
+        }
+    }
+
+    fun togglePinSession(sessionId: String) {
+        viewModelScope.launch {
+            dbMutex.withLock {
+                val existing = runCatching { chatDao.getSession(sessionId) }.getOrNull() ?: return@withLock
+                runCatching { chatDao.setSessionPinned(sessionId, !existing.isPinned) }
+                    .onFailure { Timber.w(it, "Failed to toggle pin for session $sessionId") }
+            }
+        }
+    }
+
+    fun deleteSession(sessionId: String) {
+        val deletingActive = _sessionId.value == sessionId
+        if (deletingActive) {
+            stopGeneration(persistPartial = false)
+            _pendingMessages.value = emptyMap()
+        }
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                dbMutex.withLock {
+                    runCatching { chatDao.deleteSessionWithMessages(sessionId) }
+                        .onFailure { Timber.w(it, "Failed to delete session $sessionId") }
+                }
+            }
+            if (deletingActive) {
+                val fallbackSession = runCatching { chatDao.getLatestSessionId() }.getOrNull()
+                _sessionId.value = fallbackSession?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            }
+        }
+    }
+
+    fun setSessionSearchQuery(query: String) {
+        _sessionSearchQuery.value = query
+    }
+
+    fun speakMessage(content: String) {
+        val cleanText = stripMarkdownForSpeech(content)
+        if (cleanText.isNotBlank()) {
+            initiatedSpeechFromChat = true
+            voiceAssistantController.speakText(cleanText)
+        }
+    }
+
+    fun stopSpeaking() {
+        initiatedSpeechFromChat = false
+        voiceAssistantController.stopSpeaking()
     }
 
     /**
@@ -386,7 +648,7 @@ class ChatViewModel @Inject constructor(
      */
     fun startNewChat() {
         hasSessionLock = true
-        stopGeneration()
+        stopGeneration(persistPartial = true)
         _pendingMessages.value = emptyMap()
         _sessionId.value = UUID.randomUUID().toString()
     }
@@ -456,6 +718,35 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    private suspend fun ensureSessionRecord(sessionId: String, titleCandidate: String, now: Long) {
+        withContext(NonCancellable) {
+            dbMutex.withLock {
+                runCatching {
+                    val inserted = chatDao.insertSessionIfAbsent(
+                        ChatSessionEntity(
+                            sessionId = sessionId,
+                            title = titleCandidate,
+                            createdAt = now,
+                            updatedAt = now,
+                            isPinned = false
+                        )
+                    )
+                    if (inserted == -1L) {
+                        chatDao.touchSession(sessionId, now)
+                    }
+                }.onFailure { Timber.w(it, "Failed to ensure session record $sessionId") }
+            }
+        }
+    }
+
+    private suspend fun touchSessionQuietly(sessionId: String, now: Long) {
+        withContext(NonCancellable) {
+            dbMutex.withLock {
+                runCatching { chatDao.touchSession(sessionId, now) }
+            }
+        }
+    }
+
     private suspend fun streamAssistantResponse(
         sessionId: String,
         prompt: String,
@@ -505,6 +796,7 @@ class ChatViewModel @Inject constructor(
                         )
                         _pendingMessages.update { it + (assistantKey to finalItem) }
                         persistMessage(sessionId = sessionId, item = finalItem)
+                        touchSessionQuietly(sessionId, System.currentTimeMillis())
                     }
                     is ChatStreamEvent.Error -> {
                         completedOrErrored = true
@@ -598,26 +890,31 @@ class ChatViewModel @Inject constructor(
 
     private suspend fun persistMessage(sessionId: String, item: ChatMessageItem) {
         withContext(NonCancellable) {
-            runCatching {
-                chatDao.upsertMessage(
-                    ChatMessageEntity(
-                        stableKey = item.stableKey,
-                        sessionId = sessionId,
-                        role = item.role.name.lowercase(),
-                        content = item.content,
-                        timestamp = item.timestamp,
-                        modelUsed = item.modelUsed,
-                        isError = item.isError
+            dbMutex.withLock {
+                runCatching {
+                    chatDao.upsertMessage(
+                        ChatMessageEntity(
+                            stableKey = item.stableKey,
+                            sessionId = sessionId,
+                            role = item.role.name.lowercase(),
+                            content = item.content,
+                            timestamp = item.timestamp,
+                            modelUsed = item.modelUsed,
+                            isError = item.isError
+                        )
                     )
-                )
-            }.onFailure { e ->
-                Timber.e(e, "Failed to persist chat message ${item.stableKey}")
+                }.onFailure { e ->
+                    Timber.e(e, "Failed to persist chat message ${item.stableKey}")
+                }
             }
         }
     }
 
     override fun onCleared() {
         activeStreamJob?.cancel()
+        if (initiatedSpeechFromChat) {
+            runCatching { voiceAssistantController.stopSpeaking() }
+        }
         super.onCleared()
     }
 }
@@ -707,4 +1004,51 @@ internal fun resolveAssistantStage(
     voiceStatus is MaxAiStatus.Processing || voiceStatus is MaxAiStatus.Executing -> AssistantStage.PROCESSING
     voiceStatus is MaxAiStatus.Error -> AssistantStage.ERROR
     else -> AssistantStage.READY
+}
+
+internal fun deriveSessionTitle(rawPrompt: String): String {
+    val clean = rawPrompt
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .removePrefix("#")
+        .trim()
+    if (clean.length <= 44) return clean.ifEmpty { "Conversation" }
+    val cut = clean.take(44)
+    val lastSpace = cut.lastIndexOf(' ')
+    return if (lastSpace > 20) "${cut.take(lastSpace)}..." else "$cut..."
+}
+
+internal fun stripMarkdownForSpeech(markdown: String): String {
+    if (markdown.isBlank()) return ""
+    return markdown
+        .replace(Regex("```[\\s\\S]*?```"), " Code example. ")
+        .replace(Regex("\\[([^\\]]+)]\\([^)]+\\)"), "$1")
+        .replace(Regex("^\\s{0,3}[#>*\\-+]+\\s*", RegexOption.MULTILINE), "")
+        .replace(Regex("[*_~`]"), "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+}
+
+internal fun buildFollowUpSuggestions(lastAssistantContent: String): List<String> {
+    if (lastAssistantContent.isBlank()) return emptyList()
+    val hasCode = lastAssistantContent.contains("```")
+    val hasTable = lastAssistantContent.contains("\n|")
+    val isLong = lastAssistantContent.length > 450
+
+    return buildList {
+        if (hasCode) {
+            add("Explain line by line")
+            add("Add unit tests")
+        } else if (hasTable) {
+            add("Recommend best option")
+            add("Summarize key takeaways")
+        } else if (isLong) {
+            add("Summarize in 3 bullets")
+            add("Give a concrete example")
+        } else {
+            add("Explain in more detail")
+            add("Turn into action checklist")
+        }
+        add("Rewrite shorter")
+    }.take(3)
 }

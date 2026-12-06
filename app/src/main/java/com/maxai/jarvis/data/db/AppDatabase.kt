@@ -6,6 +6,7 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.maxai.jarvis.data.model.ChatMessageEntity
+import com.maxai.jarvis.data.model.ChatSessionEntity
 import com.maxai.jarvis.data.model.CustomAction
 import com.maxai.jarvis.data.model.Knowledge
 import com.maxai.jarvis.data.model.MemoryEntity
@@ -19,9 +20,10 @@ import com.maxai.jarvis.data.model.User
         CustomAction::class,
         Knowledge::class,
         MemoryEntity::class,
-        ChatMessageEntity::class
+        ChatMessageEntity::class,
+        ChatSessionEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -59,6 +61,57 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "CREATE UNIQUE INDEX IF NOT EXISTS `index_chat_messages_stableKey` ON `chat_messages` (`stableKey`)"
+                )
+            }
+        }
+
+        /**
+         * Non-destructive v6 -> v7 migration adding `chat_sessions` metadata and backfilling any
+         * pre-existing conversation sessions from `chat_messages` without losing history.
+         */
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `chat_sessions` (
+                        `sessionId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `isPinned` INTEGER NOT NULL,
+                        PRIMARY KEY(`sessionId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_chat_sessions_isPinned_updatedAt` ON `chat_sessions` (`isPinned`, `updatedAt`)"
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `chat_sessions` (`sessionId`, `title`, `createdAt`, `updatedAt`, `isPinned`)
+                    SELECT
+                        m.sessionId,
+                        COALESCE(
+                            NULLIF(
+                                TRIM(
+                                    (
+                                        SELECT SUBSTR(m2.content, 1, 60)
+                                        FROM `chat_messages` m2
+                                        WHERE m2.sessionId = m.sessionId AND m2.role = 'user'
+                                        ORDER BY m2.timestamp ASC, m2.id ASC
+                                        LIMIT 1
+                                    )
+                                ),
+                                ''
+                            ),
+                            'Previous Conversation'
+                        ),
+                        MIN(m.timestamp),
+                        MAX(m.timestamp),
+                        0
+                    FROM `chat_messages` m
+                    GROUP BY m.sessionId
+                    """.trimIndent()
                 )
             }
         }

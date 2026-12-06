@@ -37,6 +37,17 @@ class VoiceAssistantController @Inject constructor(
     private val _isSystemEdgeGlowActive = MutableStateFlow(false)
     val isSystemEdgeGlowActive = _isSystemEdgeGlowActive.asStateFlow()
 
+    val isSpeaking: kotlinx.coroutines.flow.StateFlow<Boolean> = speechRepository.isSpeaking
+    val partialRecognitionResult: kotlinx.coroutines.flow.StateFlow<String?> = speechRepository.partialResults
+
+    fun speakText(text: String) {
+        speechRepository.speak(text)
+    }
+
+    fun stopSpeaking() {
+        speechRepository.stopSpeaking()
+    }
+
     private var overlayManager: MaxAiOverlayManager? = null
     private var edgeGlowOverlayManager: EdgeGlowOverlayManager? = null
     private var isEdgeGlowBoundToService = false

@@ -346,6 +346,8 @@ class Step3ChatTest {
 
         `when`(voiceController.status).thenReturn(MutableStateFlow<MaxAiStatus>(MaxAiStatus.Idle))
         `when`(voiceController.isSystemEdgeGlowActive).thenReturn(MutableStateFlow(false))
+        `when`(voiceController.isSpeaking).thenReturn(MutableStateFlow(false))
+        `when`(voiceController.partialRecognitionResult).thenReturn(MutableStateFlow(null))
         `when`(preferenceManager.isWakeWordEnabled).thenReturn(flowOf(false))
         `when`(keyManager.hasValidKey()).thenReturn(true)
 
@@ -499,6 +501,8 @@ class Step3ChatTest {
         val wakeEnabledFlow = MutableStateFlow(true)
         `when`(voiceController.status).thenReturn(MutableStateFlow<MaxAiStatus>(MaxAiStatus.Idle))
         `when`(voiceController.isSystemEdgeGlowActive).thenReturn(MutableStateFlow(false))
+        `when`(voiceController.isSpeaking).thenReturn(MutableStateFlow(false))
+        `when`(voiceController.partialRecognitionResult).thenReturn(MutableStateFlow(null))
         `when`(preferenceManager.isWakeWordEnabled).thenReturn(wakeEnabledFlow)
         doAnswer {
             wakeEnabledFlow.value = false
@@ -600,6 +604,7 @@ class Step3ChatTest {
 
     private class FakeChatDao : ChatDao {
         private val items = MutableStateFlow<List<ChatMessageEntity>>(emptyList())
+        private val sessions = MutableStateFlow<List<com.maxai.jarvis.data.model.ChatSessionEntity>>(emptyList())
 
         fun snapshot(): List<ChatMessageEntity> = items.value
 
@@ -607,7 +612,91 @@ class Step3ChatTest {
             return items.map { list -> list.filter { it.sessionId == sessionId } }
         }
 
-        override suspend fun getLatestSessionId(): String? = items.value.lastOrNull()?.sessionId
+        override fun observeSessionSummaries(): Flow<List<com.maxai.jarvis.data.db.ChatSessionSummary>> {
+            return kotlinx.coroutines.flow.combine(sessions, items) { sessionList, msgList ->
+                sessionList
+                    .sortedWith(
+                        compareByDescending<com.maxai.jarvis.data.model.ChatSessionEntity> { it.isPinned }
+                            .thenByDescending { it.updatedAt }
+                    )
+                    .map { s ->
+                        val msgs = msgList.filter { it.sessionId == s.sessionId }
+                        com.maxai.jarvis.data.db.ChatSessionSummary(
+                            sessionId = s.sessionId,
+                            title = s.title,
+                            createdAt = s.createdAt,
+                            updatedAt = s.updatedAt,
+                            isPinned = s.isPinned,
+                            messageCount = msgs.size,
+                            lastPreview = msgs.maxByOrNull { it.timestamp }?.content?.take(96)
+                        )
+                    }
+            }
+        }
+
+        override fun observeMatchingSessionIds(query: String): Flow<List<String>> {
+            return kotlinx.coroutines.flow.combine(sessions, items) { sessionList, msgList ->
+                val q = query.trim().lowercase()
+                if (q.isEmpty()) {
+                    sessionList.map { it.sessionId }
+                } else {
+                    sessionList.filter { s ->
+                        s.title.lowercase().contains(q) ||
+                            msgList.any { m -> m.sessionId == s.sessionId && m.content.lowercase().contains(q) }
+                    }.map { it.sessionId }
+                }
+            }
+        }
+
+        override suspend fun getLatestSessionId(): String? {
+            val fromSession = sessions.value
+                .sortedWith(
+                    compareByDescending<com.maxai.jarvis.data.model.ChatSessionEntity> { it.isPinned }
+                        .thenByDescending { it.updatedAt }
+                )
+                .firstOrNull()
+                ?.sessionId
+            return fromSession ?: items.value.lastOrNull()?.sessionId
+        }
+
+        override suspend fun getSession(sessionId: String): com.maxai.jarvis.data.model.ChatSessionEntity? {
+            return sessions.value.firstOrNull { it.sessionId == sessionId }
+        }
+
+        override suspend fun upsertSession(session: com.maxai.jarvis.data.model.ChatSessionEntity) {
+            val mutable = sessions.value.toMutableList()
+            val idx = mutable.indexOfFirst { it.sessionId == session.sessionId }
+            if (idx >= 0) mutable[idx] = session else mutable.add(session)
+            sessions.value = mutable
+        }
+
+        override suspend fun insertSessionIfAbsent(session: com.maxai.jarvis.data.model.ChatSessionEntity): Long {
+            val exists = sessions.value.any { it.sessionId == session.sessionId }
+            return if (exists) {
+                -1L
+            } else {
+                sessions.value = sessions.value + session
+                1L
+            }
+        }
+
+        override suspend fun renameSession(sessionId: String, title: String, updatedAt: Long) {
+            sessions.value = sessions.value.map {
+                if (it.sessionId == sessionId) it.copy(title = title, updatedAt = updatedAt) else it
+            }
+        }
+
+        override suspend fun touchSession(sessionId: String, updatedAt: Long) {
+            sessions.value = sessions.value.map {
+                if (it.sessionId == sessionId) it.copy(updatedAt = updatedAt) else it
+            }
+        }
+
+        override suspend fun setSessionPinned(sessionId: String, isPinned: Boolean) {
+            sessions.value = sessions.value.map {
+                if (it.sessionId == sessionId) it.copy(isPinned = isPinned) else it
+            }
+        }
 
         override suspend fun upsertMessage(message: ChatMessageEntity): Long {
             val mutable = items.value.toMutableList()
@@ -631,6 +720,14 @@ class Step3ChatTest {
 
         override suspend fun clearSession(sessionId: String) {
             items.value = items.value.filterNot { it.sessionId == sessionId }
+        }
+
+        override suspend fun deleteSessionRecord(sessionId: String) {
+            sessions.value = sessions.value.filterNot { it.sessionId == sessionId }
+        }
+
+        override suspend fun clearAllSessions() {
+            sessions.value = emptyList()
         }
 
         override suspend fun clearAllMessages() {

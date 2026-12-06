@@ -127,6 +127,7 @@ class Step4CoreTest {
         wiper.wipeAll()
 
         verify(chatDao).clearAllMessages()
+        verify(chatDao).clearAllSessions()
         verify(memoryDao).clearAllMemories()
         verify(knowledgeDao).deleteAllKnowledge()
         verify(noteDao).deleteAllNotes()

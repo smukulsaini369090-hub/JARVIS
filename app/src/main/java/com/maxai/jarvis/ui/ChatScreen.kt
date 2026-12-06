@@ -5,14 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -43,26 +46,39 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -71,25 +87,35 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.PermanentNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -99,6 +125,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -117,8 +150,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.maxai.jarvis.R
 import com.maxai.jarvis.overlay.MaxAiStatus
+import com.maxai.jarvis.ui.components.ChatSessionsDrawerSheetContent
 import com.maxai.jarvis.ui.components.MarkdownRenderer
 import com.maxai.jarvis.ui.components.copyPlainText
+import com.maxai.jarvis.ui.components.formatMessageTime
 import com.maxai.jarvis.ui.graphics.AudioReactiveOrb
 import com.maxai.jarvis.ui.graphics.AuroraEdgeGlow
 import com.maxai.jarvis.ui.theme.MaxPalette
@@ -131,6 +166,7 @@ import com.maxai.jarvis.ui.theme.VisualVibe
 import com.maxai.jarvis.ui.viewmodel.AssistantStage
 import com.maxai.jarvis.ui.viewmodel.ChatMessageItem
 import com.maxai.jarvis.ui.viewmodel.ChatRole
+import com.maxai.jarvis.ui.viewmodel.ChatUiState
 import com.maxai.jarvis.ui.viewmodel.ChatViewModel
 import com.maxai.jarvis.ui.viewmodel.JarvisReadiness
 import com.maxai.jarvis.ui.viewmodel.StarterPrompt
@@ -143,9 +179,18 @@ private enum class PendingMicAction {
     WAKE_WORD
 }
 
+@Immutable
+private data class WorkspaceRenderArgs(
+    val uiState: ChatUiState,
+    val inputText: String,
+    val activeSpokenKey: String?,
+    val isDrawerOpen: Boolean
+)
+
 /**
- * Full MAX AI conversational workspace featuring persistent Room v6 sessions, streaming Markdown
- * responses, stable LazyColumn message identity, live voice status, and a Jarvis readiness sheet.
+ * Full MAX AI conversational workspace featuring Room v7 multi-session history drawer,
+ * streaming GFM Markdown with column-aligned tables/checklists/callouts/syntax highlighting,
+ * per-message actions, live voice transcript preview, hardware shortcuts, and Jarvis readiness.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -159,10 +204,9 @@ fun ChatScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val colors = MaxTheme.colors
-    val reducedMotion = MaxTheme.reducedMotion
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val layoutDirection = LocalLayoutDirection.current
+    val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
 
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -172,8 +216,22 @@ fun ChatScreen(
             onInitialDraftConsumed()
         }
     }
-    var showReadinessSheet by remember { mutableStateOf(false) }
+
+    var showReadinessSheet by rememberSaveable { mutableStateOf(false) }
     var pendingMicAction by remember { mutableStateOf(PendingMicAction.NONE) }
+    var editingUserKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var editDraft by rememberSaveable { mutableStateOf("") }
+    var activeSpokenKey by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val editingUserMessage = remember(uiState.messages, editingUserKey) {
+        editingUserKey?.let { key -> uiState.messages.firstOrNull { it.stableKey == key } }
+    }
+
+    LaunchedEffect(uiState.isSpeaking) {
+        if (!uiState.isSpeaking) {
+            activeSpokenKey = null
+        }
+    }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -200,236 +258,224 @@ fun ChatScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val listState = rememberLazyListState()
-    var autoFollow by remember { mutableStateOf(true) }
+    val modalDrawerState = rememberDrawerState(DrawerValue.Closed)
+    var isDesktopDrawerOpen by rememberSaveable { mutableStateOf(true) }
 
-    val isAtBottom by remember {
-        derivedStateOf {
-            if (listState.layoutInfo.totalItemsCount == 0) {
-                true
-            } else {
-                !listState.canScrollForward
-            }
-        }
-    }
-
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            Triple(
-                listState.isScrollInProgress,
-                listState.lastScrolledBackward,
-                !listState.canScrollForward
-            )
-        }.collect { (scrolling, scrolledBack, reachedBottom) ->
-            if (scrolling && scrolledBack) {
-                autoFollow = false
-            } else if (reachedBottom) {
-                autoFollow = true
-            }
-        }
-    }
-
-    var previousCount by remember { mutableIntStateOf(0) }
-    val lastMessageLength = uiState.messages.lastOrNull()?.content?.length ?: 0
-
-    LaunchedEffect(uiState.messages.size, lastMessageLength, uiState.isGenerating) {
-        val count = uiState.messages.size
-        if (count > 0) {
-            val userAddedMessage = count > previousCount && uiState.messages.lastOrNull()?.role != ChatRole.ERROR
-            if (userAddedMessage) {
-                autoFollow = true
-            }
-            if (autoFollow || userAddedMessage) {
-                // Scroll to the trailing anchor item (at index == count) so tall Markdown stays pinned at bottom.
-                val bottomAnchorIndex = count
-                if (uiState.isGenerating) {
-                    listState.scrollToItem(bottomAnchorIndex)
-                } else {
-                    listState.animateScrollToItem(bottomAnchorIndex)
-                }
-            }
-        } else {
-            autoFollow = true
-        }
-        previousCount = count
-    }
-
-    val inAppAuraStatus = when {
-        uiState.voiceStatus != MaxAiStatus.Idle && !uiState.isSystemEdgeGlowShowing -> uiState.voiceStatus
-        uiState.voiceStatus == MaxAiStatus.Idle && uiState.stage == AssistantStage.STREAMING ->
-            MaxAiStatus.Processing(0.45f)
-        else -> MaxAiStatus.Idle
-    }
-
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) {
+                    when {
+                        event.key == Key.Escape && uiState.isGenerating -> {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.stopGeneration()
+                            true
+                        }
+                        event.isCtrlPressed && event.key == Key.N -> {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.startNewChat()
+                            true
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            }
             .testTag("chat_screen")
     ) {
-        VisualVibe.LiquidBackground()
+        val isWideScreen = maxWidth >= 840.dp
+        val effectiveDrawerOpen = if (isWideScreen) isDesktopDrawerOpen else modalDrawerState.isOpen
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = Color.Transparent,
-            contentWindowInsets = WindowInsets.safeDrawing.only(
-                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
-            ),
-            topBar = {
-                ChatTopBar(
-                    stage = uiState.stage,
-                    readiness = uiState.readiness,
-                    onBack = onBack,
+        BackHandler(enabled = !isWideScreen && modalDrawerState.isOpen) {
+            coroutineScope.launch { modalDrawerState.close() }
+        }
+
+        val drawerContent: @Composable () -> Unit = {
+            ChatSessionsDrawerSheetContent(
+                isPermanent = isWideScreen,
+                sessions = uiState.sessions,
+                activeSessionId = uiState.sessionId,
+                searchQuery = uiState.sessionSearchQuery,
+                onSearchQueryChange = { viewModel.setSessionSearchQuery(it) },
+                onNewChat = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.startNewChat()
+                    if (!isWideScreen) coroutineScope.launch { modalDrawerState.close() }
+                },
+                onSelectSession = { sid ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.switchSession(sid)
+                    if (!isWideScreen) coroutineScope.launch { modalDrawerState.close() }
+                },
+                onTogglePinSession = { sid -> viewModel.togglePinSession(sid) },
+                onRenameSession = { sid, title -> viewModel.renameSession(sid, title) },
+                onDeleteSession = { sid -> viewModel.deleteSession(sid) }
+            )
+        }
+
+        val toggleDrawerAction = remember(isWideScreen) {
+            {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (isWideScreen) {
+                    isDesktopDrawerOpen = !isDesktopDrawerOpen
+                } else {
+                    coroutineScope.launch {
+                        if (modalDrawerState.isOpen) modalDrawerState.close() else modalDrawerState.open()
+                    }
+                }
+                Unit
+            }
+        }
+        val currentToggleDrawerAction by rememberUpdatedState(toggleDrawerAction)
+        val currentOnBack by rememberUpdatedState(onBack)
+        val currentOnOpenCommandLibrary by rememberUpdatedState(onOpenCommandLibrary)
+        val currentOnOpenGeminiSetup by rememberUpdatedState(onOpenGeminiSetup)
+
+        // Preserve LazyListState, scroll offsets, and child Compose slots when switching drawer modes
+        val movableWorkspace = remember {
+            movableContentOf<WorkspaceRenderArgs> { args ->
+                ChatWorkspaceContent(
+                    uiState = args.uiState,
+                    inputText = args.inputText,
+                    onInputTextChange = { inputText = it },
+                    activeSpokenKey = args.activeSpokenKey,
+                    isDrawerOpen = args.isDrawerOpen,
+                    onToggleSpeak = { msg ->
+                        if (args.uiState.isSpeaking && args.activeSpokenKey == msg.stableKey) {
+                            viewModel.stopSpeaking()
+                            activeSpokenKey = null
+                        } else {
+                            activeSpokenKey = msg.stableKey
+                            viewModel.speakMessage(msg.content)
+                        }
+                    },
+                    onBack = { currentOnBack() },
+                    onToggleDrawer = { currentToggleDrawerAction() },
                     onOpenReadiness = {
                         viewModel.refreshReadiness()
                         showReadinessSheet = true
                     },
                     onNewChat = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         viewModel.startNewChat()
-                    }
-                )
-            }
-        ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        top = innerPadding.calculateTopPadding(),
-                        start = innerPadding.calculateStartPadding(layoutDirection),
-                        end = innerPadding.calculateEndPadding(layoutDirection)
-                    )
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    if (uiState.messages.isEmpty()) {
-                        ChatEmptyState(
-                            readiness = uiState.readiness,
-                            starterPrompts = uiState.starterPrompts,
-                            onSelectStarter = { prompt -> viewModel.sendMessage(prompt) },
-                            onOpenGeminiSetup = onOpenGeminiSetup,
-                            onOpenCommandLibrary = onOpenCommandLibrary
-                        )
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                horizontal = MaxSpacing.screenHorizontal,
-                                vertical = MaxSpacing.lg
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
-                        ) {
-                            items(
-                                items = uiState.messages,
-                                key = { it.stableKey },
-                                contentType = { it.role }
-                            ) { item ->
-                                Box(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .widthIn(max = MaxSpacing.readingMaxWidth)
-                                            .fillMaxWidth()
-                                    ) {
-                                        when (item.role) {
-                                            ChatRole.USER -> UserMessageBubble(message = item)
-                                            ChatRole.ASSISTANT -> AssistantMessageBlock(
-                                                message = item,
-                                                stage = uiState.stage
-                                            )
-                                            ChatRole.ERROR -> ChatErrorCard(
-                                                message = item,
-                                                onRetry = { viewModel.retryMessage(item.stableKey) },
-                                                onOpenGeminiSetup = onOpenGeminiSetup
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            item(key = "chat_bottom_anchor", contentType = "anchor") {
-                                Spacer(Modifier.height(1.dp))
-                            }
-                        }
-                    }
-
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = !isAtBottom && uiState.messages.isNotEmpty(),
-                        enter = fadeIn(
-                            animationSpec = MotionSpecs.standardTween(
-                                durationMs = MotionSpecs.FeedbackDurationMs,
-                                reducedMotion = reducedMotion
-                            )
-                        ),
-                        exit = fadeOut(
-                            animationSpec = MotionSpecs.standardTween(
-                                durationMs = MotionSpecs.FeedbackDurationMs,
-                                reducedMotion = reducedMotion
-                            )
-                        ),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = MaxSpacing.lg, bottom = MaxSpacing.sm)
-                    ) {
-                        SmallFloatingActionButton(
-                            onClick = {
-                                autoFollow = true
-                                coroutineScope.launch {
-                                    val anchorIndex = uiState.messages.size
-                                    listState.animateScrollToItem(anchorIndex)
-                                }
-                            },
-                            modifier = Modifier.defaultMinSize(
-                                minWidth = MaxSpacing.touchTargetMin,
-                                minHeight = MaxSpacing.touchTargetMin
-                            ),
-                            shape = CircleShape,
-                            containerColor = colors.surfaceElevated,
-                            contentColor = colors.textPrimary
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = stringResource(R.string.chat_scroll_to_bottom)
-                            )
-                        }
-                    }
-                }
-
-                ChatInputBar(
-                    text = inputText,
-                    onTextChange = { inputText = it },
-                    isGenerating = uiState.isGenerating,
-                    stage = uiState.stage,
-                    onSend = {
-                        val prompt = inputText.trim()
-                        if (prompt.isNotEmpty()) {
-                            inputText = ""
-                            viewModel.sendMessage(prompt)
-                        }
                     },
-                    onStopGeneration = { viewModel.stopGeneration() },
+                    onSendPrompt = { prompt ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.sendMessage(prompt)
+                    },
+                    onStopGeneration = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.stopGeneration()
+                    },
+                    onRetry = { stableKey ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.retryMessage(stableKey)
+                    },
+                    onRegenerate = { stableKey ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.regenerateMessage(stableKey)
+                    },
+                    onRequestEditUserMessage = { msg ->
+                        editingUserKey = msg.stableKey
+                        editDraft = msg.content
+                    },
+                    onDeleteMessage = { stableKey ->
+                        viewModel.deleteMessage(stableKey)
+                    },
+                    onShareText = { body ->
+                        sharePlainText(context, body)
+                    },
                     onMicClick = {
-                        if (uiState.readiness.hasMicrophonePermission) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (args.uiState.readiness.hasMicrophonePermission) {
                             viewModel.toggleVoiceOverlay()
                         } else {
                             pendingMicAction = PendingMicAction.VOICE_OVERLAY
                             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
-                    }
+                    },
+                    onOpenCommandLibrary = { currentOnOpenCommandLibrary() },
+                    onOpenGeminiSetup = { currentOnOpenGeminiSetup() }
                 )
             }
         }
 
-        if (inAppAuraStatus != MaxAiStatus.Idle) {
-            AuroraEdgeGlow(
-                status = inAppAuraStatus,
-                cornerRadius = 12.dp,
-                modifier = Modifier.fillMaxSize()
-            )
+        val workspaceArgs = WorkspaceRenderArgs(
+            uiState = uiState,
+            inputText = inputText,
+            activeSpokenKey = activeSpokenKey,
+            isDrawerOpen = effectiveDrawerOpen
+        )
+
+        if (isWideScreen) {
+            if (isDesktopDrawerOpen) {
+                PermanentNavigationDrawer(
+                    drawerContent = drawerContent
+                ) {
+                    movableWorkspace(workspaceArgs)
+                }
+            } else {
+                movableWorkspace(workspaceArgs)
+            }
+        } else {
+            ModalNavigationDrawer(
+                drawerState = modalDrawerState,
+                drawerContent = drawerContent
+            ) {
+                movableWorkspace(workspaceArgs)
+            }
         }
+    }
+
+    editingUserMessage?.let { target ->
+        AlertDialog(
+            onDismissRequest = { editingUserKey = null },
+            containerColor = colors.surfaceElevated,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            shape = RoundedCornerShape(MaxRadii.card),
+            title = { Text("Edit Message", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(
+                        value = editDraft,
+                        onValueChange = { editDraft = it },
+                        minLines = 2,
+                        maxLines = 6,
+                        label = { Text("Updated prompt") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = colors.borderStrong,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.editAndResendMessage(target.stableKey, editDraft)
+                        editingUserKey = null
+                    },
+                    enabled = editDraft.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent
+                    )
+                ) {
+                    Text("Update & Resend")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingUserKey = null }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            }
+        )
     }
 
     if (showReadinessSheet) {
@@ -478,12 +524,285 @@ fun ChatScreen(
     }
 }
 
+@Composable
+private fun ChatWorkspaceContent(
+    uiState: ChatUiState,
+    inputText: String,
+    onInputTextChange: (String) -> Unit,
+    activeSpokenKey: String?,
+    isDrawerOpen: Boolean,
+    onToggleSpeak: (ChatMessageItem) -> Unit,
+    onBack: () -> Unit,
+    onToggleDrawer: () -> Unit,
+    onOpenReadiness: () -> Unit,
+    onNewChat: () -> Unit,
+    onSendPrompt: (String) -> Unit,
+    onStopGeneration: () -> Unit,
+    onRetry: (String) -> Unit,
+    onRegenerate: (String) -> Unit,
+    onRequestEditUserMessage: (ChatMessageItem) -> Unit,
+    onDeleteMessage: (String) -> Unit,
+    onShareText: (String) -> Unit,
+    onMicClick: () -> Unit,
+    onOpenCommandLibrary: () -> Unit,
+    onOpenGeminiSetup: () -> Unit
+) {
+    val colors = MaxTheme.colors
+    val reducedMotion = MaxTheme.reducedMotion
+    val layoutDirection = LocalLayoutDirection.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val listState = rememberLazyListState()
+    var autoFollow by remember { mutableStateOf(true) }
+
+    LaunchedEffect(uiState.sessionId) {
+        autoFollow = true
+    }
+
+    val isAtBottom by remember {
+        derivedStateOf {
+            if (listState.layoutInfo.totalItemsCount == 0) {
+                true
+            } else {
+                !listState.canScrollForward
+            }
+        }
+    }
+
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.lastScrolledBackward,
+                !listState.canScrollForward
+            )
+        }.collect { (scrolling, scrolledBack, reachedBottom) ->
+            if (scrolling && scrolledBack) {
+                autoFollow = false
+            } else if (reachedBottom) {
+                autoFollow = true
+            }
+        }
+    }
+
+    var previousCount by remember { mutableIntStateOf(0) }
+    val lastMessageLength = uiState.messages.lastOrNull()?.content?.length ?: 0
+
+    LaunchedEffect(uiState.sessionId, uiState.messages.size, lastMessageLength, uiState.isGenerating) {
+        val count = uiState.messages.size
+        if (count > 0) {
+            val userAddedMessage = count > previousCount && uiState.messages.lastOrNull()?.role != ChatRole.ERROR
+            if (userAddedMessage) {
+                autoFollow = true
+            }
+            if (autoFollow || userAddedMessage) {
+                val bottomAnchorIndex = count
+                if (uiState.isGenerating) {
+                    listState.scrollToItem(bottomAnchorIndex)
+                } else {
+                    listState.animateScrollToItem(bottomAnchorIndex)
+                }
+            }
+        } else {
+            autoFollow = true
+        }
+        previousCount = count
+    }
+
+    val inAppAuraStatus = when {
+        uiState.voiceStatus != MaxAiStatus.Idle && !uiState.isSystemEdgeGlowShowing -> uiState.voiceStatus
+        uiState.voiceStatus == MaxAiStatus.Idle && uiState.stage == AssistantStage.STREAMING ->
+            MaxAiStatus.Processing(0.45f)
+        else -> MaxAiStatus.Idle
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        VisualVibe.LiquidBackground()
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets.safeDrawing.only(
+                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+            ),
+            topBar = {
+                ChatTopBar(
+                    stage = uiState.stage,
+                    sessionTitle = uiState.activeSessionTitle,
+                    readiness = uiState.readiness,
+                    isDrawerOpen = isDrawerOpen,
+                    onBack = onBack,
+                    onToggleDrawer = onToggleDrawer,
+                    onOpenReadiness = onOpenReadiness,
+                    onNewChat = onNewChat
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        top = innerPadding.calculateTopPadding(),
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        end = innerPadding.calculateEndPadding(layoutDirection)
+                    )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    if (uiState.messages.isEmpty()) {
+                        ChatEmptyState(
+                            readiness = uiState.readiness,
+                            starterPrompts = uiState.starterPrompts,
+                            onSelectStarter = onSendPrompt,
+                            onOpenGeminiSetup = onOpenGeminiSetup,
+                            onOpenCommandLibrary = onOpenCommandLibrary
+                        )
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                horizontal = MaxSpacing.screenHorizontal,
+                                vertical = MaxSpacing.lg
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
+                        ) {
+                            items(
+                                items = uiState.messages,
+                                key = { it.stableKey },
+                                contentType = { it.role }
+                            ) { item ->
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .widthIn(max = MaxSpacing.readingMaxWidth)
+                                            .fillMaxWidth()
+                                    ) {
+                                        when (item.role) {
+                                            ChatRole.USER -> UserMessageBubble(
+                                                message = item,
+                                                onEdit = { onRequestEditUserMessage(item) },
+                                                onDelete = { onDeleteMessage(item.stableKey) }
+                                            )
+                                            ChatRole.ASSISTANT -> AssistantMessageBlock(
+                                                message = item,
+                                                stage = uiState.stage,
+                                                isCurrentlySpoken = uiState.isSpeaking && activeSpokenKey == item.stableKey,
+                                                onToggleSpeak = { onToggleSpeak(item) },
+                                                onRegenerate = { onRegenerate(item.stableKey) },
+                                                onShare = { onShareText(item.content) }
+                                            )
+                                            ChatRole.ERROR -> ChatErrorCard(
+                                                message = item,
+                                                onRetry = { onRetry(item.stableKey) },
+                                                onOpenGeminiSetup = onOpenGeminiSetup
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "chat_bottom_anchor", contentType = "anchor") {
+                                Spacer(Modifier.height(1.dp))
+                            }
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !isAtBottom && uiState.messages.isNotEmpty(),
+                        enter = fadeIn(
+                            animationSpec = MotionSpecs.standardTween(
+                                durationMs = MotionSpecs.FeedbackDurationMs,
+                                reducedMotion = reducedMotion
+                            )
+                        ),
+                        exit = fadeOut(
+                            animationSpec = MotionSpecs.standardTween(
+                                durationMs = MotionSpecs.FeedbackDurationMs,
+                                reducedMotion = reducedMotion
+                            )
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = MaxSpacing.lg, bottom = MaxSpacing.sm)
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                autoFollow = true
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem(uiState.messages.size)
+                                }
+                            },
+                            modifier = Modifier.defaultMinSize(
+                                minWidth = MaxSpacing.touchTargetMin,
+                                minHeight = MaxSpacing.touchTargetMin
+                            ),
+                            shape = CircleShape,
+                            containerColor = colors.surfaceElevated,
+                            contentColor = colors.textPrimary
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.chat_scroll_to_bottom)
+                            )
+                        }
+                    }
+                }
+
+                if (uiState.followUpPrompts.isNotEmpty() && !uiState.isGenerating) {
+                    FollowUpPromptStrip(
+                        prompts = uiState.followUpPrompts,
+                        onSelectPrompt = onSendPrompt
+                    )
+                }
+
+                val livePartial = uiState.livePartialTranscript
+                if (uiState.stage == AssistantStage.LISTENING && !livePartial.isNullOrBlank()) {
+                    LiveTranscriptCaption(transcript = livePartial)
+                }
+
+                ChatInputBar(
+                    text = inputText,
+                    onTextChange = onInputTextChange,
+                    isGenerating = uiState.isGenerating,
+                    stage = uiState.stage,
+                    onSend = {
+                        val prompt = inputText.trim()
+                        if (prompt.isNotEmpty()) {
+                            onInputTextChange("")
+                            onSendPrompt(prompt)
+                        }
+                    },
+                    onStopGeneration = onStopGeneration,
+                    onMicClick = onMicClick
+                )
+            }
+        }
+
+        if (inAppAuraStatus != MaxAiStatus.Idle) {
+            AuroraEdgeGlow(
+                status = inAppAuraStatus,
+                cornerRadius = 12.dp,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatTopBar(
     stage: AssistantStage,
+    sessionTitle: String,
     readiness: JarvisReadiness,
+    isDrawerOpen: Boolean,
     onBack: () -> Unit,
+    onToggleDrawer: () -> Unit,
     onOpenReadiness: () -> Unit,
     onNewChat: () -> Unit
 ) {
@@ -503,8 +822,9 @@ private fun ChatTopBar(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = stringResource(R.string.chat_brand_title),
-                    style = MaterialTheme.typography.titleLarge,
+                    text = sessionTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -519,10 +839,11 @@ private fun ChatTopBar(
                         color = stageColor
                     ) {}
                     Text(
-                        text = stage.label,
+                        text = "${stringResource(R.string.chat_brand_title)} • ${stage.label}",
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.textSecondary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -537,12 +858,25 @@ private fun ChatTopBar(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to settings",
+                    contentDescription = "Navigate back",
                     tint = colors.textPrimary
                 )
             }
         },
         actions = {
+            IconButton(
+                onClick = onToggleDrawer,
+                modifier = Modifier.defaultMinSize(
+                    minWidth = MaxSpacing.touchTargetMin,
+                    minHeight = MaxSpacing.touchTargetMin
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Forum,
+                    contentDescription = if (isDrawerOpen) "Close conversation drawer" else "Open conversation drawer",
+                    tint = colors.textPrimary
+                )
+            }
             IconButton(
                 onClick = onOpenReadiness,
                 modifier = Modifier.defaultMinSize(
@@ -582,6 +916,88 @@ private fun ChatTopBar(
             titleContentColor = colors.textPrimary
         )
     )
+}
+
+@Composable
+private fun FollowUpPromptStrip(
+    prompts: List<String>,
+    onSelectPrompt: (String) -> Unit
+) {
+    val colors = MaxTheme.colors
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = MaxSpacing.readingMaxWidth)
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xs),
+            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+        ) {
+            prompts.forEach { label ->
+                SuggestionChip(
+                    onClick = { onSelectPrompt(label) },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = colors.accentText,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = { Text(label, maxLines = 1) },
+                    shape = RoundedCornerShape(MaxRadii.pill),
+                    colors = SuggestionChipDefaults.suggestionChipColors(
+                        containerColor = colors.surfaceRaised,
+                        labelColor = colors.textPrimary
+                    ),
+                    border = BorderStroke(1.dp, colors.borderHairline)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveTranscriptCaption(transcript: String) {
+    val colors = MaxTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xs),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .widthIn(max = MaxSpacing.readingMaxWidth)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(MaxRadii.control),
+            color = colors.accentSubtle,
+            border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.4f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = MaxSpacing.md, vertical = MaxSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = null,
+                    tint = colors.onAccentSubtle,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = transcript,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onAccentSubtle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -698,11 +1114,20 @@ private fun ChatEmptyState(
 }
 
 @Composable
-private fun UserMessageBubble(message: ChatMessageItem) {
+private fun UserMessageBubble(
+    message: ChatMessageItem,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
     val colors = MaxTheme.colors
-    Box(
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.CenterEnd
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Surface(
             modifier = Modifier.widthIn(max = 520.dp),
@@ -715,15 +1140,71 @@ private fun UserMessageBubble(message: ChatMessageItem) {
             color = colors.accentSubtle,
             border = BorderStroke(1.dp, colors.borderHairline)
         ) {
-            Text(
-                text = message.content,
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.onAccentSubtle,
-                modifier = Modifier.padding(
-                    horizontal = MaxSpacing.lg,
-                    vertical = MaxSpacing.md
+            SelectionContainer {
+                Text(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.onAccentSubtle,
+                    modifier = Modifier.padding(
+                        horizontal = MaxSpacing.lg,
+                        vertical = MaxSpacing.md
+                    )
                 )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End
+        ) {
+            Text(
+                text = formatMessageTime(message.timestamp),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textMuted
             )
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "User message options",
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Copy") },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            copyPlainText(context, label = "User Prompt", text = message.content)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Edit & Resend") },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onEdit()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete", color = colors.dangerText) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.dangerText) },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        }
+                    )
+                }
+            }
         }
     }
 }
@@ -731,7 +1212,11 @@ private fun UserMessageBubble(message: ChatMessageItem) {
 @Composable
 private fun AssistantMessageBlock(
     message: ChatMessageItem,
-    stage: AssistantStage
+    stage: AssistantStage,
+    isCurrentlySpoken: Boolean,
+    onToggleSpeak: () -> Unit,
+    onRegenerate: () -> Unit,
+    onShare: () -> Unit
 ) {
     val colors = MaxTheme.colors
     val context = LocalContext.current
@@ -768,9 +1253,15 @@ private fun AssistantMessageBlock(
                     style = MaxTypographyExtras.CodeLanguageLabel,
                     color = colors.textMuted,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             }
+            Text(
+                text = formatMessageTime(message.timestamp),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textMuted
+            )
         }
 
         if (message.isStreaming && message.content.isEmpty()) {
@@ -794,8 +1285,11 @@ private fun AssistantMessageBlock(
 
         if (!message.isStreaming && message.content.isNotBlank()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
                     onClick = {
@@ -820,6 +1314,46 @@ private fun AssistantMessageBlock(
                         text = if (copied) "Copied" else "Copy",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (copied) colors.success else colors.textMuted
+                    )
+                }
+
+                IconButton(
+                    onClick = onToggleSpeak,
+                    modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                ) {
+                    Icon(
+                        imageVector = if (isCurrentlySpoken) {
+                            Icons.Rounded.StopCircle
+                        } else {
+                            Icons.AutoMirrored.Rounded.VolumeUp
+                        },
+                        contentDescription = if (isCurrentlySpoken) "Stop reading response" else "Read response aloud",
+                        modifier = Modifier.size(18.dp),
+                        tint = if (isCurrentlySpoken) colors.accentText else colors.textMuted
+                    )
+                }
+
+                IconButton(
+                    onClick = onRegenerate,
+                    modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Regenerate response",
+                        modifier = Modifier.size(18.dp),
+                        tint = colors.textMuted
+                    )
+                }
+
+                IconButton(
+                    onClick = onShare,
+                    modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Share response",
+                        modifier = Modifier.size(18.dp),
+                        tint = colors.textMuted
                     )
                 }
             }
@@ -973,9 +1507,14 @@ private fun ChatInputBar(
                             .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
                         contentAlignment = Alignment.CenterStart
                     ) {
+                        val hintText = if (isListening) {
+                            "Listening via JARVIS"
+                        } else {
+                            stringResource(R.string.chat_input_placeholder)
+                        }
                         if (text.isEmpty()) {
                             Text(
-                                text = if (isListening) "Listening via JARVIS" else stringResource(R.string.chat_input_placeholder),
+                                text = hintText,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = colors.textMuted,
                                 maxLines = 1,
@@ -985,7 +1524,31 @@ private fun ChatInputBar(
                         BasicTextField(
                             value = text,
                             onValueChange = onTextChange,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics {
+                                    contentDescription = "Message MAX AI"
+                                }
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        when {
+                                            event.key == Key.Escape && isGenerating -> {
+                                                onStopGeneration()
+                                                true
+                                            }
+                                            (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
+                                                (!event.isShiftPressed || event.isCtrlPressed) &&
+                                                !isGenerating &&
+                                                text.isNotBlank() -> {
+                                                onSend()
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    } else {
+                                        false
+                                    }
+                                },
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
                             cursorBrush = SolidColor(MaxPalette.AuroraCyan),
                             maxLines = 5,
@@ -1199,7 +1762,7 @@ private fun ReadinessRow(
                 Text(
                     text = statusLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isReady) colors.success else colors.warning
+                    color = if (isReady) colors.success else colors.warningText
                 )
             }
             Text(
@@ -1216,4 +1779,14 @@ private fun openAppPermissionSettings(context: Context) {
         data = Uri.fromParts("package", context.packageName, null)
     }
     runCatching { context.startActivity(intent) }
+}
+
+private fun sharePlainText(context: Context, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, "Share response"))
+    }
 }

@@ -49,6 +49,7 @@ class LocalDataWiper @Inject constructor(
 
         withContext(Dispatchers.IO) {
             runCatching { chatDao.clearAllMessages() }.onFailure { Timber.w(it, "clearAllMessages failed") }
+            runCatching { chatDao.clearAllSessions() }.onFailure { Timber.w(it, "clearAllSessions failed") }
             runCatching { memoryDao.clearAllMemories() }.onFailure { Timber.w(it, "clearAllMemories failed") }
             runCatching { knowledgeDao.deleteAllKnowledge() }.onFailure { Timber.w(it, "deleteAllKnowledge failed") }
             runCatching { noteDao.deleteAllNotes() }.onFailure { Timber.w(it, "deleteAllNotes failed") }

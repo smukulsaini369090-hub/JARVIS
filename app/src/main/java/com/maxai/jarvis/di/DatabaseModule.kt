@@ -34,7 +34,7 @@ object DatabaseModule {
             "maxai_secure_db",
         )
         .openHelperFactory(factory)
-        .addMigrations(AppDatabase.MIGRATION_5_6)
+        .addMigrations(AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
         .fallbackToDestructiveMigration(dropAllTables = true)
         .build()
     }
