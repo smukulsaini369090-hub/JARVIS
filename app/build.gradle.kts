@@ -14,8 +14,18 @@ android {
         applicationId = "com.maxai.assistant"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        val releaseVersionName = (project.findProperty("RELEASE_VERSION_NAME") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val derivedVersionCode = releaseVersionName?.let { ver ->
+            val parts = ver.removePrefix("v").removePrefix("V").split("-")[0].split(".")
+            val maj = parts.getOrNull(0)?.toIntOrNull() ?: 1
+            val min = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            val pat = parts.getOrNull(2)?.toIntOrNull() ?: 0
+            (maj * 10000 + min * 100 + pat).coerceAtLeast(2)
+        }
+        val releaseVersionCode = (project.findProperty("RELEASE_VERSION_CODE") as? String)?.toIntOrNull()
+            ?: derivedVersionCode
+        versionCode = releaseVersionCode ?: 1
+        versionName = releaseVersionName ?: "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

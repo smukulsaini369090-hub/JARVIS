@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -128,6 +129,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import coil.compose.AsyncImage
 import com.maxai.jarvis.BuildConfig
+import com.maxai.jarvis.ui.components.AppUpdateDialog
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
@@ -135,6 +137,7 @@ import com.maxai.jarvis.ui.theme.MaxTypographyExtras
 import com.maxai.jarvis.ui.theme.MotionSpecs
 import com.maxai.jarvis.ui.theme.VisualVibe
 import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.ui.viewmodel.SettingsUpdateState
 import com.maxai.jarvis.ui.viewmodel.SettingsViewModel
 import com.maxai.jarvis.util.ActivityUtils
 import com.maxai.jarvis.util.BiometricAuthManager
@@ -340,6 +343,21 @@ fun SettingsListPane(
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showCompatibilityDetails by remember { mutableStateOf(false) }
+    val updateState by settingsViewModel.updateState.collectAsState()
+
+    androidx.compose.runtime.LaunchedEffect(updateState) {
+        when (val st = updateState) {
+            is SettingsUpdateState.UpToDate -> {
+                snackbarHostState.showSnackbar("You are on the latest version (v${st.currentVersion}).")
+                settingsViewModel.acknowledgeUpdateNotice()
+            }
+            is SettingsUpdateState.Error -> {
+                snackbarHostState.showSnackbar("Update check failed: ${st.message}")
+                settingsViewModel.acknowledgeUpdateNotice()
+            }
+            else -> Unit
+        }
+    }
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -767,17 +785,19 @@ fun SettingsListPane(
                     )
                 }
 
-                item(key = "app_version_card", contentType = "info") {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = MaxSpacing.sm),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "MAX AI Assistant v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-                            style = MaxTypographyExtras.TabularMetric,
-                            color = colors.textMuted
-                        )
+                item(key = "app_version_card", contentType = "feature") {
+                    val updateSubtitle = when (val st = updateState) {
+                        SettingsUpdateState.Checking -> "Checking GitHub releases..."
+                        is SettingsUpdateState.Available -> "Update ${st.release.tagName} available — tap to download"
+                        else -> "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) — tap to check for updates"
                     }
+                    CommandLibraryCard(
+                        title = "App Updates",
+                        subtitle = updateSubtitle,
+                        icon = Icons.Rounded.SystemUpdateAlt,
+                        isSelected = updateState is SettingsUpdateState.Available,
+                        onClick = { settingsViewModel.checkForUpdatesManually() }
+                    )
                 }
 
                 item(key = "actions", contentType = "action") {
@@ -827,6 +847,17 @@ fun SettingsListPane(
 
     if (showCompatibilityDetails) {
         CompatibilityDetailsDialog(onDismiss = { showCompatibilityDetails = false })
+    }
+
+    val manualUpdate = (updateState as? SettingsUpdateState.Available)?.release
+    val updateRepo = settingsViewModel.updateRepository
+    if (manualUpdate != null && updateRepo != null) {
+        AppUpdateDialog(
+            release = manualUpdate,
+            updateRepository = updateRepo,
+            onDismiss = { settingsViewModel.dismissManualUpdateDialog() },
+            onSkipVersion = { tag -> settingsViewModel.skipUpdateTag(tag) }
+        )
     }
 
     if (showDeleteDialog) {

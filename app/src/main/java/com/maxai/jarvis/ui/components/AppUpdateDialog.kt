@@ -1,0 +1,515 @@
+package com.maxai.jarvis.ui.components
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.maxai.jarvis.BuildConfig
+import com.maxai.jarvis.data.remote.ApkDownloadState
+import com.maxai.jarvis.data.remote.AppReleaseInfo
+import com.maxai.jarvis.data.remote.AppUpdateRepository
+import com.maxai.jarvis.data.remote.InstallLaunchResult
+import com.maxai.jarvis.ui.theme.MaxRadii
+import com.maxai.jarvis.ui.theme.MaxSpacing
+import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.MaxTypographyExtras
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AppUpdateDialog(
+    release: AppReleaseInfo,
+    updateRepository: AppUpdateRepository,
+    onDismiss: () -> Unit,
+    onSkipVersion: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val colors = MaxTheme.colors
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val downloadState by updateRepository.downloadState.collectAsState()
+
+    var pendingUnknownSourceIntent by remember { mutableStateOf<Intent?>(null) }
+    var installError by remember { mutableStateOf<String?>(null) }
+    var canInstallNow by remember { mutableStateOf(updateRepository.canInstallPackages()) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canInstallNow = updateRepository.canInstallPackages()
+                if (canInstallNow) {
+                    pendingUnknownSourceIntent = null
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val isTransferBusy = downloadState is ApkDownloadState.Downloading || downloadState is ApkDownloadState.Verifying
+
+    fun openReleaseInBrowser() {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    fun triggerInstall(apkFile: java.io.File) {
+        installError = null
+        when (val result = updateRepository.launchApkInstaller(apkFile)) {
+            is InstallLaunchResult.Launched -> Unit
+            is InstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                pendingUnknownSourceIntent = result.settingsIntent
+            }
+            is InstallLaunchResult.Failed -> {
+                installError = result.message
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!isTransferBusy) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !isTransferBusy,
+            dismissOnClickOutside = !isTransferBusy
+        )
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 460.dp)
+                .testTag("app_update_dialog"),
+            shape = RoundedCornerShape(MaxRadii.card),
+            color = colors.surfaceElevated,
+            border = BorderStroke(1.dp, colors.borderStrong)
+        ) {
+            Column(
+                modifier = Modifier.padding(MaxSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier.size(44.dp),
+                        shape = RoundedCornerShape(MaxRadii.control),
+                        color = colors.accentSubtle,
+                        border = BorderStroke(1.dp, colors.accentText.copy(alpha = 0.35f))
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdateAlt,
+                                contentDescription = null,
+                                tint = colors.accentText,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(MaxSpacing.md))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "New Update Available",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text(
+                            text = release.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = { openReleaseInBrowser() },
+                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open release on GitHub",
+                            tint = colors.textSecondary
+                        )
+                    }
+                }
+
+                // Version & Verification Badges
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(MaxRadii.pill),
+                        color = colors.accentSubtle
+                    ) {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} -> ${release.tagName}",
+                            style = MaxTypographyExtras.TabularMetric,
+                            color = colors.onAccentSubtle,
+                            modifier = Modifier.padding(horizontal = MaxSpacing.md, vertical = MaxSpacing.xs)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(MaxRadii.pill),
+                        color = colors.surfaceRaised,
+                        border = BorderStroke(1.dp, colors.borderHairline)
+                    ) {
+                        Text(
+                            text = AppUpdateRepository.formatBytesMb(release.apkSizeBytes),
+                            style = MaxTypographyExtras.TabularMetric,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(horizontal = MaxSpacing.md, vertical = MaxSpacing.xs)
+                        )
+                    }
+                    if (!release.expectedSha256.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(MaxRadii.pill),
+                            color = colors.successContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = MaxSpacing.md, vertical = MaxSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = colors.onSuccessContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "SHA-256 Verified",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSuccessContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Release Notes / What's Fixed
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp, max = 250.dp),
+                    shape = RoundedCornerShape(MaxRadii.control),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.borderHairline)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(MaxSpacing.md)
+                    ) {
+                        MarkdownRenderer(markdown = release.releaseNotes)
+                    }
+                }
+
+                // Progress / Permission / Verification Status
+                when (val state = downloadState) {
+                    is ApkDownloadState.Downloading -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { state.progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp),
+                                color = colors.accent,
+                                trackColor = colors.surfaceRaised
+                            )
+                            val pct = (state.progress * 100).toInt()
+                            val downloadedStr = AppUpdateRepository.formatBytesMb(state.bytesRead)
+                            val totalStr = AppUpdateRepository.formatBytesMb(state.totalBytes)
+                            Text(
+                                text = "Downloading package: $downloadedStr / $totalStr ($pct%)",
+                                style = MaxTypographyExtras.TabularMetric,
+                                color = colors.textSecondary
+                            )
+                        }
+                    }
+                    is ApkDownloadState.Verifying -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                        ) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp),
+                                color = colors.success,
+                                trackColor = colors.surfaceRaised
+                            )
+                            Text(
+                                text = "Verifying SHA-256 checksum...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.success
+                            )
+                        }
+                    }
+                    is ApkDownloadState.ReadyToInstall -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(MaxRadii.control),
+                            color = colors.successContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(MaxSpacing.md),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = colors.onSuccessContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (canInstallNow) {
+                                        "Update verified and ready to install."
+                                    } else {
+                                        "Verified. Allow 'Install unknown apps' to apply this update."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSuccessContainer
+                                )
+                            }
+                        }
+                    }
+                    is ApkDownloadState.Error -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(MaxRadii.control),
+                            color = colors.dangerContainer
+                        ) {
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onDangerContainer,
+                                modifier = Modifier.padding(MaxSpacing.md)
+                            )
+                        }
+                    }
+                    ApkDownloadState.Idle -> Unit
+                }
+
+                if (installError != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(MaxRadii.control),
+                        color = colors.dangerContainer
+                    ) {
+                        Text(
+                            text = installError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onDangerContainer,
+                            modifier = Modifier.padding(MaxSpacing.md)
+                        )
+                    }
+                }
+
+                if (pendingUnknownSourceIntent != null && !canInstallNow) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(MaxRadii.control),
+                        color = colors.warningContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(MaxSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Security,
+                                contentDescription = null,
+                                tint = colors.onWarningContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Android requires enabling 'Allow from this source' once for direct updates.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onWarningContainer
+                            )
+                        }
+                    }
+                }
+
+                // Primary & Secondary Buttons
+                when (val state = downloadState) {
+                    is ApkDownloadState.Downloading, is ApkDownloadState.Verifying -> {
+                        OutlinedButton(
+                            onClick = { updateRepository.cancelDownload() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                            shape = RoundedCornerShape(MaxRadii.control),
+                            border = BorderStroke(1.dp, colors.borderStrong)
+                        ) {
+                            Text("Cancel Download", color = colors.textPrimary)
+                        }
+                    }
+                    is ApkDownloadState.ReadyToInstall -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                            val needsPermIntent = pendingUnknownSourceIntent
+                            if (needsPermIntent != null && !canInstallNow) {
+                                Button(
+                                    onClick = {
+                                        runCatching { context.startActivity(needsPermIntent) }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                    shape = RoundedCornerShape(MaxRadii.control),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.accent,
+                                        contentColor = colors.onAccent
+                                    )
+                                ) {
+                                    Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(MaxSpacing.sm))
+                                    Text("Allow Install Permission")
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        triggerInstall(state.apkFile)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                    shape = RoundedCornerShape(MaxRadii.control),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.accent,
+                                        contentColor = colors.onAccent
+                                    )
+                                ) {
+                                    Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(MaxSpacing.sm))
+                                    Text("Install Now")
+                                }
+                            }
+                            TextButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                            ) {
+                                Text("Later", color = colors.textSecondary)
+                            }
+                        }
+                    }
+                    else -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)) {
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    scope.launch {
+                                        val downloaded = updateRepository.downloadUpdate(release)
+                                        if (downloaded is ApkDownloadState.ReadyToInstall) {
+                                            triggerInstall(downloaded.apkFile)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                                shape = RoundedCornerShape(MaxRadii.control),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.accent,
+                                    contentColor = colors.onAccent
+                                )
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(MaxSpacing.sm))
+                                Text(if (state is ApkDownloadState.Error) "Retry Download" else "Download & Install")
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                TextButton(
+                                    onClick = { onSkipVersion(release.tagName) },
+                                    modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                                ) {
+                                    Text("Skip ${release.tagName}", color = colors.textMuted)
+                                }
+                                TextButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                                ) {
+                                    Text("Later", color = colors.textSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

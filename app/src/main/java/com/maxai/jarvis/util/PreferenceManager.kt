@@ -36,6 +36,9 @@ class PreferenceManager @Inject constructor(
         private val IS_DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("is_dynamic_color_enabled")
         private val THEME_MODE = stringPreferencesKey("theme_mode")
         private val PROMPT_VERSION = stringPreferencesKey("prompt_version")
+        private val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
+        private val LAST_RELEASE_ETAG = stringPreferencesKey("last_release_etag")
+        private val CACHED_RELEASE_JSON = stringPreferencesKey("cached_latest_release_json")
         
         // Keys for EncryptedSharedPreferences
         private const val KEY_USER_NAME = "secure_user_name"
@@ -86,6 +89,36 @@ class PreferenceManager @Inject constructor(
     suspend fun setPromptVersion(versionName: String) {
         context.dataStore.edit { preferences ->
             preferences[PROMPT_VERSION] = versionName
+        }
+    }
+
+    val skippedUpdateTag: Flow<String?> = context.dataStore.data
+        .map { preferences -> preferences[SKIPPED_UPDATE_TAG] }
+
+    suspend fun setSkippedUpdateTag(tag: String?) {
+        context.dataStore.edit { preferences ->
+            if (tag.isNullOrBlank()) {
+                preferences.remove(SKIPPED_UPDATE_TAG)
+            } else {
+                preferences[SKIPPED_UPDATE_TAG] = tag
+            }
+        }
+    }
+
+    suspend fun getLastReleaseEtag(): String? {
+        return context.dataStore.data.first()[LAST_RELEASE_ETAG]
+    }
+
+    suspend fun getCachedReleaseJson(): String? {
+        return context.dataStore.data.first()[CACHED_RELEASE_JSON]
+    }
+
+    suspend fun saveReleaseCache(etag: String?, releaseJson: String) {
+        context.dataStore.edit { preferences ->
+            if (!etag.isNullOrBlank()) {
+                preferences[LAST_RELEASE_ETAG] = etag
+            }
+            preferences[CACHED_RELEASE_JSON] = releaseJson
         }
     }
 

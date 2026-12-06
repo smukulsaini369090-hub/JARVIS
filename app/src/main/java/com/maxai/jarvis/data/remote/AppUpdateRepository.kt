@@ -1,0 +1,538 @@
+package com.maxai.jarvis.data.remote
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.annotation.VisibleForTesting
+import androidx.core.content.FileProvider
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.maxai.jarvis.BuildConfig
+import com.maxai.jarvis.util.PreferenceManager
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import timber.log.Timber
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+data class AppReleaseInfo(
+    val tagName: String,
+    val title: String,
+    val releaseNotes: String,
+    val publishedAt: String,
+    val htmlUrl: String,
+    val apkAssetName: String,
+    val apkDownloadUrl: String,
+    val apkSizeBytes: Long,
+    val expectedSha256: String?
+)
+
+sealed interface UpdateCheckResult {
+    data class Available(val release: AppReleaseInfo) : UpdateCheckResult
+    data class UpToDate(val currentVersion: String) : UpdateCheckResult
+    data class Skipped(val release: AppReleaseInfo) : UpdateCheckResult
+    data class Failed(val message: String) : UpdateCheckResult
+}
+
+sealed interface ApkDownloadState {
+    data object Idle : ApkDownloadState
+    data class Downloading(
+        val bytesRead: Long,
+        val totalBytes: Long,
+        val progress: Float
+    ) : ApkDownloadState
+    data class Verifying(val apkFile: File) : ApkDownloadState
+    data class ReadyToInstall(val apkFile: File, val tagName: String) : ApkDownloadState
+    data class Error(val message: String) : ApkDownloadState
+}
+
+sealed interface InstallLaunchResult {
+    data object Launched : InstallLaunchResult
+    data class NeedsUnknownSourcesPermission(val settingsIntent: Intent) : InstallLaunchResult
+    data class Failed(val message: String) : InstallLaunchResult
+}
+
+/**
+ * Institutional-grade GitHub Releases auto-updater:
+ * - Conditional ETag (`If-None-Match`) polling against GitHub `/releases/latest` (zero quota on 304)
+ * - SemVer normalization (`v1.0.0` == `1.0`) preventing false loops
+ * - Variant-aware asset matching (`debug` vs `release` APK) + strict HTTPS domain allowlist
+ * - Streaming download directly to `cacheDir/updates` with live progress & SHA-256 verification
+ * - FileProvider + `REQUEST_INSTALL_PACKAGES` native installer launch
+ */
+@Singleton
+class AppUpdateRepository private constructor(
+    private val context: Context,
+    private val preferenceManager: PreferenceManager,
+    private val httpClient: OkHttpClient,
+    private val downloadClient: OkHttpClient,
+    private val latestReleaseApiUrl: String,
+    private val installedVersionName: String,
+    private val isDebugBuild: Boolean
+) {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        preferenceManager: PreferenceManager
+    ) : this(
+        context = context,
+        preferenceManager = preferenceManager,
+        httpClient = defaultClient(readTimeoutSec = 15L),
+        downloadClient = defaultClient(readTimeoutSec = 60L),
+        latestReleaseApiUrl = DEFAULT_LATEST_RELEASE_URL,
+        installedVersionName = BuildConfig.VERSION_NAME,
+        isDebugBuild = BuildConfig.DEBUG
+    )
+
+    @VisibleForTesting
+    internal constructor(
+        context: Context,
+        preferenceManager: PreferenceManager,
+        client: OkHttpClient,
+        latestReleaseApiUrl: String = DEFAULT_LATEST_RELEASE_URL,
+        installedVersionName: String = "1.0",
+        isDebugBuild: Boolean = false
+    ) : this(
+        context = context,
+        preferenceManager = preferenceManager,
+        httpClient = client,
+        downloadClient = client,
+        latestReleaseApiUrl = latestReleaseApiUrl,
+        installedVersionName = installedVersionName,
+        isDebugBuild = isDebugBuild
+    )
+
+    private val _downloadState = MutableStateFlow<ApkDownloadState>(ApkDownloadState.Idle)
+    val downloadState: StateFlow<ApkDownloadState> = _downloadState.asStateFlow()
+
+    @Volatile
+    private var activeCall: Call? = null
+    @Volatile
+    private var activeJob: Job? = null
+
+    suspend fun checkForUpdates(forceManual: Boolean = false): UpdateCheckResult = withContext(Dispatchers.IO) {
+        try {
+            val cachedEtag = preferenceManager.getLastReleaseEtag()
+            val payload = fetchLatestReleaseJson(cachedEtag)
+                ?: return@withContext UpdateCheckResult.Failed("No release metadata available.")
+
+            val release = parseReleaseJson(payload, isDebugBuild)
+                ?: return@withContext UpdateCheckResult.UpToDate(installedVersionName)
+
+            if (compareVersions(release.tagName, installedVersionName) <= 0) {
+                return@withContext UpdateCheckResult.UpToDate(installedVersionName)
+            }
+
+            if (!forceManual) {
+                val skippedTag = runCatching { preferenceManager.skippedUpdateTag.first() }.getOrNull()
+                if (!skippedTag.isNullOrBlank() && skippedTag.equals(release.tagName, ignoreCase = true)) {
+                    return@withContext UpdateCheckResult.Skipped(release)
+                }
+            }
+
+            UpdateCheckResult.Available(release)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            Timber.w("Update check skipped/failed: ${e.message}")
+            UpdateCheckResult.Failed(e.message ?: "Unable to check for updates right now.")
+        }
+    }
+
+    suspend fun skipVersion(tagName: String) {
+        runCatching { preferenceManager.setSkippedUpdateTag(tagName) }
+    }
+
+    suspend fun clearSkippedVersion() {
+        runCatching { preferenceManager.setSkippedUpdateTag(null) }
+    }
+
+    suspend fun downloadUpdate(release: AppReleaseInfo): ApkDownloadState = withContext(Dispatchers.IO) {
+        if (!isTrustedGitHubUrl(release.apkDownloadUrl)) {
+            val err = ApkDownloadState.Error("Untrusted download URL blocked for security.")
+            _downloadState.value = err
+            return@withContext err
+        }
+
+        activeJob = currentCoroutineContext()[Job]
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        pruneOldDownloads(updatesDir)
+
+        val safeName = release.apkAssetName.replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+        val targetFile = File(updatesDir, safeName)
+        val tempFile = File(updatesDir, "$safeName.part")
+
+        if (targetFile.exists() && !release.expectedSha256.isNullOrBlank()) {
+            val existingHash = runCatching { computeFileSha256(targetFile) }.getOrNull()
+            if (existingHash.equals(release.expectedSha256, ignoreCase = true)) {
+                val ready = ApkDownloadState.ReadyToInstall(targetFile, release.tagName)
+                _downloadState.value = ready
+                return@withContext ready
+            }
+        }
+
+        _downloadState.value = ApkDownloadState.Downloading(0L, release.apkSizeBytes, 0f)
+        tempFile.delete()
+
+        try {
+            val request = Request.Builder()
+                .url(release.apkDownloadUrl)
+                .header("Accept", "application/octet-stream")
+                .get()
+                .build()
+
+            val call = downloadClient.newCall(request)
+            activeCall = call
+
+            call.awaitResponse().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("HTTP ${response.code} downloading update")
+                }
+                val body = response.body
+                val total = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
+                val digest = MessageDigest.getInstance("SHA-256")
+                var downloaded = 0L
+                var lastProgressEmitMs = 0L
+
+                body.byteStream().use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            downloaded += read
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastProgressEmitMs >= 120L || (total > 0 && downloaded >= total)) {
+                                lastProgressEmitMs = now
+                                val progress = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                _downloadState.value = ApkDownloadState.Downloading(downloaded, total, progress)
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                _downloadState.value = ApkDownloadState.Verifying(tempFile)
+                val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                val expected = release.expectedSha256
+                if (!expected.isNullOrBlank() && !actualSha256.equals(expected, ignoreCase = true)) {
+                    tempFile.delete()
+                    val err = ApkDownloadState.Error("Security checksum verification failed. Please retry download.")
+                    _downloadState.value = err
+                    return@withContext err
+                }
+            }
+
+            if (targetFile.exists()) targetFile.delete()
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+
+            val ready = ApkDownloadState.ReadyToInstall(targetFile, release.tagName)
+            _downloadState.value = ready
+            ready
+        } catch (c: CancellationException) {
+            tempFile.delete()
+            _downloadState.value = ApkDownloadState.Idle
+            throw c
+        } catch (e: Exception) {
+            tempFile.delete()
+            Timber.w(e, "APK update download failed")
+            val err = ApkDownloadState.Error("Download failed (${e.message ?: "network error"}). Retry or open in browser.")
+            _downloadState.value = err
+            err
+        } finally {
+            activeCall = null
+            activeJob = null
+        }
+    }
+
+    fun cancelDownload() {
+        activeCall?.cancel()
+        activeJob?.cancel()
+        activeCall = null
+        activeJob = null
+        _downloadState.value = ApkDownloadState.Idle
+    }
+
+    fun resetDownloadState() {
+        if (_downloadState.value !is ApkDownloadState.Downloading &&
+            _downloadState.value !is ApkDownloadState.Verifying
+        ) {
+            _downloadState.value = ApkDownloadState.Idle
+        }
+    }
+
+    fun launchApkInstaller(apkFile: File): InstallLaunchResult {
+        if (!apkFile.exists() || apkFile.length() == 0L) {
+            return InstallLaunchResult.Failed("Downloaded installer file is missing.")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return InstallLaunchResult.NeedsUnknownSourcesPermission(permIntent)
+        }
+        return try {
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, APK_MIME_TYPE)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(installIntent)
+            InstallLaunchResult.Launched
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to launch system package installer")
+            InstallLaunchResult.Failed("Could not open Android installer: ${e.message}")
+        }
+    }
+
+    fun canInstallPackages(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+    }
+
+    private suspend fun fetchLatestReleaseJson(cachedEtag: String?): String? {
+        val builder = Request.Builder()
+            .url(latestReleaseApiUrl)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .get()
+        if (!cachedEtag.isNullOrBlank()) {
+            builder.header("If-None-Match", cachedEtag)
+        }
+
+        httpClient.newCall(builder.build()).awaitResponse().use { response ->
+            if (response.code == 304) {
+                val cached = preferenceManager.getCachedReleaseJson()
+                if (!cached.isNullOrBlank()) return cached
+                return fetchLatestReleaseJson(null)
+            }
+            if (!response.isSuccessful) {
+                throw IOException("GitHub API returned HTTP ${response.code}")
+            }
+            val raw = response.body.string()
+            val newEtag = response.header("ETag")
+            if (raw.isNotBlank()) {
+                preferenceManager.saveReleaseCache(newEtag, raw)
+            }
+            return raw
+        }
+    }
+
+    private fun pruneOldDownloads(dir: File) {
+        dir.listFiles()?.forEach { file ->
+            if (file.name.endsWith(".part") || file.name.endsWith(".apk")) {
+                val ageMs = System.currentTimeMillis() - file.lastModified()
+                if (file.name.endsWith(".part") || ageMs > 48L * 60L * 60L * 1000L) {
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val REPO_RELEASES_WEB_URL = "https://github.com/smukulsaini369090-hub/JARVIS/releases/latest"
+        private const val DEFAULT_LATEST_RELEASE_URL =
+            "https://api.github.com/repos/smukulsaini369090-hub/JARVIS/releases/latest"
+        private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+
+        private fun defaultClient(readTimeoutSec: Long): OkHttpClient {
+            return OkHttpClient.Builder()
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
+        private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { cancel() }
+            enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) cont.resume(response) else response.close()
+                }
+            })
+        }
+
+        internal fun parseReleaseJson(rawJson: String, isDebugBuild: Boolean): AppReleaseInfo? {
+            val root = runCatching {
+                JsonParser.parseString(rawJson).takeIf { it.isJsonObject }?.asJsonObject
+            }.getOrNull() ?: return null
+
+            if (root.optBoolean("draft") || root.optBoolean("prerelease")) return null
+
+            val tagName = root.optString("tag_name")?.trim().orEmpty()
+            if (tagName.isEmpty()) return null
+
+            val title = root.optString("name")?.takeIf { it.isNotBlank() } ?: "MAX AI / JARVIS $tagName"
+            val body = root.optString("body")?.trim().orEmpty()
+            val publishedAt = root.optString("published_at").orEmpty()
+            val htmlUrl = root.optString("html_url")?.takeIf { isTrustedGitHubUrl(it) }
+                ?: REPO_RELEASES_WEB_URL
+
+            val assetsArr = root.get("assets")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
+            val apkAssets = mutableListOf<JsonObject>()
+            for (el in assetsArr) {
+                val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                val name = obj.optString("name").orEmpty()
+                val state = obj.optString("state").orEmpty()
+                if (name.endsWith(".apk", ignoreCase = true) && (state.isEmpty() || state.equals("uploaded", ignoreCase = true))) {
+                    apkAssets.add(obj)
+                }
+            }
+            if (apkAssets.isEmpty()) return null
+
+            val chosen = selectBestApkAsset(apkAssets, isDebugBuild) ?: return null
+            val assetName = chosen.optString("name").orEmpty()
+            val downloadUrl = chosen.optString("browser_download_url").orEmpty()
+            if (!isTrustedGitHubUrl(downloadUrl)) return null
+
+            val sizeBytes = chosen.optLong("size") ?: 0L
+            val rawDigest = chosen.optString("digest").orEmpty()
+            val expectedSha256 = rawDigest.removePrefix("sha256:").trim()
+                .takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F' } }
+
+            return AppReleaseInfo(
+                tagName = tagName,
+                title = title,
+                releaseNotes = body.ifBlank { "Includes latest stability, performance, and AI engine improvements." },
+                publishedAt = publishedAt,
+                htmlUrl = htmlUrl,
+                apkAssetName = assetName,
+                apkDownloadUrl = downloadUrl,
+                apkSizeBytes = sizeBytes,
+                expectedSha256 = expectedSha256
+            )
+        }
+
+        private fun selectBestApkAsset(assets: List<JsonObject>, isDebugBuild: Boolean): JsonObject? {
+            if (isDebugBuild) {
+                return assets.firstOrNull { it.optString("name")?.contains("debug", ignoreCase = true) == true }
+                    ?: assets.firstOrNull()
+            }
+            return assets.firstOrNull { it.optString("name")?.contains("release", ignoreCase = true) == true }
+                ?: assets.firstOrNull { it.optString("name")?.contains("debug", ignoreCase = true) == false }
+                ?: assets.firstOrNull()
+        }
+
+        /**
+         * Compares two SemVer-like strings (`v1.0.1` vs `1.0`).
+         * Returns > 0 when [remote] is newer than [installed], 0 if equal, < 0 if older.
+         */
+        internal fun compareVersions(remote: String, installed: String): Int {
+            val r = parseVersionParts(remote)
+            val i = parseVersionParts(installed)
+            val maxLen = maxOf(r.numbers.size, i.numbers.size)
+            for (idx in 0 until maxLen) {
+                val rv = r.numbers.getOrElse(idx) { 0 }
+                val iv = i.numbers.getOrElse(idx) { 0 }
+                if (rv != iv) return rv.compareTo(iv)
+            }
+            return r.stabilityRank.compareTo(i.stabilityRank)
+        }
+
+        private data class ParsedVersion(val numbers: List<Int>, val stabilityRank: Int)
+
+        private fun parseVersionParts(raw: String): ParsedVersion {
+            val clean = raw.trim().removePrefix("v").removePrefix("V")
+            val coreAndPre = clean.split("-", limit = 2)
+            val numbers = coreAndPre[0]
+                .split(".")
+                .map { segment -> segment.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
+            val pre = coreAndPre.getOrNull(1)?.lowercase(Locale.US).orEmpty()
+            val stabilityRank = when {
+                pre.isEmpty() -> 3
+                pre.startsWith("rc") -> 2
+                pre.startsWith("beta") -> 1
+                else -> 0
+            }
+            return ParsedVersion(numbers, stabilityRank)
+        }
+
+        internal fun isTrustedGitHubUrl(url: String): Boolean {
+            val parsed = url.trim().toHttpUrlOrNull() ?: return false
+            if (!parsed.isHttps) return false
+            val host = parsed.host.lowercase(Locale.US)
+            return host == "github.com" ||
+                host.endsWith(".github.com") ||
+                host == "githubusercontent.com" ||
+                host.endsWith(".githubusercontent.com")
+        }
+
+        internal fun formatBytesMb(bytes: Long): String {
+            if (bytes <= 0L) return "Unknown size"
+            val mib = bytes.toDouble() / (1024.0 * 1024.0)
+            return String.format(Locale.US, "%.1f MB", mib)
+        }
+
+        private fun computeFileSha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read == -1) break
+                    digest.update(buf, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        private fun JsonObject.optString(key: String): String? {
+            val el: JsonElement = get(key) ?: return null
+            return if (el.isJsonPrimitive) el.asString else null
+        }
+
+        private fun JsonObject.optLong(key: String): Long? {
+            val el: JsonElement = get(key) ?: return null
+            return if (el.isJsonPrimitive) runCatching { el.asLong }.getOrNull() else null
+        }
+
+        private fun JsonObject.optBoolean(key: String): Boolean {
+            val el: JsonElement = get(key) ?: return false
+            return if (el.isJsonPrimitive) runCatching { el.asBoolean }.getOrDefault(false) else false
+        }
+    }
+}

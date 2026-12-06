@@ -57,11 +57,15 @@ import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import com.maxai.jarvis.core.security.RaspManager
+import com.maxai.jarvis.data.remote.AppReleaseInfo
+import com.maxai.jarvis.data.remote.AppUpdateRepository
+import com.maxai.jarvis.data.remote.UpdateCheckResult
 import com.maxai.jarvis.data.repository.AuthRepository
 import com.maxai.jarvis.data.repository.AuthResult
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.navigation.Route
 import com.maxai.jarvis.service.MaxWakeWordService
+import com.maxai.jarvis.ui.components.AppUpdateDialog
 import com.maxai.jarvis.ui.AdaptiveSettingsScreen
 import com.maxai.jarvis.ui.ChatScreen
 import com.maxai.jarvis.ui.CommandsLibraryScreen
@@ -109,6 +113,7 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var authRepository: AuthRepository
     @Inject lateinit var geminiKeyManager: GeminiKeyManager
     @Inject lateinit var promptRegistry: SystemPromptRegistry
+    @Inject lateinit var appUpdateRepository: AppUpdateRepository
 
     private var openChatSignal by mutableIntStateOf(0)
 
@@ -286,6 +291,7 @@ class MainActivity : FragmentActivity() {
                                     geminiKeyManager = geminiKeyManager,
                                     preferenceManager = preferenceManager,
                                     promptRegistry = promptRegistry,
+                                    appUpdateRepository = appUpdateRepository,
                                     openChatSignal = openChatSignal
                                 )
                             }
@@ -415,6 +421,7 @@ fun MainContent(
     geminiKeyManager: GeminiKeyManager,
     preferenceManager: PreferenceManager,
     promptRegistry: SystemPromptRegistry,
+    appUpdateRepository: AppUpdateRepository? = null,
     openChatSignal: Int = 0
 ) {
     val permissionsToRequest = remember {
@@ -440,8 +447,20 @@ fun MainContent(
     val permissionsState = rememberMultiplePermissionsState(permissionsToRequest)
     val hapticFeedback = LocalHapticFeedback.current
     val context = LocalContext.current
+    val updateScope = rememberCoroutineScope()
     val wakeWordEnabled by preferenceManager.isWakeWordEnabled.collectAsState(initial = false)
     var requestedPermissionsOnce by rememberSaveable { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var updatePromptDismissed by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(appUpdateRepository) {
+        if (appUpdateRepository != null && !updatePromptDismissed && availableUpdate == null) {
+            val result = appUpdateRepository.checkForUpdates(forceManual = false)
+            if (result is UpdateCheckResult.Available) {
+                availableUpdate = result.release
+            }
+        }
+    }
     val micPermissionGranted = permissionsState.permissions
         .firstOrNull { it.permission == Manifest.permission.RECORD_AUDIO }
         ?.status?.isGranted == true
@@ -556,6 +575,27 @@ fun MainContent(
                 TextButton(onClick = { showTeachingDialog = false }) {
                     Text("Cancel", color = MaxTheme.colors.textSecondary)
                 }
+            }
+        )
+    }
+
+    val currentUpdate = availableUpdate
+    if (currentUpdate != null && appUpdateRepository != null && !updatePromptDismissed && !showTeachingDialog) {
+        AppUpdateDialog(
+            release = currentUpdate,
+            updateRepository = appUpdateRepository,
+            onDismiss = {
+                appUpdateRepository.resetDownloadState()
+                updatePromptDismissed = true
+                availableUpdate = null
+            },
+            onSkipVersion = { skippedTag ->
+                updateScope.launch {
+                    appUpdateRepository.skipVersion(skippedTag)
+                }
+                appUpdateRepository.resetDownloadState()
+                updatePromptDismissed = true
+                availableUpdate = null
             }
         )
     }

@@ -1,0 +1,228 @@
+package com.maxai.jarvis.data.remote
+
+import android.content.Context
+import com.maxai.jarvis.util.PreferenceManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
+
+class AppUpdateRepositoryTest {
+
+    private fun jsonResponse(request: Request, code: Int, json: String, headers: Map<String, String> = emptyMap()): Response {
+        val builder = Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message(if (code == 304) "Not Modified" else "OK")
+            .body(json.toResponseBody("application/json; charset=utf-8".toMediaType()))
+        for ((k, v) in headers) builder.addHeader(k, v)
+        return builder.build()
+    }
+
+    private fun bytesResponse(request: Request, bytes: ByteArray): Response {
+        return Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(bytes.toResponseBody("application/vnd.android.package-archive".toMediaType()))
+            .build()
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String {
+        return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun nonNullAnyString(): String {
+        org.mockito.Mockito.anyString()
+        return ""
+    }
+
+    private fun sampleReleaseJson(
+        tag: String = "v1.0.1",
+        debugDigest: String = "sha256:" + "a".repeat(64),
+        releaseDigest: String = "sha256:" + "b".repeat(64)
+    ): String = """
+        {
+          "tag_name": "$tag",
+          "name": "MAX AI / JARVIS $tag",
+          "draft": false,
+          "prerelease": false,
+          "published_at": "2026-12-06T18:00:00Z",
+          "html_url": "https://github.com/smukulsaini369090-hub/JARVIS/releases/tag/$tag",
+          "body": "### What's Fixed\n- Direct REST Gemini self-healing\n- Auto-update popup added",
+          "assets": [
+            {
+              "name": "JARVIS-$tag-debug.apk",
+              "size": 1024,
+              "state": "uploaded",
+              "digest": "$debugDigest",
+              "browser_download_url": "https://github.com/smukulsaini369090-hub/JARVIS/releases/download/$tag/JARVIS-$tag-debug.apk"
+            },
+            {
+              "name": "JARVIS-$tag-release.apk",
+              "size": 512,
+              "state": "uploaded",
+              "digest": "$releaseDigest",
+              "browser_download_url": "https://github.com/smukulsaini369090-hub/JARVIS/releases/download/$tag/JARVIS-$tag-release.apk"
+            }
+          ]
+        }
+    """.trimIndent()
+
+    @Test
+    fun `compareVersions handles SemVer prefixes, minor bumps, and prereleases accurately`() {
+        assertEquals(0, AppUpdateRepository.compareVersions("v1.0.0", "1.0"))
+        assertTrue(AppUpdateRepository.compareVersions("v1.0.1", "1.0") > 0)
+        assertTrue(AppUpdateRepository.compareVersions("v1.10.0", "1.2.0") > 0)
+        assertTrue(AppUpdateRepository.compareVersions("v2.0.0-beta.1", "2.0.0") < 0)
+        assertTrue(AppUpdateRepository.compareVersions("v2.0.0", "2.0.0-rc.1") > 0)
+    }
+
+    @Test
+    fun `parseReleaseJson picks matching variant asset and enforces trusted GitHub HTTPS URLs`() {
+        val releaseFlavor = AppUpdateRepository.parseReleaseJson(sampleReleaseJson(), isDebugBuild = false)
+        assertNotNull(releaseFlavor)
+        assertEquals("JARVIS-v1.0.1-release.apk", releaseFlavor!!.apkAssetName)
+        assertEquals("b".repeat(64), releaseFlavor.expectedSha256)
+
+        val debugFlavor = AppUpdateRepository.parseReleaseJson(sampleReleaseJson(), isDebugBuild = true)
+        assertNotNull(debugFlavor)
+        assertEquals("JARVIS-v1.0.1-debug.apk", debugFlavor!!.apkAssetName)
+
+        assertTrue(AppUpdateRepository.isTrustedGitHubUrl("https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.1/app.apk"))
+        assertTrue(AppUpdateRepository.isTrustedGitHubUrl("https://objects.githubusercontent.com/github-production-release-asset/123"))
+        assertFalse(AppUpdateRepository.isTrustedGitHubUrl("http://github.com/insecure.apk"))
+        assertFalse(AppUpdateRepository.isTrustedGitHubUrl("https://evil.example.com/fake.apk"))
+
+        val draftJson = sampleReleaseJson().replace("\"draft\": false", "\"draft\": true")
+        assertNull(AppUpdateRepository.parseReleaseJson(draftJson, isDebugBuild = false))
+    }
+
+    @Test
+    fun `checkForUpdates uses ETag 304 cache and respects skipVersion only for auto checks`() = runTest {
+        val tempDir = Files.createTempDirectory("jarvis-update-check").toFile()
+        try {
+            val context = mock(Context::class.java)
+            `when`(context.cacheDir).thenReturn(tempDir)
+            `when`(context.packageName).thenReturn("com.maxai.assistant")
+
+            val prefs = mock(PreferenceManager::class.java)
+            val skippedFlow = MutableStateFlow<String?>(null)
+            var storedEtag: String? = null
+            var storedJson: String? = null
+
+            `when`(prefs.skippedUpdateTag).thenReturn(skippedFlow)
+            `when`(prefs.getLastReleaseEtag()).thenAnswer { storedEtag }
+            `when`(prefs.getCachedReleaseJson()).thenAnswer { storedJson }
+            org.mockito.Mockito.doAnswer { inv ->
+                storedEtag = inv.getArgument(0)
+                storedJson = inv.getArgument(1)
+                Unit
+            }.`when`(prefs).saveReleaseCache(org.mockito.Mockito.any(), nonNullAnyString())
+
+            var requestCount = 0
+            val okHttp = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                requestCount++
+                if (req.header("If-None-Match") == "\"etag-101\"") {
+                    jsonResponse(req, 304, "")
+                } else {
+                    jsonResponse(req, 200, sampleReleaseJson(tag = "v1.0.1"), mapOf("ETag" to "\"etag-101\""))
+                }
+            }).build()
+
+            val repo = AppUpdateRepository(
+                context = context,
+                preferenceManager = prefs,
+                client = okHttp,
+                latestReleaseApiUrl = "https://api.github.com/repos/smukulsaini369090-hub/JARVIS/releases/latest",
+                installedVersionName = "1.0",
+                isDebugBuild = false
+            )
+
+            // First check receives 200 and Available
+            val first = repo.checkForUpdates(forceManual = false)
+            assertTrue(first is UpdateCheckResult.Available)
+            assertEquals("v1.0.1", (first as UpdateCheckResult.Available).release.tagName)
+            assertEquals("\"etag-101\"", storedEtag)
+
+            // Second check sends If-None-Match -> 304 -> still resolves from cached JSON cleanly
+            val second = repo.checkForUpdates(forceManual = false)
+            assertTrue(second is UpdateCheckResult.Available)
+
+            // Skip v1.0.1 -> auto-check returns Skipped, manual check still surfaces Available
+            skippedFlow.value = "v1.0.1"
+            val autoAfterSkip = repo.checkForUpdates(forceManual = false)
+            assertTrue(autoAfterSkip is UpdateCheckResult.Skipped)
+            val manualAfterSkip = repo.checkForUpdates(forceManual = true)
+            assertTrue(manualAfterSkip is UpdateCheckResult.Available)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `downloadUpdate verifies SHA-256 and deletes tampered packages`() = runTest {
+        val tempDir = Files.createTempDirectory("jarvis-update-dl").toFile()
+        try {
+            val context = mock(Context::class.java)
+            `when`(context.cacheDir).thenReturn(tempDir)
+            `when`(context.packageName).thenReturn("com.maxai.assistant")
+            val prefs = mock(PreferenceManager::class.java)
+
+            val apkBytes = "FAKE_APK_PAYLOAD_BINARY_BYTES".encodeToByteArray()
+            val validHash = sha256Hex(apkBytes)
+
+            val okHttp = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+                bytesResponse(chain.request(), apkBytes)
+            }).build()
+
+            val repo = AppUpdateRepository(
+                context = context,
+                preferenceManager = prefs,
+                client = okHttp,
+                installedVersionName = "1.0",
+                isDebugBuild = false
+            )
+
+            val validRelease = AppUpdateRepository.parseReleaseJson(
+                sampleReleaseJson(tag = "v1.0.2", releaseDigest = "sha256:$validHash"),
+                isDebugBuild = false
+            )!!
+
+            val readyState = repo.downloadUpdate(validRelease)
+            assertTrue(readyState is ApkDownloadState.ReadyToInstall)
+            val savedFile = (readyState as ApkDownloadState.ReadyToInstall).apkFile
+            assertTrue(savedFile.exists())
+            assertEquals(apkBytes.size.toLong(), savedFile.length())
+
+            // Clean before tamper test
+            savedFile.delete()
+
+            val tamperedRelease = validRelease.copy(expectedSha256 = "f".repeat(64))
+            val errorState = repo.downloadUpdate(tamperedRelease)
+            assertTrue(errorState is ApkDownloadState.Error)
+            assertFalse(File(File(tempDir, "updates"), validRelease.apkAssetName).exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+}

@@ -5,6 +5,9 @@ import android.content.Intent
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.maxai.jarvis.data.remote.AppReleaseInfo
+import com.maxai.jarvis.data.remote.AppUpdateRepository
+import com.maxai.jarvis.data.remote.UpdateCheckResult
 import com.maxai.jarvis.data.repository.LocalDataWiper
 import com.maxai.jarvis.data.repository.SystemRepository
 import com.maxai.jarvis.service.MaxWakeWordService
@@ -22,13 +25,39 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
 
+sealed interface SettingsUpdateState {
+    data object Idle : SettingsUpdateState
+    data object Checking : SettingsUpdateState
+    data class Available(val release: AppReleaseInfo) : SettingsUpdateState
+    data class UpToDate(val currentVersion: String) : SettingsUpdateState
+    data class Error(val message: String) : SettingsUpdateState
+}
+
 @HiltViewModel
-class SettingsViewModel @Inject constructor(
-    @ApplicationContext private val context: Context,
+class SettingsViewModel private constructor(
+    private val context: Context,
     private val systemRepository: SystemRepository,
     val preferenceManager: PreferenceManager,
-    private val localDataWiper: LocalDataWiper
+    private val localDataWiper: LocalDataWiper,
+    val updateRepository: AppUpdateRepository?,
+    @Suppress("UNUSED_PARAMETER") unusedMarker: Boolean
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        systemRepository: SystemRepository,
+        preferenceManager: PreferenceManager,
+        localDataWiper: LocalDataWiper,
+        updateRepository: AppUpdateRepository
+    ) : this(context, systemRepository, preferenceManager, localDataWiper, updateRepository, true)
+
+    constructor(
+        context: Context,
+        systemRepository: SystemRepository,
+        preferenceManager: PreferenceManager,
+        localDataWiper: LocalDataWiper
+    ) : this(context, systemRepository, preferenceManager, localDataWiper, null, false)
 
     @Stable
     data class SystemStatus(
@@ -45,6 +74,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _status = MutableStateFlow(SystemStatus())
     val status = _status.asStateFlow()
+
+    private val _updateState = MutableStateFlow<SettingsUpdateState>(SettingsUpdateState.Idle)
+    val updateState = _updateState.asStateFlow()
 
     init {
         refreshStatus()
@@ -124,6 +156,39 @@ class SettingsViewModel @Inject constructor(
             localDataWiper.wipeAll()
             refreshStatusNow()
             onComplete()
+        }
+    }
+
+    fun checkForUpdatesManually() {
+        val repo = updateRepository ?: return
+        viewModelScope.launch {
+            _updateState.value = SettingsUpdateState.Checking
+            _updateState.value = when (val res = repo.checkForUpdates(forceManual = true)) {
+                is UpdateCheckResult.Available -> SettingsUpdateState.Available(res.release)
+                is UpdateCheckResult.Skipped -> SettingsUpdateState.Available(res.release)
+                is UpdateCheckResult.UpToDate -> SettingsUpdateState.UpToDate(res.currentVersion)
+                is UpdateCheckResult.Failed -> SettingsUpdateState.Error(res.message)
+            }
+        }
+    }
+
+    fun dismissManualUpdateDialog() {
+        updateRepository?.resetDownloadState()
+        _updateState.value = SettingsUpdateState.Idle
+    }
+
+    fun skipUpdateTag(tagName: String) {
+        val repo = updateRepository ?: return
+        viewModelScope.launch {
+            repo.skipVersion(tagName)
+        }
+        repo.resetDownloadState()
+        _updateState.value = SettingsUpdateState.Idle
+    }
+
+    fun acknowledgeUpdateNotice() {
+        if (_updateState.value is SettingsUpdateState.UpToDate || _updateState.value is SettingsUpdateState.Error) {
+            _updateState.value = SettingsUpdateState.Idle
         }
     }
 

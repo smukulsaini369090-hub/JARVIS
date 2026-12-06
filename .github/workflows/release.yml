@@ -52,7 +52,13 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Run JVM unit tests and build Debug + Release APKs
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --no-daemon --console=plain
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          VER_NAME="${TAG#v}"
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease -PRELEASE_VERSION_NAME="${VER_NAME}" --no-daemon --console=plain
 
       - name: Sign, verify 16KB alignment, and package release assets
         env:
