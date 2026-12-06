@@ -10,7 +10,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import com.maxai.jarvis.util.PreferenceManager
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import timber.log.Timber
 
 class MaxAiOverlayManager(
@@ -21,12 +23,18 @@ class MaxAiOverlayManager(
     private var composeView: ComposeView? = null
     private val lifecycleOwner = OverlayLifecycleOwner()
 
+    companion object {
+        private val EMPTY_TRANSCRIPT_FLOW: StateFlow<String?> =
+            MutableStateFlow<String?>(null).asStateFlow()
+    }
+
     init {
         lifecycleOwner.onCreate()
     }
 
     fun show(
         statusFlow: StateFlow<MaxAiStatus>,
+        partialTranscriptFlow: StateFlow<String?> = EMPTY_TRANSCRIPT_FLOW,
         windowType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         onClick: () -> Unit = {},
         onLongClick: () -> Unit = {},
@@ -46,9 +54,11 @@ class MaxAiOverlayManager(
                 lifecycleOwner.attachTo(this)
                 setContent {
                     val status by statusFlow.collectAsState()
+                    val partialTranscript by partialTranscriptFlow.collectAsState()
                     OverlayMaxTheme(preferenceManager = preferenceManager) {
                         MaxAiOverlayContent(
                             status = status,
+                            partialTranscript = partialTranscript,
                             onClick = onClick,
                             onLongClick = onLongClick,
                             onProactiveAction = onProactiveAction,

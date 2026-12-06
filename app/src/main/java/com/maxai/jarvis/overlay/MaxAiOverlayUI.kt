@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -54,10 +57,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +98,35 @@ sealed class MaxAiStatus(val message: String) {
 
 data class ContextSuggestion(val label: String, val command: String)
 data class ClipboardChip(val label: String, val command: String)
+
+internal const val MAX_OVERLAY_TRANSCRIPT_CHARS = 96
+private val WHITESPACE_RUN_REGEX = Regex("\\s+")
+
+/**
+ * Normalizes whitespace and preserves the trailing spoken words so live captions
+ * inside the compact overlay pill or chat caption keep the newest speech visible.
+ */
+internal fun formatOverlayTranscriptPreview(
+    rawTranscript: String?,
+    maxChars: Int = MAX_OVERLAY_TRANSCRIPT_CHARS
+): String? {
+    if (rawTranscript.isNullOrBlank()) return null
+    val normalized = rawTranscript.replace(WHITESPACE_RUN_REGEX, " ").trim()
+    if (normalized.isEmpty()) return null
+    val limit = maxChars.coerceAtLeast(16)
+    if (normalized.length <= limit) return normalized
+    val tailWindow = normalized.takeLast(limit - 1)
+    val spaceIdx = tailWindow.indexOf(' ')
+    val cleanStart = if (spaceIdx in 0..(tailWindow.length / 2)) {
+        tailWindow.substring(spaceIdx + 1)
+    } else {
+        tailWindow
+    }.trimStart()
+    return "\u2026$cleanStart"
+}
+
+internal fun shouldShowOverlayTranscript(status: MaxAiStatus, preview: String?): Boolean =
+    !preview.isNullOrBlank() && (status is MaxAiStatus.Listening || status is MaxAiStatus.Dictating)
 
 fun getContextSuggestions(packageName: String): List<ContextSuggestion> {
     val lowerPkg = packageName.lowercase()
@@ -128,12 +164,14 @@ private fun openChatInMainActivity(context: Context) {
 @Composable
 fun MaxAiOverlayContent(
     status: MaxAiStatus,
+    partialTranscript: String? = null,
     onClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
     onProactiveAction: (String) -> Unit = {},
     onCloseHub: () -> Unit = {}
 ) {
     val reducedMotion = MaxTheme.reducedMotion
+    val haptic = LocalHapticFeedback.current
     AnimatedContent(
         targetState = status is MaxAiStatus.ActionHub,
         transitionSpec = {
@@ -153,11 +191,31 @@ fun MaxAiOverlayContent(
             val colors = MaxTheme.colors
             val isActive = status != MaxAiStatus.Idle
             val pillShape = RoundedCornerShape(MaxRadii.pill)
-            val a11yDescription = if (isActive) {
-                "MAX AI status: ${status.message}. Tap to control, long press for hub."
-            } else {
-                "MAX AI idle pill. Tap to listen, long press for quick actions hub."
+            val isTranscriptState =
+                status is MaxAiStatus.Listening || status is MaxAiStatus.Dictating
+            val liveTranscript = remember(isTranscriptState, partialTranscript) {
+                if (isTranscriptState) {
+                    formatOverlayTranscriptPreview(partialTranscript)
+                } else {
+                    null
+                }
             }
+            val statusMessage = status.message
+            val a11yDescription = remember(isActive, statusMessage, liveTranscript) {
+                if (isActive) {
+                    buildString {
+                        append("MAX AI status: ").append(statusMessage)
+                        if (liveTranscript != null) {
+                            append(". Hearing: ").append(liveTranscript)
+                        }
+                        append(". Tap to control, long press for hub.")
+                    }
+                } else {
+                    "MAX AI idle pill. Tap to listen, long press for quick actions hub."
+                }
+            }
+            val hasExternalActionChips = status is MaxAiStatus.Clipboard ||
+                (status is MaxAiStatus.Proactive && status.actionCommand != null)
 
             Surface(
                 modifier = Modifier.padding(MaxSpacing.lg),
@@ -166,43 +224,143 @@ fun MaxAiOverlayContent(
                 shadowElevation = 6.dp,
                 shape = pillShape
             ) {
-                Row(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                        .adaptiveGlass(shape = pillShape)
-                        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                        .semantics { contentDescription = a11yDescription }
-                        .padding(
-                            horizontal = if (isActive) MaxSpacing.lg else MaxSpacing.md,
-                            vertical = MaxSpacing.sm
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                Column(
+                    modifier = Modifier.adaptiveGlass(shape = pillShape)
                 ) {
-                    AudioReactiveOrb(
-                        status = status,
-                        orbSize = if (isActive) 36.dp else 32.dp
-                    )
-
-                    if (isActive) {
-                        Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)) {
-                            Text(
-                                text = status.message,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            when (status) {
-                                is MaxAiStatus.Listening, is MaxAiStatus.Dictating -> {
-                                    VoiceWaveform(
-                                        status = status,
-                                        barCount = 14,
-                                        maxHeight = 14.dp
-                                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                            .combinedClickable(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onClick()
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongClick()
                                 }
+                            )
+                            .semantics { contentDescription = a11yDescription }
+                            .padding(
+                                horizontal = if (isActive) MaxSpacing.lg else MaxSpacing.md,
+                                vertical = MaxSpacing.sm
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                    ) {
+                        AudioReactiveOrb(
+                            status = status,
+                            orbSize = if (isActive) 36.dp else 32.dp
+                        )
+
+                        if (isActive) {
+                            Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)) {
+                                Text(
+                                    text = status.message,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clearAndSetSemantics {}
+                                )
+
+                                when (status) {
+                                    is MaxAiStatus.Listening, is MaxAiStatus.Dictating -> {
+                                        VoiceWaveform(
+                                            status = status,
+                                            barCount = 14,
+                                            maxHeight = 14.dp
+                                        )
+                                        AnimatedVisibility(
+                                            visible = liveTranscript != null,
+                                            enter = fadeIn(
+                                                MotionSpecs.standardTween(
+                                                    MotionSpecs.FeedbackDurationMs,
+                                                    reducedMotion
+                                                )
+                                            ) + expandVertically(
+                                                MotionSpecs.standardTween(
+                                                    MotionSpecs.FeedbackDurationMs,
+                                                    reducedMotion
+                                                )
+                                            ),
+                                            exit = fadeOut(
+                                                MotionSpecs.standardTween(
+                                                    MotionSpecs.FeedbackDurationMs,
+                                                    reducedMotion
+                                                )
+                                            ) + shrinkVertically(
+                                                MotionSpecs.standardTween(
+                                                    MotionSpecs.FeedbackDurationMs,
+                                                    reducedMotion
+                                                )
+                                            )
+                                        ) {
+                                            Text(
+                                                text = liveTranscript.orEmpty(),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.textSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .widthIn(max = 260.dp)
+                                                    .clearAndSetSemantics {}
+                                            )
+                                        }
+                                    }
+                                    is MaxAiStatus.Proactive -> {
+                                        if (status.actionCommand == null) {
+                                            Text(
+                                                text = "Long press for hub",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textMuted,
+                                                modifier = Modifier.clearAndSetSemantics {}
+                                            )
+                                        }
+                                    }
+                                    is MaxAiStatus.Processing, is MaxAiStatus.Executing -> {
+                                        Text(
+                                            text = "Tap to stop",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textMuted,
+                                            modifier = Modifier.clearAndSetSemantics {}
+                                        )
+                                    }
+                                    is MaxAiStatus.Error -> {
+                                        Text(
+                                            text = "Tap to retry",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.dangerText,
+                                            modifier = Modifier.clearAndSetSemantics {}
+                                        )
+                                    }
+                                    is MaxAiStatus.Clipboard,
+                                    MaxAiStatus.Idle,
+                                    is MaxAiStatus.ActionHub -> Unit
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "MAX AI",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textSecondary,
+                                modifier = Modifier.clearAndSetSemantics {}
+                            )
+                        }
+                    }
+
+                    if (hasExternalActionChips) {
+                        Box(
+                            modifier = Modifier.padding(
+                                start = MaxSpacing.lg,
+                                end = MaxSpacing.lg,
+                                bottom = MaxSpacing.sm
+                            )
+                        ) {
+                            when (status) {
                                 is MaxAiStatus.Clipboard -> {
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs),
@@ -210,7 +368,10 @@ fun MaxAiOverlayContent(
                                     ) {
                                         status.actions.take(4).forEach { chip ->
                                             SuggestionChip(
-                                                onClick = { onProactiveAction(chip.command) },
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onProactiveAction(chip.command)
+                                                },
                                                 label = {
                                                     Text(
                                                         text = chip.label,
@@ -232,10 +393,12 @@ fun MaxAiOverlayContent(
                                     }
                                 }
                                 is MaxAiStatus.Proactive -> {
-                                    val command = status.actionCommand
-                                    if (command != null) {
+                                    status.actionCommand?.let { command ->
                                         SuggestionChip(
-                                            onClick = { onProactiveAction(command) },
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onProactiveAction(command)
+                                            },
                                             label = {
                                                 Text(
                                                     text = "Run action",
@@ -252,38 +415,10 @@ fun MaxAiOverlayContent(
                                             ),
                                             border = BorderStroke(1.dp, colors.borderHairline)
                                         )
-                                    } else {
-                                        Text(
-                                            text = "Long press for hub",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.textMuted
-                                        )
                                     }
                                 }
-                                is MaxAiStatus.Processing, is MaxAiStatus.Executing -> {
-                                    Text(
-                                        text = "Tap to stop",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textMuted
-                                    )
-                                }
-                                is MaxAiStatus.Error -> {
-                                    Text(
-                                        text = "Tap to retry",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.dangerText
-                                    )
-                                }
-                                MaxAiStatus.Idle, is MaxAiStatus.ActionHub -> Unit
                             }
                         }
-                    } else {
-                        Text(
-                            text = "MAX AI",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.textSecondary
-                        )
                     }
                 }
             }
@@ -304,6 +439,7 @@ fun ActionHubContent(
     val colors = MaxTheme.colors
     val hubShape = RoundedCornerShape(MaxRadii.sheet)
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val accessibilityReady = remember(context) { ServiceUtils.isAccessibilityServiceEnabled(context) }
     val overlayReady = remember(context) { Settings.canDrawOverlays(context) }
     val statusDotColor = when {
@@ -355,7 +491,10 @@ fun ActionHubContent(
                     )
                 }
                 IconButton(
-                    onClick = onClose,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClose()
+                    },
                     modifier = Modifier.defaultMinSize(
                         minWidth = MaxSpacing.touchTargetMin,
                         minHeight = MaxSpacing.touchTargetMin
@@ -436,7 +575,10 @@ fun ActionHubContent(
                 ) {
                     suggestions.forEach { suggestion ->
                         SuggestionChip(
-                            onClick = { onAction(suggestion.command) },
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAction(suggestion.command)
+                            },
                             label = { Text(suggestion.label, style = MaterialTheme.typography.labelSmall) },
                             modifier = Modifier.defaultMinSize(
                                 minWidth = MaxSpacing.touchTargetMin,
@@ -486,9 +628,15 @@ fun HubActionCard(
 ) {
     val colors = MaxTheme.colors
     val cardShape = RoundedCornerShape(MaxRadii.card)
+    val haptic = LocalHapticFeedback.current
 
     Surface(
-        onClick = onClick,
+        onClick = {
+            haptic.performHapticFeedback(
+                if (isUrgent) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+            )
+            onClick()
+        },
         modifier = modifier.defaultMinSize(
             minWidth = MaxSpacing.touchTargetMin,
             minHeight = 64.dp

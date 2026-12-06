@@ -49,6 +49,7 @@ class VoiceAssistantController @Inject constructor(
     }
 
     private var overlayManager: MaxAiOverlayManager? = null
+    private var isOverlayBoundToService = false
     private var edgeGlowOverlayManager: EdgeGlowOverlayManager? = null
     private var isEdgeGlowBoundToService = false
     private var startedFromInAppUi = false
@@ -255,7 +256,13 @@ class VoiceAssistantController @Inject constructor(
     fun registerAccessibilityService(service: com.maxai.jarvis.MaxAiAccessibilityService) {
         Timber.d("VoiceAssistantController: Accessibility Service Registered")
         this.accessibilityServiceReference = service
-        this.overlayManager = service.overlayManager
+        val serviceOverlay = service.overlayManager
+        val previousOverlay = this.overlayManager
+        if (previousOverlay != null && previousOverlay !== serviceOverlay && !isOverlayBoundToService) {
+            previousOverlay.destroy()
+        }
+        this.overlayManager = serviceOverlay
+        this.isOverlayBoundToService = true
         this.startedFromInAppUi = false
         // Replace any fallback app-context manager with one bound to the live service window token.
         if (edgeGlowOverlayManager == null || !isEdgeGlowBoundToService) {
@@ -272,7 +279,13 @@ class VoiceAssistantController @Inject constructor(
         this.isSessionActive = false
         this.startedFromInAppUi = false
         speechRepository.cancelListening()
-        overlayManager?.hide()
+        if (isOverlayBoundToService) {
+            overlayManager?.hide()
+        } else {
+            overlayManager?.destroy()
+        }
+        overlayManager = null
+        isOverlayBoundToService = false
         edgeGlowOverlayManager?.destroy()
         edgeGlowOverlayManager = null
         isEdgeGlowBoundToService = false
@@ -286,6 +299,30 @@ class VoiceAssistantController @Inject constructor(
         jobToCancel?.cancel()
     }
 
+    @androidx.annotation.VisibleForTesting
+    internal fun setOverlaysForTest(
+        overlayManager: MaxAiOverlayManager?,
+        edgeGlowOverlayManager: EdgeGlowOverlayManager?,
+        overlayBoundToService: Boolean = overlayManager != null,
+        edgeGlowBoundToService: Boolean = edgeGlowOverlayManager != null
+    ) {
+        this.overlayManager = overlayManager
+        this.isOverlayBoundToService = overlayManager != null && overlayBoundToService
+        this.edgeGlowOverlayManager = edgeGlowOverlayManager
+        this.isEdgeGlowBoundToService = edgeGlowOverlayManager != null && edgeGlowBoundToService
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun hasOverlayManagerReference(): Boolean = overlayManager != null
+
+    @androidx.annotation.VisibleForTesting
+    internal fun releaseForTest() {
+        mediaMonitorJob?.cancel()
+        mediaMonitorJob = null
+        unregisterAccessibilityService()
+        serviceScope.cancel()
+    }
+
     fun startSession() {
         if (isSessionActive) {
             Timber.d("VoiceAssistantController: startSession ignored - session already active.")
@@ -293,6 +330,7 @@ class VoiceAssistantController @Inject constructor(
         }
         isSessionActive = true
         serviceScope.launch {
+            if (!isSessionActive) return@launch
             Timber.d("VoiceAssistantController: Starting Session")
             val attachedService = accessibilityServiceReference
             val canAttachOverlay = attachedService != null || Settings.canDrawOverlays(context)
@@ -300,9 +338,11 @@ class VoiceAssistantController @Inject constructor(
             if (canAttachOverlay) {
                 if (overlayManager == null && attachedService != null) {
                     overlayManager = attachedService.overlayManager
+                    isOverlayBoundToService = true
                 }
                 if (overlayManager == null) {
                     overlayManager = MaxAiOverlayManager(context, preferenceManager)
+                    isOverlayBoundToService = false
                 }
                 if (edgeGlowOverlayManager == null) {
                     edgeGlowOverlayManager = EdgeGlowOverlayManager(attachedService ?: context)
@@ -315,8 +355,10 @@ class VoiceAssistantController @Inject constructor(
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 }
 
+                if (!isSessionActive) return@launch
                 overlayManager?.show(
                     statusFlow = status,
+                    partialTranscriptFlow = partialRecognitionResult,
                     windowType = windowType,
                     onClick = {
                         handlePillTap()

@@ -150,6 +150,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.maxai.jarvis.R
 import com.maxai.jarvis.overlay.MaxAiStatus
+import com.maxai.jarvis.overlay.formatOverlayTranscriptPreview
 import com.maxai.jarvis.ui.components.ChatSessionsDrawerSheetContent
 import com.maxai.jarvis.ui.components.MarkdownRenderer
 import com.maxai.jarvis.ui.components.copyPlainText
@@ -177,6 +178,33 @@ private enum class PendingMicAction {
     NONE,
     VOICE_OVERLAY,
     WAKE_WORD
+}
+
+internal enum class ChatEscapeAction {
+    CLOSE_DRAWER,
+    STOP_GENERATION,
+    STOP_SPEAKING,
+    STOP_VOICE,
+    NONE
+}
+
+internal fun resolveChatEscapeAction(
+    isModalDrawerOpen: Boolean,
+    isGenerating: Boolean,
+    isSpeaking: Boolean,
+    stage: AssistantStage,
+    voiceStatus: MaxAiStatus
+): ChatEscapeAction = when {
+    isModalDrawerOpen -> ChatEscapeAction.CLOSE_DRAWER
+    isGenerating -> ChatEscapeAction.STOP_GENERATION
+    isSpeaking -> ChatEscapeAction.STOP_SPEAKING
+    stage == AssistantStage.LISTENING ||
+        stage == AssistantStage.PROCESSING ||
+        voiceStatus is MaxAiStatus.Listening ||
+        voiceStatus is MaxAiStatus.Dictating ||
+        voiceStatus is MaxAiStatus.Processing ||
+        voiceStatus is MaxAiStatus.Executing -> ChatEscapeAction.STOP_VOICE
+    else -> ChatEscapeAction.NONE
 }
 
 @Immutable
@@ -264,25 +292,6 @@ fun ChatScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    when {
-                        event.key == Key.Escape && uiState.isGenerating -> {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.stopGeneration()
-                            true
-                        }
-                        event.isCtrlPressed && event.key == Key.N -> {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.startNewChat()
-                            true
-                        }
-                        else -> false
-                    }
-                } else {
-                    false
-                }
-            }
             .testTag("chat_screen")
     ) {
         val isWideScreen = maxWidth >= 840.dp
@@ -409,18 +418,72 @@ fun ChatScreen(
             isDrawerOpen = effectiveDrawerOpen
         )
 
+        val drawerShellModifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) {
+                    when {
+                        event.key == Key.Escape -> {
+                            when (
+                                resolveChatEscapeAction(
+                                    isModalDrawerOpen = !isWideScreen && modalDrawerState.isOpen,
+                                    isGenerating = uiState.isGenerating,
+                                    isSpeaking = uiState.isSpeaking,
+                                    stage = uiState.stage,
+                                    voiceStatus = uiState.voiceStatus
+                                )
+                            ) {
+                                ChatEscapeAction.CLOSE_DRAWER -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    coroutineScope.launch { modalDrawerState.close() }
+                                    true
+                                }
+                                ChatEscapeAction.STOP_GENERATION -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.stopGeneration()
+                                    true
+                                }
+                                ChatEscapeAction.STOP_SPEAKING -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.stopSpeaking()
+                                    true
+                                }
+                                ChatEscapeAction.STOP_VOICE -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.toggleVoiceOverlay()
+                                    true
+                                }
+                                ChatEscapeAction.NONE -> false
+                            }
+                        }
+                        event.isCtrlPressed && event.key == Key.N -> {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.startNewChat()
+                            true
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            }
+
         if (isWideScreen) {
             if (isDesktopDrawerOpen) {
                 PermanentNavigationDrawer(
+                    modifier = drawerShellModifier,
                     drawerContent = drawerContent
                 ) {
                     movableWorkspace(workspaceArgs)
                 }
             } else {
-                movableWorkspace(workspaceArgs)
+                Box(modifier = drawerShellModifier) {
+                    movableWorkspace(workspaceArgs)
+                }
             }
         } else {
             ModalNavigationDrawer(
+                modifier = drawerShellModifier,
                 drawerState = modalDrawerState,
                 drawerContent = drawerContent
             ) {
@@ -963,6 +1026,9 @@ private fun FollowUpPromptStrip(
 @Composable
 private fun LiveTranscriptCaption(transcript: String) {
     val colors = MaxTheme.colors
+    val displayTranscript = remember(transcript) {
+        formatOverlayTranscriptPreview(transcript, maxChars = 140) ?: transcript
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -989,7 +1055,7 @@ private fun LiveTranscriptCaption(transcript: String) {
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = transcript,
+                    text = displayTranscript,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onAccentSubtle,
                     maxLines = 2,

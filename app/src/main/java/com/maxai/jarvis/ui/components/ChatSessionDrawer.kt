@@ -54,6 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -133,6 +136,7 @@ private fun DrawerInnerBody(
     onDeleteSession: (String) -> Unit
 ) {
     val colors = MaxTheme.colors
+    val haptic = LocalHapticFeedback.current
     var renameTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameDraft by rememberSaveable { mutableStateOf("") }
     var deleteTargetId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -200,7 +204,10 @@ private fun DrawerInnerBody(
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
                     IconButton(
-                        onClick = { onSearchQueryChange("") },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSearchQueryChange("")
+                        },
                         modifier = Modifier.size(MaxSpacing.touchTargetMin)
                     ) {
                         Icon(Icons.Rounded.Clear, contentDescription = "Clear search", tint = colors.textSecondary)
@@ -250,7 +257,9 @@ private fun DrawerInnerBody(
                             text = "Pinned",
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.accentText,
-                            modifier = Modifier.padding(horizontal = MaxSpacing.xs, vertical = MaxSpacing.xs)
+                            modifier = Modifier
+                                .semantics { heading() }
+                                .padding(horizontal = MaxSpacing.xs, vertical = MaxSpacing.xs)
                         )
                     }
                     items(
@@ -277,7 +286,9 @@ private fun DrawerInnerBody(
                             text = "Recent",
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.textSecondary,
-                            modifier = Modifier.padding(horizontal = MaxSpacing.xs, vertical = MaxSpacing.xs)
+                            modifier = Modifier
+                                .semantics { heading() }
+                                .padding(horizontal = MaxSpacing.xs, vertical = MaxSpacing.xs)
                         )
                     }
                     items(
@@ -327,6 +338,7 @@ private fun DrawerInnerBody(
             confirmButton = {
                 Button(
                     onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onRenameSession(target.sessionId, renameDraft)
                         renameTargetId = null
                     },
@@ -363,6 +375,7 @@ private fun DrawerInnerBody(
             confirmButton = {
                 Button(
                     onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onDeleteSession(target.sessionId)
                         deleteTargetId = null
                     },
@@ -393,6 +406,7 @@ private fun SessionDrawerRow(
     onRequestDelete: () -> Unit
 ) {
     val colors = MaxTheme.colors
+    val haptic = LocalHapticFeedback.current
     var menuExpanded by remember { mutableStateOf(false) }
 
     Surface(
@@ -440,7 +454,10 @@ private fun SessionDrawerRow(
 
             Box {
                 IconButton(
-                    onClick = { menuExpanded = true },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        menuExpanded = true
+                    },
                     modifier = Modifier.size(MaxSpacing.touchTargetMin)
                 ) {
                     Icon(
@@ -458,6 +475,7 @@ private fun SessionDrawerRow(
                         leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onTogglePin()
                         }
                     )
@@ -483,12 +501,21 @@ private fun SessionDrawerRow(
     }
 }
 
-internal fun formatMessageTime(timestampMs: Long): String {
-    val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+private val dateFormatCache = object : ThreadLocal<MutableMap<Pair<String, Locale>, SimpleDateFormat>>() {
+    override fun initialValue(): MutableMap<Pair<String, Locale>, SimpleDateFormat> = HashMap()
+}
+
+private fun formatWithCachedDatePattern(timestampMs: Long, pattern: String): String {
+    val locale = Locale.getDefault()
+    val cache = dateFormatCache.get() ?: HashMap<Pair<String, Locale>, SimpleDateFormat>().also {
+        dateFormatCache.set(it)
+    }
+    val formatter = cache.getOrPut(pattern to locale) { SimpleDateFormat(pattern, locale) }
     return formatter.format(Date(timestampMs))
 }
 
-internal fun formatSessionDate(timestampMs: Long): String {
-    val formatter = SimpleDateFormat("MMM d", Locale.getDefault())
-    return formatter.format(Date(timestampMs))
-}
+internal fun formatMessageTime(timestampMs: Long): String =
+    formatWithCachedDatePattern(timestampMs, "HH:mm")
+
+internal fun formatSessionDate(timestampMs: Long): String =
+    formatWithCachedDatePattern(timestampMs, "MMM d")
