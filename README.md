@@ -18,17 +18,15 @@ Installable APKs are published in **[GitHub Releases (`v1.0.0`)](https://github.
 
 | Variant | Application ID | Size | Notes | Download |
 | :--- | :--- | :--- | :--- | :--- |
-| **Debug Universal** *(Safest if R8 is untested on your OEM)* | `com.maxai.assistant.debug` | `542 MiB` (`568,388,890 B`) | Signed (`Android Debug`), `isDebuggable=true`, zero R8 code/resource stripping risk | **[Download `JARVIS-v1.0.0-debug.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.0/JARVIS-v1.0.0-debug.apk)** |
-| **Release R8 Universal** | `com.maxai.assistant` | `451 MiB` (`473,367,471 B`) | R8 minified + shrunk, `isDebuggable=false`, signed with local debug keystore for universal sideloading | **[Download `JARVIS-v1.0.0-release.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.0/JARVIS-v1.0.0-release.apk)** |
-| **Checksums** | — | `182 B` | SHA-256 verification file | **[Download `SHA256SUMS.txt`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.0/SHA256SUMS.txt)** |
+| **Debug Universal** *(Safest if R8 is untested on your OEM)* | `com.maxai.assistant.debug` | `~542 MiB` | Signed (`Android Debug`), `isDebuggable=true`, zero R8 code/resource stripping risk | **[Download `JARVIS-v1.0.0-debug.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.0/JARVIS-v1.0.0-debug.apk)** |
+| **Release R8 Universal** | `com.maxai.assistant` | `~451 MiB` | R8 minified + shrunk, `isDebuggable=false`, signed for universal sideloading | **[Download `JARVIS-v1.0.0-release.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.0/JARVIS-v1.0.0-release.apk)** |
+| **Checksums** | — | — | CI-verified SHA-256 checksums for every release asset | **[Download `SHA256SUMS.txt`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.0/SHA256SUMS.txt)** |
 
 ### Quick Install Steps
 1. Download either APK above onto your Android 10+ device (or browse the [Releases page](https://github.com/smukulsaini369090-hub/JARVIS/releases)).
 2. Allow **Install unknown apps** for your browser or file manager when prompted, then tap **Install**.
 3. Open **MAX AI Assistant**, complete onboarding permissions (Accessibility, Overlay, Microphone as needed), and enter your own Gemini API key in **Settings / Onboarding** (BYOK).
-4. **SHA-256 Verification**:
-   - `JARVIS-v1.0.0-debug.apk`: `c7db5d15495f41d6a326d7364adda662528c58404b10476f3f09351cb38a21ef`
-   - `JARVIS-v1.0.0-release.apk`: `f22b23a0ae86629631de6f32d8a722daed4c38d927f8420bdf93a0be83d02b46`
+4. Verify integrity against [`SHA256SUMS.txt`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.0/SHA256SUMS.txt) attached to the release.
 
 > Note: Because `JARVIS-v1.0.0-release.apk` is signed with the shared local debug certificate (rather than a private Play/release keystore) and R8 release runtime behavior was not launched on a physical device in CI, use `JARVIS-v1.0.0-debug.apk` if you encounter any device-specific issue, or rebuild with your own release keystore for distribution.
 
