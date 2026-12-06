@@ -1,13 +1,36 @@
 # MAX AI - Enterprise-Grade On-Device Android Automation Engine
 
+[![Latest Release](https://img.shields.io/github/v/release/smukulsaini369090-hub/JARVIS?style=for-the-badge&color=brightgreen&label=Download%20APK)](https://github.com/smukulsaini369090-hub/JARVIS/releases/latest)
 ![Kotlin](https://img.shields.io/badge/Kotlin-100%25-blue?style=for-the-badge&logo=kotlin)
 ![Gemini API](https://img.shields.io/badge/Gemini_API-Supported-orange?style=for-the-badge&logo=google)
 ![Architecture](https://img.shields.io/badge/Architecture-Clean%2FSRP-brightgreen?style=for-the-badge)
 ![Privacy](https://img.shields.io/badge/Privacy-Zero_Latency_PII_Masking-red?style=for-the-badge)
 ![Offline](https://img.shields.io/badge/Offline-Local_Memory-lightgrey?style=for-the-badge)
 
-**MAX AI is a pervasive, privacy-first Android automation engine that transforms any Android device into an autonomous Robotic Process Automation (RPA) agent.** 
+**MAX AI (JARVIS) is a pervasive, privacy-first Android automation engine that transforms any Android device into an autonomous Robotic Process Automation (RPA) agent.** 
 Powered by advanced Prompt Engineering and the Gemini API, it seamlessly parses live UI node trees, applies zero-latency PII redaction, and executes complex multi-step workflows (Chain of Thought) across multiple applications without ever compromising user data.
+
+---
+
+## 📦 Download & Install Latest Android App (`v1.0.0`)
+
+Installable APKs are published in **[GitHub Releases (`v1.0.0`)](https://github.com/smukulsaini369090-hub/JARVIS/releases/tag/v1.0.0)** because each universal build bundles offline Vosk STT, MediaPipe, LiteRT, and SQLCipher multi-ABI native libraries (~451–542 MiB, above GitHub's 100 MiB git commit file limit). Both APKs are **16KB page-aligned** (`zipalign -P 16`), verified with `apksigner`, contain zero baked-in API keys (`DEFAULT_GEMINI_KEY=""`), and require **Android 10+ (API 29+)**.
+
+| Variant | Application ID | Size | Notes | Download |
+| :--- | :--- | :--- | :--- | :--- |
+| **Debug Universal** *(Safest if R8 is untested on your OEM)* | `com.maxai.assistant.debug` | `542 MiB` (`568,388,890 B`) | Signed (`Android Debug`), `isDebuggable=true`, zero R8 code/resource stripping risk | **[Download `JARVIS-v1.0.0-debug.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.0/JARVIS-v1.0.0-debug.apk)** |
+| **Release R8 Universal** | `com.maxai.assistant` | `451 MiB` (`473,367,471 B`) | R8 minified + shrunk, `isDebuggable=false`, signed with local debug keystore for universal sideloading | **[Download `JARVIS-v1.0.0-release.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.0/JARVIS-v1.0.0-release.apk)** |
+| **Checksums** | — | `182 B` | SHA-256 verification file | **[Download `SHA256SUMS.txt`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.0/SHA256SUMS.txt)** |
+
+### Quick Install Steps
+1. Download either APK above onto your Android 10+ device (or browse the [Releases page](https://github.com/smukulsaini369090-hub/JARVIS/releases)).
+2. Allow **Install unknown apps** for your browser or file manager when prompted, then tap **Install**.
+3. Open **MAX AI Assistant**, complete onboarding permissions (Accessibility, Overlay, Microphone as needed), and enter your own Gemini API key in **Settings / Onboarding** (BYOK).
+4. **SHA-256 Verification**:
+   - `JARVIS-v1.0.0-debug.apk`: `c7db5d15495f41d6a326d7364adda662528c58404b10476f3f09351cb38a21ef`
+   - `JARVIS-v1.0.0-release.apk`: `f22b23a0ae86629631de6f32d8a722daed4c38d927f8420bdf93a0be83d02b46`
+
+> Note: Because `JARVIS-v1.0.0-release.apk` is signed with the shared local debug certificate (rather than a private Play/release keystore) and R8 release runtime behavior was not launched on a physical device in CI, use `JARVIS-v1.0.0-debug.apk` if you encounter any device-specific issue, or rebuild with your own release keystore for distribution.
 
 ---
 
