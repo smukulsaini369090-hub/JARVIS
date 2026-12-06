@@ -2,10 +2,10 @@ package com.maxai.jarvis.util
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.maxai.jarvis.di.createResilientEncryptedPrefs
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.Types
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import timber.log.Timber
 import java.io.File
 
@@ -37,11 +37,32 @@ object ConversationManager {
         }
     }
 
-    private val moshi = Moshi.Builder()
-        .add(KotlinJsonAdapterFactory())
-        .build()
-    private val listType = Types.newParameterizedType(List::class.java, ConversationTurn::class.java)
-    private val adapter = moshi.adapter<List<ConversationTurn>>(listType)
+    private fun encodeTurnsJson(snapshot: List<ConversationTurn>): String {
+        val arr = JsonArray()
+        for (turn in snapshot) {
+            val item = JsonObject().apply {
+                addProperty("prompt", turn.prompt)
+                turn.action?.let { add("action", MessageParser.aiActionToJsonObject(it)) }
+            }
+            arr.add(item)
+        }
+        return arr.toString()
+    }
+
+    private fun decodeTurnsJson(rawJson: String): List<ConversationTurn>? {
+        val arr = runCatching { JsonParser.parseString(rawJson) }.getOrNull()
+            ?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
+        val restored = mutableListOf<ConversationTurn>()
+        for (el in arr) {
+            val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val promptEl = obj.get("prompt") ?: continue
+            if (!promptEl.isJsonPrimitive) continue
+            val actionObj = obj.get("action")?.takeIf { it.isJsonObject }?.asJsonObject
+            val action = actionObj?.let { MessageParser.aiActionFromJsonObject(it) }
+            restored.add(ConversationTurn(prompt = promptEl.asString, action = action))
+        }
+        return restored
+    }
 
     fun record(prompt: String, action: AiAction?, context: Context? = null) {
         LastActionRegistry.record(prompt, action)
@@ -92,7 +113,7 @@ object ConversationManager {
                 }
 
                 if (!json.isNullOrBlank()) {
-                    val restored = adapter.fromJson(json)
+                    val restored = decodeTurnsJson(json)
                     if (restored != null) {
                         synchronized(lock) {
                             history.clear()
@@ -111,7 +132,7 @@ object ConversationManager {
         try {
             val appContext = context.applicationContext ?: context
             val prefs = securePrefs(appContext)
-            val json = adapter.toJson(snapshot)
+            val json = encodeTurnsJson(snapshot)
             if (prefs.edit().putString(KEY_HISTORY_JSON, json).commit()) {
                 val legacyFile = File(appContext.cacheDir, LEGACY_HISTORY_FILE)
                 if (legacyFile.exists()) {

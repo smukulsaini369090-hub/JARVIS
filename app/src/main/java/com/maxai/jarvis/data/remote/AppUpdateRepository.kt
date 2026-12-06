@@ -95,7 +95,8 @@ class AppUpdateRepository private constructor(
     private val downloadClient: OkHttpClient,
     private val latestReleaseApiUrl: String,
     private val installedVersionName: String,
-    private val isDebugBuild: Boolean
+    private val isDebugBuild: Boolean,
+    private val supportedAbis: List<String>
 ) {
 
     @Inject
@@ -109,7 +110,8 @@ class AppUpdateRepository private constructor(
         downloadClient = defaultClient(readTimeoutSec = 60L),
         latestReleaseApiUrl = DEFAULT_LATEST_RELEASE_URL,
         installedVersionName = BuildConfig.VERSION_NAME,
-        isDebugBuild = BuildConfig.DEBUG
+        isDebugBuild = BuildConfig.DEBUG,
+        supportedAbis = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList())
     )
 
     @VisibleForTesting
@@ -119,7 +121,8 @@ class AppUpdateRepository private constructor(
         client: OkHttpClient,
         latestReleaseApiUrl: String = DEFAULT_LATEST_RELEASE_URL,
         installedVersionName: String = "1.0",
-        isDebugBuild: Boolean = false
+        isDebugBuild: Boolean = false,
+        supportedAbis: List<String> = emptyList()
     ) : this(
         context = context,
         preferenceManager = preferenceManager,
@@ -127,7 +130,8 @@ class AppUpdateRepository private constructor(
         downloadClient = client,
         latestReleaseApiUrl = latestReleaseApiUrl,
         installedVersionName = installedVersionName,
-        isDebugBuild = isDebugBuild
+        isDebugBuild = isDebugBuild,
+        supportedAbis = supportedAbis
     )
 
     private val _downloadState = MutableStateFlow<ApkDownloadState>(ApkDownloadState.Idle)
@@ -144,7 +148,7 @@ class AppUpdateRepository private constructor(
             val payload = fetchLatestReleaseJson(cachedEtag)
                 ?: return@withContext UpdateCheckResult.Failed("No release metadata available.")
 
-            val release = parseReleaseJson(payload, isDebugBuild)
+            val release = parseReleaseJson(payload, isDebugBuild, supportedAbis)
                 ?: return@withContext UpdateCheckResult.UpToDate(installedVersionName)
 
             if (compareVersions(release.tagName, installedVersionName) <= 0) {
@@ -396,7 +400,11 @@ class AppUpdateRepository private constructor(
             })
         }
 
-        internal fun parseReleaseJson(rawJson: String, isDebugBuild: Boolean): AppReleaseInfo? {
+        internal fun parseReleaseJson(
+            rawJson: String,
+            isDebugBuild: Boolean,
+            supportedAbis: List<String> = emptyList()
+        ): AppReleaseInfo? {
             val root = runCatching {
                 JsonParser.parseString(rawJson).takeIf { it.isJsonObject }?.asJsonObject
             }.getOrNull() ?: return null
@@ -424,7 +432,7 @@ class AppUpdateRepository private constructor(
             }
             if (apkAssets.isEmpty()) return null
 
-            val chosen = selectBestApkAsset(apkAssets, isDebugBuild) ?: return null
+            val chosen = selectBestApkAsset(apkAssets, isDebugBuild, supportedAbis) ?: return null
             val assetName = chosen.optString("name").orEmpty()
             val downloadUrl = chosen.optString("browser_download_url").orEmpty()
             if (!isTrustedGitHubUrl(downloadUrl)) return null
@@ -447,14 +455,45 @@ class AppUpdateRepository private constructor(
             )
         }
 
-        private fun selectBestApkAsset(assets: List<JsonObject>, isDebugBuild: Boolean): JsonObject? {
-            if (isDebugBuild) {
-                return assets.firstOrNull { it.optString("name")?.contains("debug", ignoreCase = true) == true }
-                    ?: assets.firstOrNull()
+        private val KNOWN_ABI_TAGS = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+
+        internal fun selectBestApkAsset(
+            assets: List<JsonObject>,
+            isDebugBuild: Boolean,
+            supportedAbis: List<String> = emptyList()
+        ): JsonObject? {
+            val variantCandidates = if (isDebugBuild) {
+                assets.filter { it.optString("name")?.contains("debug", ignoreCase = true) == true }
+                    .ifEmpty { assets }
+            } else {
+                assets.filter {
+                    val name = it.optString("name").orEmpty()
+                    name.contains("release", ignoreCase = true) || !name.contains("debug", ignoreCase = true)
+                }.ifEmpty { assets }
             }
-            return assets.firstOrNull { it.optString("name")?.contains("release", ignoreCase = true) == true }
-                ?: assets.firstOrNull { it.optString("name")?.contains("debug", ignoreCase = true) == false }
-                ?: assets.firstOrNull()
+
+            // Prefer exact matching ABI split from highest-priority device ABI first (e.g. arm64-v8a ~159 MB)
+            for (abi in supportedAbis) {
+                val matched = variantCandidates.firstOrNull {
+                    it.optString("name")?.contains(abi, ignoreCase = true) == true
+                }
+                if (matched != null) return matched
+            }
+
+            // Fallback to generic/universal asset with no conflicting ABI marker
+            val universal = variantCandidates.firstOrNull { asset ->
+                val name = asset.optString("name")?.lowercase(Locale.US).orEmpty()
+                KNOWN_ABI_TAGS.none { abiTag -> name.contains(abiTag) }
+            }
+            if (universal != null) return universal
+
+            // If running on JVM tests / unknown ABI list, prefer arm64-v8a before other splits
+            if (supportedAbis.isEmpty()) {
+                return variantCandidates.firstOrNull {
+                    it.optString("name")?.contains("arm64-v8a", ignoreCase = true) == true
+                } ?: variantCandidates.firstOrNull()
+            }
+            return null
         }
 
         /**

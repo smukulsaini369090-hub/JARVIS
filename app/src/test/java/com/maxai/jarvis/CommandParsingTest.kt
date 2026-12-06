@@ -88,4 +88,27 @@ class CommandParsingTest {
         
         assertEquals("amit saini rohtakiya song", result)
     }
+
+    @Test
+    fun testAiActionZeroReflectionGsonPreservesDefaultsAndNestedSteps() {
+        val raw = """
+            {
+              "type": "AUTOMATION",
+              "steps": [
+                {"type": "OPEN_APP", "target": "WhatsApp"},
+                {"type": "MESSAGING", "recipient": "Mummy", "platform": "WhatsApp", "message": "Reached safely", "continueOnError": false}
+              ]
+            }
+        """.trimIndent()
+        val parsed = MessageParser.parseAiActionJson(raw)
+        Assert.assertNotNull(parsed)
+        assertEquals("AUTOMATION", parsed?.type)
+        Assert.assertTrue(parsed?.continueOnError == true)
+        assertEquals(2, parsed?.steps?.size)
+        assertEquals(false, parsed?.steps?.get(1)?.continueOnError)
+
+        val encoded = MessageParser.aiActionToJsonObject(parsed!!).toString()
+        val reparsed = MessageParser.parseAiActionJson(encoded)
+        assertEquals(parsed, reparsed)
+    }
 }

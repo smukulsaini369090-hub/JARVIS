@@ -82,48 +82,59 @@ jobs:
           STAGE="${RUNNER_TEMP}/release_assets"
           mkdir -p "$STAGE"
 
-          DBG_SRC="app/build/outputs/apk/debug/app-debug.apk"
-          REL_SRC="app/build/outputs/apk/release/app-release-unsigned.apk"
-          DBG_OUT="${STAGE}/JARVIS-${TAG}-debug.apk"
-          REL_OUT="${STAGE}/JARVIS-${TAG}-release.apk"
+          DBG_ARM64_SRC="app/build/outputs/apk/debug/app-arm64-v8a-debug.apk"
+          REL_ARM64_SRC="app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk"
+          REL_ARM32_SRC="app/build/outputs/apk/release/app-armeabi-v7a-release-unsigned.apk"
 
-          cp "$DBG_SRC" "$DBG_OUT"
+          DBG_ARM64_OUT="${STAGE}/JARVIS-${TAG}-arm64-v8a-debug.apk"
+          REL_ARM64_OUT="${STAGE}/JARVIS-${TAG}-arm64-v8a-release.apk"
+          REL_ARM32_OUT="${STAGE}/JARVIS-${TAG}-armeabi-v7a-release.apk"
+
+          cp "$DBG_ARM64_SRC" "$DBG_ARM64_OUT"
+
+          sign_apk() {
+            local src="$1"
+            local dst="$2"
+            if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ]; then
+              "${BUILD_TOOLS}/apksigner" sign \
+                --min-sdk-version 29 \
+                --ks "${RUNNER_TEMP}/release.jks" \
+                --ks-pass "env:RELEASE_KEYSTORE_PASS" \
+                --key-pass "env:RELEASE_KEY_PASS" \
+                --ks-key-alias "$RELEASE_KEY_ALIAS" \
+                --out "$dst" \
+                "$src"
+            else
+              "${BUILD_TOOLS}/apksigner" sign \
+                --min-sdk-version 29 \
+                --ks "${HOME}/.android/debug.keystore" \
+                --ks-pass pass:android \
+                --key-pass pass:android \
+                --ks-key-alias androiddebugkey \
+                --out "$dst" \
+                "$src"
+            fi
+          }
 
           if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ]; then
-            echo "Signing release APK with repository release keystore..."
-            KS_FILE="${RUNNER_TEMP}/release.jks"
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KS_FILE"
-            "${BUILD_TOOLS}/apksigner" sign \
-              --min-sdk-version 29 \
-              --ks "$KS_FILE" \
-              --ks-pass "env:RELEASE_KEYSTORE_PASS" \
-              --key-pass "env:RELEASE_KEY_PASS" \
-              --ks-key-alias "$RELEASE_KEY_ALIAS" \
-              --out "$REL_OUT" \
-              "$REL_SRC"
-            rm -f "$KS_FILE"
+            echo "Signing release APKs with repository release keystore..."
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/release.jks"
             SIGN_NOTE="Signed with repository release keystore"
           else
-            echo "Signing release APK with Android debug keystore for sideloading..."
+            echo "Signing release APKs with Android debug keystore for sideloading..."
             KS_FILE="${HOME}/.android/debug.keystore"
             if [ ! -f "$KS_FILE" ]; then
               mkdir -p "${HOME}/.android"
               keytool -genkey -v -keystore "$KS_FILE" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
             fi
-            "${BUILD_TOOLS}/apksigner" sign \
-              --min-sdk-version 29 \
-              --ks "$KS_FILE" \
-              --ks-pass pass:android \
-              --key-pass pass:android \
-              --ks-key-alias androiddebugkey \
-              --out "$REL_OUT" \
-              "$REL_SRC"
             SIGN_NOTE="Signed with standard Android debug certificate for universal sideloading"
           fi
 
-          rm -f "${STAGE}"/*.idsig
+          sign_apk "$REL_ARM64_SRC" "$REL_ARM64_OUT"
+          sign_apk "$REL_ARM32_SRC" "$REL_ARM32_OUT"
+          rm -f "${RUNNER_TEMP}/release.jks" "${STAGE}"/*.idsig
 
-          for APK in "$DBG_OUT" "$REL_OUT"; do
+          for APK in "$DBG_ARM64_OUT" "$REL_ARM64_OUT" "$REL_ARM32_OUT"; do
             echo "=== Verifying $(basename "$APK") ==="
             "${BUILD_TOOLS}/apksigner" verify --print-certs "$APK"
             "${BUILD_TOOLS}/zipalign" -c -P 16 4 "$APK"
@@ -132,13 +143,15 @@ jobs:
 
           (
             cd "$STAGE"
-            sha256sum "JARVIS-${TAG}-release.apk" "JARVIS-${TAG}-debug.apk" > SHA256SUMS.txt
+            sha256sum "JARVIS-${TAG}-arm64-v8a-release.apk" "JARVIS-${TAG}-armeabi-v7a-release.apk" "JARVIS-${TAG}-arm64-v8a-debug.apk" > SHA256SUMS.txt
           )
 
-          DBG_BYTES=$(wc -c < "$DBG_OUT")
-          REL_BYTES=$(wc -c < "$REL_OUT")
-          DBG_SHA=$(sha256sum "$DBG_OUT" | awk '{print $1}')
-          REL_SHA=$(sha256sum "$REL_OUT" | awk '{print $1}')
+          REL_ARM64_BYTES=$(wc -c < "$REL_ARM64_OUT")
+          REL_ARM32_BYTES=$(wc -c < "$REL_ARM32_OUT")
+          DBG_ARM64_BYTES=$(wc -c < "$DBG_ARM64_OUT")
+          REL_ARM64_SHA=$(sha256sum "$REL_ARM64_OUT" | awk '{print $1}')
+          REL_ARM32_SHA=$(sha256sum "$REL_ARM32_OUT" | awk '{print $1}')
+          DBG_ARM64_SHA=$(sha256sum "$DBG_ARM64_OUT" | awk '{print $1}')
 
           PREV_TAG=$(git tag --sort=-v:refname | grep -E '^v[0-9]' | grep -Fxv "$TAG" | head -n 1 || true)
           if [ -n "$PREV_TAG" ]; then
@@ -158,17 +171,19 @@ jobs:
 
           ---
 
-          Verified CI build from source (all JVM unit tests passed, **16KB page-aligned** via \`zipalign -P 16\`, \`apksigner\` verified, \`DEFAULT_GEMINI_KEY=""\` BYOK, Android 10+ / API 29+, Target SDK 37).
+          Verified CI build from source (all JVM unit tests passed, **16KB page-aligned** via \`zipalign -P 16\`, \`apksigner\` verified, \`DEFAULT_GEMINI_KEY=""\` BYOK, Android 10+ / API 29+, Target SDK 37). Per-ABI splits keep phone downloads ~3x smaller than universal builds.
 
           ### Included APKs
-          - **\`JARVIS-${TAG}-debug.apk\`** (\`${DBG_BYTES}\` bytes, \`com.maxai.assistant.debug\`, \`isDebuggable=true\`): Signed universal APK with zero R8 stripping risk (recommended if R8 release behavior has not been live-tested on your specific OEM).
-            - SHA-256: \`${DBG_SHA}\`
-          - **\`JARVIS-${TAG}-release.apk\`** (\`${REL_BYTES}\` bytes, \`com.maxai.assistant\`, \`isDebuggable=false\`): R8-minified & resource-shrunk universal APK (${SIGN_NOTE}).
-            - SHA-256: \`${REL_SHA}\`
-          - **\`SHA256SUMS.txt\`**: Verified SHA-256 checksums for both APKs.
+          - **\`JARVIS-${TAG}-arm64-v8a-release.apk\`** (\`${REL_ARM64_BYTES}\` bytes, \`com.maxai.assistant\`, \`isDebuggable=false\`): Recommended for 99% of modern 64-bit Android phones (${SIGN_NOTE}).
+            - SHA-256: \`${REL_ARM64_SHA}\`
+          - **\`JARVIS-${TAG}-armeabi-v7a-release.apk\`** (\`${REL_ARM32_BYTES}\` bytes, \`com.maxai.assistant\`, \`isDebuggable=false\`): For 32-bit ARM devices (${SIGN_NOTE}).
+            - SHA-256: \`${REL_ARM32_SHA}\`
+          - **\`JARVIS-${TAG}-arm64-v8a-debug.apk\`** (\`${DBG_ARM64_BYTES}\` bytes, \`com.maxai.assistant.debug\`, \`isDebuggable=true\`): Debug build with zero R8 stripping risk.
+            - SHA-256: \`${DBG_ARM64_SHA}\`
+          - **\`SHA256SUMS.txt\`**: Verified SHA-256 checksums for all APKs.
 
           ### Quick Install
-          1. Download either APK onto an Android 10+ device and allow **Install unknown apps** (future updates notify automatically inside the app).
+          1. Download the matching APK for your device (most modern phones use \`arm64-v8a\`) and allow **Install unknown apps**. Future updates notify automatically inside the app.
           2. Grant Accessibility, Overlay, and Microphone permissions as prompted, and enter your own Gemini API key in Settings / Onboarding.
           EOF
 
@@ -184,8 +199,9 @@ jobs:
           DIR="${ASSET_DIR}"
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" \
-              "${DIR}/JARVIS-${TAG}-debug.apk" \
-              "${DIR}/JARVIS-${TAG}-release.apk" \
+              "${DIR}/JARVIS-${TAG}-arm64-v8a-release.apk" \
+              "${DIR}/JARVIS-${TAG}-armeabi-v7a-release.apk" \
+              "${DIR}/JARVIS-${TAG}-arm64-v8a-debug.apk" \
               "${DIR}/SHA256SUMS.txt" \
               --repo "${{ github.repository }}" \
               --clobber
@@ -197,8 +213,9 @@ jobs:
               --latest
           else
             gh release create "$TAG" \
-              "${DIR}/JARVIS-${TAG}-debug.apk" \
-              "${DIR}/JARVIS-${TAG}-release.apk" \
+              "${DIR}/JARVIS-${TAG}-arm64-v8a-release.apk" \
+              "${DIR}/JARVIS-${TAG}-armeabi-v7a-release.apk" \
+              "${DIR}/JARVIS-${TAG}-arm64-v8a-debug.apk" \
               "${DIR}/SHA256SUMS.txt" \
               --repo "${{ github.repository }}" \
               --verify-tag \

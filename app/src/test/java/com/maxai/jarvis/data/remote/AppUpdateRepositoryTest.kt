@@ -225,4 +225,53 @@ class AppUpdateRepositoryTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `parseReleaseJson selects lightest compatible ABI split and prevents cross-ABI mismatch`() {
+        val multiAbiJson = """
+            {
+              "tag_name": "v1.0.2",
+              "name": "MAX AI / JARVIS v1.0.2",
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://github.com/smukulsaini369090-hub/JARVIS/releases/tag/v1.0.2",
+              "body": "- Split APKs & Moshi cleanup",
+              "assets": [
+                {
+                  "name": "JARVIS-v1.0.2-armeabi-v7a-release.apk",
+                  "size": 135000000,
+                  "state": "uploaded",
+                  "browser_download_url": "https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.2/JARVIS-v1.0.2-armeabi-v7a-release.apk"
+                },
+                {
+                  "name": "JARVIS-v1.0.2-arm64-v8a-release.apk",
+                  "size": 165000000,
+                  "state": "uploaded",
+                  "browser_download_url": "https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.2/JARVIS-v1.0.2-arm64-v8a-release.apk"
+                },
+                {
+                  "name": "JARVIS-v1.0.2-arm64-v8a-debug.apk",
+                  "size": 200000000,
+                  "state": "uploaded",
+                  "browser_download_url": "https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.2/JARVIS-v1.0.2-arm64-v8a-debug.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val arm64Rel = AppUpdateRepository.parseReleaseJson(multiAbiJson, isDebugBuild = false, supportedAbis = listOf("arm64-v8a", "armeabi-v7a"))
+        assertEquals("JARVIS-v1.0.2-arm64-v8a-release.apk", arm64Rel?.apkAssetName)
+
+        val arm32Rel = AppUpdateRepository.parseReleaseJson(multiAbiJson, isDebugBuild = false, supportedAbis = listOf("armeabi-v7a"))
+        assertEquals("JARVIS-v1.0.2-armeabi-v7a-release.apk", arm32Rel?.apkAssetName)
+
+        val arm64Dbg = AppUpdateRepository.parseReleaseJson(multiAbiJson, isDebugBuild = true, supportedAbis = listOf("arm64-v8a"))
+        assertEquals("JARVIS-v1.0.2-arm64-v8a-debug.apk", arm64Dbg?.apkAssetName)
+
+        val x86Mismatch = AppUpdateRepository.parseReleaseJson(multiAbiJson, isDebugBuild = false, supportedAbis = listOf("x86_64"))
+        assertNull("Incompatible ARM-only release must not be offered to pure x86_64 device", x86Mismatch)
+
+        val universalFallback = AppUpdateRepository.parseReleaseJson(sampleReleaseJson("v1.0.1"), isDebugBuild = false, supportedAbis = listOf("x86_64"))
+        assertEquals("JARVIS-v1.0.1-release.apk", universalFallback?.apkAssetName)
+    }
 }

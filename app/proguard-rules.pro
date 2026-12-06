@@ -73,14 +73,12 @@
 -keep interface androidx.navigation3.** { *; }
 -keep class com.maxai.jarvis.navigation.** { *; }
 
-# 13. Retrofit & OkHttp & Moshi & Gson
+# 13. OkHttp & Gson
 -keepattributes Signature, InnerClasses, EnclosingMethod
 -keepclassmembers class * {
     @com.google.gson.annotations.SerializedName <fields>;
-    @com.squareup.moshi.Json <fields>;
 }
 -dontwarn okhttp3.**
--dontwarn retrofit2.**
 
 # 14. MediaPipe, LiteRT & Vosk STT Native Keep
 -keep class com.google.mediapipe.framework.** { *; }
@@ -90,7 +88,6 @@
 -keep class com.google.ai.edge.litert.** { *; }
 -keep class org.tensorflow.lite.** { *; }
 -keep class com.google.android.libraries.tensorflow.** { *; }
--keep class * extends com.squareup.moshi.JsonAdapter { public <init>(...); }
 
 # 15. Room Database Generated Implementation
 -keep class * extends androidx.room.RoomDatabase

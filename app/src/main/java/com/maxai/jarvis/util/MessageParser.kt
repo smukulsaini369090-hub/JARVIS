@@ -5,14 +5,15 @@ import android.content.Context
 import android.app.ActivityManager
 import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.tasks.await
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.maxai.jarvis.data.model.NotificationCategory
 import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
 import com.maxai.jarvis.data.remote.GeminiRestClient
 import com.maxai.jarvis.data.security.GeminiKeyManager
-import com.squareup.moshi.JsonClass
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -21,7 +22,6 @@ import timber.log.Timber
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 
-@JsonClass(generateAdapter = true)
 data class AiAction(
     val type: String, // "MESSAGING", "SYSTEM_CONTROL", "NAVIGATION", "AUTOMATION", "VISION", "CHAT", "OPEN_APP", "SEARCH", "CALL", "MEDIA", "ALARM", "TIMER", "STOPWATCH", "CALENDAR", "NOTE", "TRANSLATION", "CALCULATION", "ROUTINE", "SEMANTIC_CLICK", "EXTRACT_DATA"
     val recipient: String? = null,
@@ -44,11 +44,65 @@ object MessageParser {
     private val llmMutex = Mutex()
     private var idleReleaseJob: Job? = null
     private val parserScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    
-    private val moshi = Moshi.Builder()
-        .add(KotlinJsonAdapterFactory())
-        .build()
-    private val intentAdapter = moshi.adapter(AiAction::class.java)
+
+    internal fun parseAiActionJson(rawJson: String): AiAction? {
+        val el = runCatching { JsonParser.parseString(rawJson) }.getOrNull() ?: return null
+        val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        return aiActionFromJsonObject(obj)
+    }
+
+    internal fun aiActionFromJsonObject(obj: JsonObject): AiAction? {
+        val type = obj.optString("type")?.takeIf { it.isNotBlank() } ?: return null
+        val stepsArr = obj.get("steps")?.takeIf { it.isJsonArray }?.asJsonArray
+        val steps = stepsArr?.mapNotNull { stepEl ->
+            stepEl.takeIf { it.isJsonObject }?.asJsonObject?.let { aiActionFromJsonObject(it) }
+        }
+        return AiAction(
+            type = type,
+            recipient = obj.optString("recipient"),
+            platform = obj.optString("platform"),
+            message = obj.optString("message"),
+            target = obj.optString("target"),
+            value = obj.optString("value"),
+            response = obj.optString("response"),
+            steps = steps,
+            continueOnError = obj.optBoolean("continueOnError", default = true),
+            time = obj.optString("time"),
+            title = obj.optString("title"),
+            payloadKey = obj.optString("payloadKey")
+        )
+    }
+
+    internal fun aiActionToJsonObject(action: AiAction): JsonObject {
+        return JsonObject().apply {
+            addProperty("type", action.type)
+            action.recipient?.let { addProperty("recipient", it) }
+            action.platform?.let { addProperty("platform", it) }
+            action.message?.let { addProperty("message", it) }
+            action.target?.let { addProperty("target", it) }
+            action.value?.let { addProperty("value", it) }
+            action.response?.let { addProperty("response", it) }
+            action.steps?.let { list ->
+                val arr = JsonArray()
+                list.forEach { child -> arr.add(aiActionToJsonObject(child)) }
+                add("steps", arr)
+            }
+            addProperty("continueOnError", action.continueOnError)
+            action.time?.let { addProperty("time", it) }
+            action.title?.let { addProperty("title", it) }
+            action.payloadKey?.let { addProperty("payloadKey", it) }
+        }
+    }
+
+    private fun JsonObject.optString(key: String): String? {
+        val el: JsonElement = get(key) ?: return null
+        return if (el.isJsonPrimitive) el.asString else null
+    }
+
+    private fun JsonObject.optBoolean(key: String, default: Boolean): Boolean {
+        val el: JsonElement = get(key) ?: return default
+        return if (el.isJsonPrimitive) runCatching { el.asBoolean }.getOrDefault(default) else default
+    }
 
     private suspend fun ensureLlmInitialized(context: Context) {
         if (llmInference != null) {
@@ -253,8 +307,10 @@ object MessageParser {
             
             if (jsonStart != -1 && jsonEnd != -1) {
                 try {
-                    val action = intentAdapter.fromJson(rawResponse.substring(jsonStart, jsonEnd + 1))
-                    return@withContext ContextLeakageSanitizer.validateAndSanitize(action)
+                    val action = parseAiActionJson(rawResponse.substring(jsonStart, jsonEnd + 1))
+                    if (action != null) {
+                        return@withContext ContextLeakageSanitizer.validateAndSanitize(action)
+                    }
                 } catch (e: Exception) {
                     Timber.w("JSON parsing failed, falling back to CHAT wrapper: ${e.message}")
                 }
@@ -479,8 +535,10 @@ object MessageParser {
                     val jsonStart = it.indexOf("{")
                     val jsonEnd = it.lastIndexOf("}")
                     if ((jsonStart != -1) && (jsonEnd != -1)) {
-                        val action = intentAdapter.fromJson(it.substring(jsonStart, jsonEnd + 1))
-                        return ContextLeakageSanitizer.validateAndSanitize(action)
+                        val action = parseAiActionJson(it.substring(jsonStart, jsonEnd + 1))
+                        if (action != null) {
+                            return ContextLeakageSanitizer.validateAndSanitize(action)
+                        }
                     }
                 }
             }
