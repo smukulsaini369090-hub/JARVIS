@@ -18,10 +18,6 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        
-        // Load API Key from local.properties or environment
-        val apiKey = project.findProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: ""
-        buildConfigField("String", "DEFAULT_GEMINI_KEY", "\"$apiKey\"")
 
         externalNativeBuild {
             cmake {
@@ -38,14 +34,20 @@ android {
     }
 
     buildTypes {
+        val localApiKey = (project.findProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
+            .toString()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
         debug {
             isMinifyEnabled = false
             applicationIdSuffix = ".debug"
             isDebuggable = true
+            buildConfigField("String", "DEFAULT_GEMINI_KEY", "\"$localApiKey\"")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            buildConfigField("String", "DEFAULT_GEMINI_KEY", "\"\"")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             optimization {
                 enable = true
@@ -63,7 +65,7 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -142,7 +144,7 @@ dependencies {
     // Firebase App Check Dependencies
     implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
     implementation("com.google.firebase:firebase-appcheck-playintegrity")
-    implementation("com.google.firebase:firebase-appcheck-debug")
+    debugImplementation("com.google.firebase:firebase-appcheck-debug")
     implementation("com.google.firebase:firebase-appcheck-ktx")
     
     testImplementation(libs.androidx.core)
@@ -172,4 +174,21 @@ configurations.all {
         force(libs.gdt.api)
         force(libs.gdt.backend)
     }
+}
+
+class RoomSchemaArgProvider(
+    @get:org.gradle.api.tasks.InputDirectory
+    @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+    val schemaDir: File
+) : org.gradle.process.CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf("room.schemaLocation=${schemaDir.path}")
+}
+
+ksp {
+    val schemasDir = File(projectDir, "schemas").apply { mkdirs() }
+    arg(RoomSchemaArgProvider(schemasDir))
+}
+
+tasks.matching { it.name == "kspReleaseKotlin" }.configureEach {
+    mustRunAfter("kspDebugKotlin")
 }

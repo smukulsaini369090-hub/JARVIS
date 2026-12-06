@@ -5,24 +5,40 @@ import android.content.Context
 import android.content.Intent
 import android.telephony.TelephonyManager
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicLong
 
 class CallReceiver : BroadcastReceiver() {
 
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == TelephonyManager.ACTION_PHONE_STATE_CHANGED) {
-            val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
-            val incomingNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+    companion object {
+        private const val RING_DEDUP_WINDOW_MS = 1500L
+        private val lastAnonymousRingAtMs = AtomicLong(0L)
+    }
 
-            Timber.d("Phone State: $state, Number: $incomingNumber")
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
+        val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
+        @Suppress("DEPRECATION")
+        val incomingNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+            ?.takeIf { it.isNotBlank() }
 
-            if (state == TelephonyManager.EXTRA_STATE_RINGING) {
-                // Broadcast to Accessibility Service
-                val callIntent = Intent("com.maxai.jarvis.NEW_CALL").apply {
-                    setPackage(context.packageName)
-                    putExtra("phoneNumber", incomingNumber ?: "Unknown")
+        Timber.d("Phone State: $state")
+        if (state == TelephonyManager.EXTRA_STATE_RINGING) {
+            val now = System.currentTimeMillis()
+            if (incomingNumber == null) {
+                val prev = lastAnonymousRingAtMs.get()
+                if (now - prev < RING_DEDUP_WINDOW_MS) {
+                    return
                 }
-                context.sendBroadcast(callIntent)
+                lastAnonymousRingAtMs.set(now)
+            } else {
+                lastAnonymousRingAtMs.set(now)
             }
+
+            val callIntent = Intent("com.maxai.jarvis.NEW_CALL").apply {
+                setPackage(context.packageName)
+                putExtra("phoneNumber", incomingNumber ?: "Incoming caller")
+            }
+            context.sendBroadcast(callIntent)
         }
     }
 }

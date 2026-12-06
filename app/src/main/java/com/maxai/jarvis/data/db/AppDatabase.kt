@@ -24,7 +24,7 @@ import com.maxai.jarvis.data.model.User
         ChatSessionEntity::class
     ],
     version = 7,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {

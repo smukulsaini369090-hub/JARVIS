@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <cache-path name="my_cache" path="." />
-    <files-path name="my_files" path="." />
+    <cache-path name="voice_reports" path="reports/" />
 </paths>

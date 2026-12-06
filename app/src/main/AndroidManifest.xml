@@ -31,6 +31,7 @@
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -57,6 +58,8 @@
     <application
         android:name=".MaxAiApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -108,7 +111,13 @@
             android:name=".util.ScreenRecordingService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
+            android:foregroundServiceType="mediaProjection|microphone" />
+
+        <service
+            android:name=".util.ModelDownloadService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <service
             android:name=".service.MaxWakeWordService"
@@ -137,6 +146,7 @@
 
         <service
             android:name=".service.MaxRecognitionService"
+            android:permission="android.permission.BIND_RECOGNITION_SERVICE"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.speech.RecognitionService" />
@@ -158,8 +168,7 @@
         <receiver
             android:name=".util.BootReceiver"
             android:enabled="true"
-            android:exported="false"
-            android:permission="com.maxai.jarvis.permission.INTERNAL_COMMAND">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
@@ -169,8 +178,7 @@
         <receiver
             android:name=".util.CallReceiver"
             android:enabled="true"
-            android:exported="true"
-            android:permission="com.maxai.jarvis.permission.INTERNAL_COMMAND">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.PHONE_STATE" />
             </intent-filter>

@@ -13,11 +13,11 @@
     <string name="disclosure_title">Prominent Disclosure</string>
     <string name="disclosure_intro">To enable hands-free OS automation, MAX AI Assistant requires the following permissions. Please review how we use your data.</string>
     <string name="disclosure_mic_title">Microphone API</string>
-    <string name="disclosure_mic_desc">Required for wake-word detection and voice command parsing. All audio processing is 100% offline and stays on your device.</string>
+    <string name="disclosure_mic_desc">Required for local wake-word detection and voice command recognition. Wake-word detection runs offline on your device; spoken queries are transcribed using your selected speech engine.</string>
     <string name="disclosure_a11y_title">AccessibilityService API</string>
-    <string name="disclosure_a11y_desc">Essential for performing clicks, scrolls, and navigation across other applications on your behalf. This API is only used to execute your specific voice commands and is never used for background data collection or monitoring.</string>
-    <string name="disclosure_data_title">Offline-First Privacy</string>
-    <string name="disclosure_data_desc">MAX AI does not have a central server for your personal data. All AI inference and automation logic happens locally to ensure maximum security and privacy.</string>
+    <string name="disclosure_a11y_desc">Essential for performing clicks, scrolls, and navigation across other applications on your behalf. This API is only used to execute your specific commands and is never used for background monitoring.</string>
+    <string name="disclosure_data_title">Local-First Privacy</string>
+    <string name="disclosure_data_desc">MAX AI stores your history, notes, and keys encrypted on your device and masks PII before sending optional cloud Gemini API prompts when enabled.</string>
     <string name="agree_continue">Agree &amp; Continue</string>
     <string name="exit_app">Exit</string>
 </resources>

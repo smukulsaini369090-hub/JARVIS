@@ -36,15 +36,39 @@ object AppModule {
     @Provides
     @Singleton
     fun provideEncryptedSharedPreferences(@ApplicationContext context: Context): SharedPreferences {
+        return createResilientEncryptedPrefs(context, "maxai_secure_prefs")
+    }
+}
+
+internal fun createResilientEncryptedPrefs(
+    context: Context,
+    prefsName: String,
+    onCorrupted: (() -> Unit)? = null
+): SharedPreferences {
+    fun build(): SharedPreferences {
         val masterKey = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
         return EncryptedSharedPreferences.create(
             context,
-            "maxai_secure_prefs",
+            prefsName,
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
+    }
+
+    return try {
+        build()
+    } catch (e: java.security.GeneralSecurityException) {
+        timber.log.Timber.e(e, "EncryptedSharedPreferences corrupted for $prefsName; resetting cleanly")
+        context.deleteSharedPreferences(prefsName)
+        onCorrupted?.invoke()
+        build()
+    } catch (e: java.io.IOException) {
+        timber.log.Timber.e(e, "EncryptedSharedPreferences IO error for $prefsName; resetting cleanly")
+        context.deleteSharedPreferences(prefsName)
+        onCorrupted?.invoke()
+        build()
     }
 }

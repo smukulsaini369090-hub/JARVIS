@@ -16,6 +16,7 @@ enum class StorageTier {
  */
 object IoProfiler {
 
+    @Volatile
     private var cachedTier: StorageTier? = null
 
     fun init(context: Context) {

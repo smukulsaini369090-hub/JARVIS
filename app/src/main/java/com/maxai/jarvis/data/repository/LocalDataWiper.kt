@@ -64,6 +64,7 @@ class LocalDataWiper @Inject constructor(
             runCatching { com.maxai.jarvis.util.LastActionRegistry.clear() }.onFailure { Timber.w(it, "LastActionRegistry clear failed") }
 
             runCatching {
+                File(context.cacheDir, "reports/report_voice_note.m4a").takeIf { it.exists() }?.delete()
                 File(context.cacheDir, "report_voice_note.m4a").takeIf { it.exists() }?.delete()
                 File(context.cacheDir, "maxai_crash_dump.txt").takeIf { it.exists() }?.delete()
             }.onFailure { Timber.w(it, "Temp cache file cleanup failed") }

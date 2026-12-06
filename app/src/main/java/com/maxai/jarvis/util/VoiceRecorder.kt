@@ -20,7 +20,8 @@ class VoiceRecorder(private val context: Context) {
 
     fun startRecording(): File? {
         stopRecordingInternal(markDisposed = false)
-        val file = File(context.cacheDir, "report_voice_note.m4a")
+        val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
+        val file = File(reportsDir, "report_voice_note.m4a")
         val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             MediaRecorder(context)
         } else {

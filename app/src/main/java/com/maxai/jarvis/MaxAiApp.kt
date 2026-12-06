@@ -3,11 +3,13 @@ package com.maxai.jarvis
 import android.app.Application
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
-import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import com.maxai.jarvis.data.repository.AiRepository
 import com.maxai.jarvis.util.*
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -15,6 +17,7 @@ import javax.inject.Inject
 class MaxAiApp : Application() {
 
     @Inject lateinit var aiRepository: AiRepository
+    private val appInitScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -25,20 +28,8 @@ class MaxAiApp : Application() {
                 FirebaseApp.initializeApp(this)
             }
 
-            // Initialize Firebase App Check with Play Integrity (and Debug provider for local builds)
             if (FirebaseApp.getApps(this).isNotEmpty()) {
-                val firebaseAppCheck = FirebaseAppCheck.getInstance()
-                if (BuildConfig.DEBUG) {
-                    firebaseAppCheck.installAppCheckProviderFactory(
-                        DebugAppCheckProviderFactory.getInstance()
-                    )
-                    Timber.d("Firebase App Check initialized with DebugAppCheckProviderFactory")
-                } else {
-                    firebaseAppCheck.installAppCheckProviderFactory(
-                        PlayIntegrityAppCheckProviderFactory.getInstance()
-                    )
-                    Timber.d("Firebase App Check initialized with PlayIntegrityAppCheckProviderFactory")
-                }
+                AppCheckInstaller.install(FirebaseAppCheck.getInstance())
             }
         } catch (e: Exception) {
             Timber.e(e, "Firebase initialization handled safely: ${e.message}")
@@ -49,7 +40,9 @@ class MaxAiApp : Application() {
         }
         
         CpuProfiler.init()
-        IoProfiler.init(this)
+        appInitScope.launch {
+            IoProfiler.init(this@MaxAiApp)
+        }
         MemoryOptimizer.init(this)
         ThermalMonitor.init(this)
         setupGlobalExceptionHandler()

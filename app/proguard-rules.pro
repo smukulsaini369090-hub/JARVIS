@@ -1,11 +1,9 @@
 # MAX AI Adaptive Security Framework - ProGuard/R8 Rules
 # Implementation focused on aggressive obfuscation while maintaining Accessibility Engine stability.
 
-# 1. Aggressive Obfuscation & Optimization
+# 1. Obfuscation & Access Optimization (R8-safe)
 -repackageclasses ''
 -allowaccessmodification
--overloadaggressively
--optimizationpasses 5
 
 # 2. Prevent Debugging Information
 -renamesourcefileattribute SourceFile
@@ -27,11 +25,12 @@
 }
 
 # 5. Native/JNI Security Vault (CRITICAL)
--keepclassmembers class com.maxai.jarvis.core.security.SecurityVault {
-    native <methods>;
-}
+-keep class com.maxai.jarvis.core.security.SecurityVault { *; }
 
 # 6. Data Integrity (Keep models for serialization/Room)
+-keep class com.maxai.jarvis.data.model.** { *; }
+-keep class com.maxai.jarvis.util.AiAction { *; }
+-keep class com.maxai.jarvis.util.ConversationTurn { *; }
 -keepclassmembers class com.maxai.jarvis.data.model.** { *; }
 
 # 7. Jetpack Security / Crypto
@@ -43,9 +42,9 @@
 -dontwarn org.joda.time.**
 -dontwarn com.google.errorprone.annotations.**
 
-# 8. SQLCipher Support
--keep class net.sqlcipher.** { *; }
--keep class net.sqlcipher.database.** { *; }
+# 8. SQLCipher 16KB Support (`net.zetetic:sqlcipher-android`)
+-keep class net.zetetic.** { *; }
+-keepclassmembers class net.zetetic.** { *; }
 
 # 9. Strip Logging (Privacy & Size)
 -assumenosideeffects class timber.log.Timber {
@@ -83,11 +82,15 @@
 -dontwarn okhttp3.**
 -dontwarn retrofit2.**
 
-# 14. MediaPipe & Vosk STT Native Keep
+# 14. MediaPipe, LiteRT & Vosk STT Native Keep
 -keep class com.google.mediapipe.framework.** { *; }
 -keep class com.google.mediapipe.tasks.** { *; }
+-dontwarn com.google.mediapipe.proto.**
 -keep class org.vosk.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-keep class org.tensorflow.lite.** { *; }
 -keep class com.google.android.libraries.tensorflow.** { *; }
+-keep class * extends com.squareup.moshi.JsonAdapter { public <init>(...); }
 
 # 15. Room Database Generated Implementation
 -keep class * extends androidx.room.RoomDatabase
