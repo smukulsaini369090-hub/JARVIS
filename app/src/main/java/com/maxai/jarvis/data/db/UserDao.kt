@@ -11,10 +11,10 @@ interface UserDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertUser(user: User)
 
-    @Query("SELECT * FROM users WHERE email = :email LIMIT 1")
+    @Query("SELECT * FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM(:email)) LIMIT 1")
     suspend fun getUserByEmail(email: String): User?
 
-    @Query("DELETE FROM users WHERE email = :email")
+    @Query("DELETE FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM(:email))")
     suspend fun deleteUser(email: String)
 
     @Query("DELETE FROM users")

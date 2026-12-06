@@ -1,8 +1,7 @@
 package com.maxai.jarvis.data.security
 
 import android.content.Context
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.maxai.jarvis.di.createResilientEncryptedPrefs
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -11,36 +10,21 @@ import javax.inject.Singleton
 class GeminiKeyManager @Inject constructor(
     @ApplicationContext context: Context
 ) {
-    private val masterKey = MasterKey.Builder(context)
-        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-        .build()
-
-    private val sharedPreferences = EncryptedSharedPreferences.create(
-        context,
-        "gemini_secure_prefs",
-        masterKey,
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-    )
+    private val sharedPreferences = createResilientEncryptedPrefs(context, "gemini_secure_prefs")
 
     companion object {
         private const val KEY_GEMINI_API = "gemini_api_key"
         private const val KEY_LAST_WORKING_MODEL = "last_working_model"
 
         val GEMINI_MODEL_PIPELINE = listOf(
-            "gemini-3.5-flash-lite",         // Gemini 3.5 Flash Lite (Requested)
-            "gemini-3.8-flash",              // Gemini 3.8 Flash (Requested)
-            "gemini-3.1-pro-preview",        // Gemini 3.1 Pro Preview (Requested)
-            "gemini-3-flash-preview",        // Gemini 3 Flash Preview
-            "gemini-3.1-flash-lite-preview", // Gemini 3.1 Flash Lite Preview
-            "gemini-2.5-flash",              // Gemini 2.5 Flash
-            "gemini-2.5-flash-lite",         // Gemini 2.5 Flash Lite
-            "gemini-2.5-pro",                // Gemini 2.5 Pro
-            "gemini-2.0-flash",              // Gemini 2.0 Flash
-            "gemini-2.0-flash-lite",         // Gemini 2.0 Flash Lite
-            "gemini-1.5-flash",              // Gemini 1.5 Flash Standard
-            "gemini-1.5-flash-8b",           // Gemini 1.5 Flash 8B
-            "gemini-1.5-pro"                 // Gemini 1.5 Pro Standard
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-pro",
+            "gemini-2.0-flash",
+            "gemini-2.0-flash-lite",
+            "gemini-1.5-flash",
+            "gemini-1.5-flash-8b",
+            "gemini-1.5-pro"
         )
     }
 

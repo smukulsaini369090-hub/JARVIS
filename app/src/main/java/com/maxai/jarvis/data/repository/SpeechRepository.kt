@@ -95,9 +95,14 @@ class SpeechRepository @Inject constructor(
                     _isSpeaking.value = false 
                     Timber.d("TTS done: $utteranceId")
                 }
-                override fun onError(utteranceId: String?) { 
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
                     _isSpeaking.value = false 
                     Timber.e("TTS error: $utteranceId")
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    _isSpeaking.value = false
+                    Timber.e("TTS error ($errorCode): $utteranceId")
                 }
             })
         } else {
@@ -356,6 +361,7 @@ class SpeechRepository @Inject constructor(
         _isMicActive.value = false
         _rms.value = 0f
         _partialResults.value = null
+        _recognitionError.value = null
         broadcastMicState(false)
     }
 
@@ -371,8 +377,10 @@ class SpeechRepository @Inject constructor(
 
     fun cancelListening() {
         repositoryScope.launch(Dispatchers.Main) {
-            speechRecognizer?.cancel()
-            resetState()
+            micMutex.withLock {
+                speechRecognizer?.cancel()
+                resetState()
+            }
         }
     }
 

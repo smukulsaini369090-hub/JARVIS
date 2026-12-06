@@ -1,6 +1,8 @@
 package com.maxai.jarvis.util
 
 import android.content.Context
+import android.content.SharedPreferences
+import com.maxai.jarvis.di.createResilientEncryptedPrefs
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -14,9 +16,26 @@ data class ConversationTurn(
 
 object ConversationManager {
     private val lock = Any()
+    private val ioLock = Any()
     private val history = mutableListOf<ConversationTurn>()
     private const val MAX_HISTORY = 5
-    private const val HISTORY_FILE = "conversation_history.json"
+    private const val LEGACY_HISTORY_FILE = "conversation_history.json"
+    private const val SECURE_CONV_PREFS = "maxai_conv_secure"
+    private const val KEY_HISTORY_JSON = "history_json"
+
+    @Volatile
+    private var cachedPrefs: SharedPreferences? = null
+
+    private fun securePrefs(context: Context): SharedPreferences {
+        cachedPrefs?.let { return it }
+        return synchronized(ioLock) {
+            cachedPrefs?.let { return it }
+            val appContext = context.applicationContext ?: context
+            val prefs = createResilientEncryptedPrefs(appContext, SECURE_CONV_PREFS)
+            cachedPrefs = prefs
+            prefs
+        }
+    }
 
     private val moshi = Moshi.Builder()
         .add(KotlinJsonAdapterFactory())
@@ -26,15 +45,17 @@ object ConversationManager {
 
     fun record(prompt: String, action: AiAction?, context: Context? = null) {
         LastActionRegistry.record(prompt, action)
-        val snapshot = synchronized(lock) {
-            if (history.size >= MAX_HISTORY) {
-                history.removeAt(0)
+        synchronized(ioLock) {
+            val snapshot = synchronized(lock) {
+                if (history.size >= MAX_HISTORY) {
+                    history.removeAt(0)
+                }
+                history.add(ConversationTurn(prompt, action))
+                Timber.d("Recorded conversation turn (history size: ${history.size})")
+                history.toList()
             }
-            history.add(ConversationTurn(prompt, action))
-            Timber.d("Recorded turn: $prompt. History size: ${history.size}")
-            history.toList()
+            context?.let { persistHistory(it, snapshot) }
         }
-        context?.let { persistHistory(it, snapshot) }
     }
 
     fun getContextSummary(): String {
@@ -52,42 +73,71 @@ object ConversationManager {
     }
 
     fun restoreHistory(context: Context) {
-        try {
-            val file = File(context.cacheDir, HISTORY_FILE)
-            if (file.exists()) {
-                val json = file.readText()
-                val restored = adapter.fromJson(json)
-                if (restored != null) {
-                    synchronized(lock) {
-                        history.clear()
-                        history.addAll(restored)
-                        Timber.d("Restored ${history.size} conversation turns from storage.")
+        synchronized(ioLock) {
+            try {
+                val appContext = context.applicationContext ?: context
+                val prefs = securePrefs(appContext)
+                var json = prefs.getString(KEY_HISTORY_JSON, null)
+
+                // Migrate legacy unencrypted cache file once and delete plaintext copy only after commit
+                val legacyFile = File(appContext.cacheDir, LEGACY_HISTORY_FILE)
+                if (json.isNullOrBlank() && legacyFile.exists()) {
+                    val migratedJson = legacyFile.readText()
+                    if (prefs.edit().putString(KEY_HISTORY_JSON, migratedJson).commit()) {
+                        json = migratedJson
+                        runCatching { legacyFile.delete() }
+                    }
+                } else if (legacyFile.exists()) {
+                    runCatching { legacyFile.delete() }
+                }
+
+                if (!json.isNullOrBlank()) {
+                    val restored = adapter.fromJson(json)
+                    if (restored != null) {
+                        synchronized(lock) {
+                            history.clear()
+                            history.addAll(restored)
+                            Timber.d("Restored ${history.size} conversation turns from encrypted storage.")
+                        }
                     }
                 }
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to restore history")
             }
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to restore history")
         }
     }
 
     private fun persistHistory(context: Context, snapshot: List<ConversationTurn>) {
         try {
-            val file = File(context.cacheDir, HISTORY_FILE)
+            val appContext = context.applicationContext ?: context
+            val prefs = securePrefs(appContext)
             val json = adapter.toJson(snapshot)
-            file.writeText(json)
-            Timber.d("History persisted to storage.")
+            if (prefs.edit().putString(KEY_HISTORY_JSON, json).commit()) {
+                val legacyFile = File(appContext.cacheDir, LEGACY_HISTORY_FILE)
+                if (legacyFile.exists()) {
+                    runCatching { legacyFile.delete() }
+                }
+            }
         } catch (e: Exception) {
             Timber.e(e, "Failed to persist history")
         }
     }
 
     fun clear(context: Context? = null) {
-        synchronized(lock) {
-            history.clear()
-        }
-        context?.let {
-            val file = File(it.cacheDir, HISTORY_FILE)
-            if (file.exists()) file.delete()
+        synchronized(ioLock) {
+            synchronized(lock) {
+                history.clear()
+            }
+            context?.let { ctx ->
+                val appContext = ctx.applicationContext ?: ctx
+                runCatching {
+                    securePrefs(appContext).edit().clear().commit()
+                }
+                val legacyFile = File(appContext.cacheDir, LEGACY_HISTORY_FILE)
+                if (legacyFile.exists()) {
+                    runCatching { legacyFile.delete() }
+                }
+            }
         }
     }
 }

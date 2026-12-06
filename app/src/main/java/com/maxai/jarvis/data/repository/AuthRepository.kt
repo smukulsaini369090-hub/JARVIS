@@ -1,6 +1,5 @@
 package com.maxai.jarvis.data.repository
 
-import android.util.Base64
 import androidx.compose.runtime.Stable
 import com.maxai.jarvis.data.db.UserDao
 import com.maxai.jarvis.data.model.User
@@ -8,8 +7,11 @@ import com.maxai.jarvis.util.PreferenceManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 import java.security.SecureRandom
-import java.security.spec.KeySpec
+import java.util.Base64
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.inject.Inject
@@ -20,33 +22,37 @@ class AuthRepository @Inject constructor(
     private val userDao: UserDao,
     private val preferenceManager: PreferenceManager
 ) {
-    private val loginAttempts = mutableMapOf<String, Int>()
-    private val lastAttemptTime = mutableMapOf<String, Long>()
+    private val loginAttempts = ConcurrentHashMap<String, Int>()
+    private val lastAttemptTime = ConcurrentHashMap<String, Long>()
 
     companion object {
         private const val MAX_ATTEMPTS = 5
         private const val COOLDOWN_PERIOD = 30000L // 30 seconds cooldown
+
+        internal fun normalizeEmail(rawEmail: String): String =
+            rawEmail.trim().lowercase(Locale.ROOT)
     }
 
     suspend fun signup(name: String, email: String, pass: String): AuthResult = withContext(Dispatchers.IO) {
+        val normalizedEmail = normalizeEmail(email)
         try {
-            val existingUser = userDao.getUserByEmail(email)
+            val existingUser = userDao.getUserByEmail(normalizedEmail)
             if (existingUser != null) {
                 return@withContext AuthResult.Error("Email already registered")
             }
 
             val salt = generateSalt()
             val hash = hashPassword(pass, salt)
-            
+
             val newUser = User(
-                email = email,
-                name = name,
+                email = normalizedEmail,
+                name = name.trim(),
                 passwordHash = hash,
                 salt = salt
             )
-            
+
             userDao.insertUser(newUser)
-            preferenceManager.signupUser(name, email, "SECURE_STORAGE_MANAGED") 
+            preferenceManager.signupUser(name.trim(), normalizedEmail, "SECURE_STORAGE_MANAGED")
             AuthResult.Success
         } catch (e: Exception) {
             AuthResult.Error(e.message ?: "Signup failed")
@@ -54,7 +60,7 @@ class AuthRepository @Inject constructor(
     }
 
     suspend fun biometricLogin(): AuthResult = withContext(Dispatchers.IO) {
-        val email = preferenceManager.userEmail.first()
+        val email = preferenceManager.userEmail.first()?.let(::normalizeEmail)
         if (!email.isNullOrBlank()) {
             val user = userDao.getUserByEmail(email)
             if (user != null) {
@@ -66,28 +72,30 @@ class AuthRepository @Inject constructor(
     }
 
     suspend fun login(email: String, pass: String): AuthResult = withContext(Dispatchers.IO) {
+        val normalizedEmail = normalizeEmail(email)
         val currentTime = System.currentTimeMillis()
-        val attempts = loginAttempts.getOrDefault(email, 0)
-        val lastTime = lastAttemptTime.getOrDefault(email, 0L)
+        val attempts = loginAttempts[normalizedEmail] ?: 0
+        val lastTime = lastAttemptTime[normalizedEmail] ?: 0L
 
         if (attempts >= MAX_ATTEMPTS && (currentTime - lastTime) < COOLDOWN_PERIOD) {
-            val remaining = (COOLDOWN_PERIOD - (currentTime - lastTime)) / 1000
+            val remaining = ((COOLDOWN_PERIOD - (currentTime - lastTime)) / 1000).coerceAtLeast(1)
             return@withContext AuthResult.Error("Too many attempts. Try again in $remaining seconds.")
         }
 
         try {
-            val user = userDao.getUserByEmail(email)
+            val user = userDao.getUserByEmail(normalizedEmail)
                 ?: return@withContext AuthResult.Error("User not found")
 
-            val hash = hashPassword(pass, user.salt)
-            if (hash == user.passwordHash) {
-                loginAttempts.remove(email)
-                lastAttemptTime.remove(email)
-                preferenceManager.setActiveUser(email, user.name)
+            val computedBytes = hashPasswordBytes(pass, user.salt)
+            val expectedBytes = Base64.getDecoder().decode(user.passwordHash)
+            if (MessageDigest.isEqual(computedBytes, expectedBytes)) {
+                loginAttempts.remove(normalizedEmail)
+                lastAttemptTime.remove(normalizedEmail)
+                preferenceManager.setActiveUser(normalizedEmail, user.name)
                 AuthResult.Success
             } else {
-                loginAttempts[email] = attempts + 1
-                lastAttemptTime[email] = currentTime
+                loginAttempts[normalizedEmail] = attempts + 1
+                lastAttemptTime[normalizedEmail] = currentTime
                 AuthResult.Error("Invalid password")
             }
         } catch (e: Exception) {
@@ -101,7 +109,7 @@ class AuthRepository @Inject constructor(
 
     suspend fun deleteAccount(): AuthResult = withContext(Dispatchers.IO) {
         try {
-            val email = preferenceManager.userEmail.first()
+            val email = preferenceManager.userEmail.first()?.let(::normalizeEmail)
             if (!email.isNullOrBlank()) {
                 userDao.deleteUser(email)
             }
@@ -117,15 +125,24 @@ class AuthRepository @Inject constructor(
         val random = SecureRandom()
         val salt = ByteArray(16)
         random.nextBytes(salt)
-        return Base64.encodeToString(salt, Base64.NO_WRAP)
+        return Base64.getEncoder().encodeToString(salt)
     }
 
     private fun hashPassword(password: String, salt: String): String {
-        val saltBytes = Base64.decode(salt, Base64.NO_WRAP)
-        val spec: KeySpec = PBEKeySpec(password.toCharArray(), saltBytes, 100000, 256)
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val hash = factory.generateSecret(spec).encoded
-        return Base64.encodeToString(hash, Base64.NO_WRAP)
+        return Base64.getEncoder().encodeToString(hashPasswordBytes(password, salt))
+    }
+
+    private fun hashPasswordBytes(password: String, salt: String): ByteArray {
+        val saltBytes = Base64.getDecoder().decode(salt)
+        val chars = password.toCharArray()
+        val spec = PBEKeySpec(chars, saltBytes, 100000, 256)
+        return try {
+            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            factory.generateSecret(spec).encoded
+        } finally {
+            chars.fill('\u0000')
+            spec.clearPassword()
+        }
     }
 }
 

@@ -41,6 +41,7 @@ class MaxAiApp : Application() {
         
         CpuProfiler.init()
         appInitScope.launch {
+            GpuProfiler.getGpuTier()
             IoProfiler.init(this@MaxAiApp)
         }
         MemoryOptimizer.init(this)

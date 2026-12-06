@@ -44,16 +44,17 @@ object MemoryOptimizer {
      * Handles system trim memory callbacks.
      */
     fun handleTrimMemory(level: Int, onReleaseResources: () -> Unit) {
-        when (level) {
-            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
-            ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> {
-                Timber.w("MAX AI: Critical Memory Pressure. Aggressively releasing resources.")
+        @Suppress("DEPRECATION")
+        val isCritical = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        when {
+            isCritical -> {
+                Timber.w("MAX AI: Critical Memory Pressure (level=$level). Releasing resources.")
                 onReleaseResources()
-                System.gc() // Suggest a GC pass to reclaim heap
             }
-            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
                 Timber.d("MAX AI: UI Hidden. Releasing non-essential UI caches.")
-                // Good time to release large UI elements if needed
             }
         }
     }

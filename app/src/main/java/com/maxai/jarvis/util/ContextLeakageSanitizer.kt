@@ -77,12 +77,12 @@ object ContextLeakageSanitizer {
         if (idx != -1) {
             val candidate = query.substring(idx + markerLen).trim().removeSurrounding("\"", "\"")
             if (candidate.isNotBlank() && !containsLeakKeyword(candidate)) {
-                Timber.d("ContextLeakageSanitizer: Salvaged user command '$candidate' from leaked context payload.")
+                Timber.d("ContextLeakageSanitizer: Salvaged user command (len=${candidate.length}) from leaked context payload.")
                 return candidate
             }
         }
 
-        Timber.e("ContextLeakageSanitizer: Query '$query' contains unrecoverable context leakage. Aborting query.")
+        Timber.e("ContextLeakageSanitizer: Query (len=${query.length}) contains unrecoverable context leakage. Aborting.")
         return null
     }
 
@@ -105,7 +105,7 @@ object ContextLeakageSanitizer {
             (action.target != null && sanitizedTarget == null) ||
             (action.response != null && sanitizedResponse == null)
         ) {
-            Timber.e("ContextLeakageSanitizer: LLM Hallucination detected! Forbidden context leak in action: $action. Aborting action.")
+            Timber.e("ContextLeakageSanitizer: LLM Hallucination detected! Forbidden context leak in action type=${action.type}. Aborting action.")
             return AiAction(
                 type = "CHAT",
                 response = "Sir, I encountered a context processing error and safely aborted the action.",

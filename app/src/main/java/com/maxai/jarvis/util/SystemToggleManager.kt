@@ -12,8 +12,12 @@ object SystemToggleManager {
 
     fun toggleFlashlight(context: Context, enabled: Boolean) {
         try {
-            val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val cameraId = cameraManager.cameraIdList[0]
+            val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+            val cameraId = cameraManager.cameraIdList.firstOrNull()
+            if (cameraId == null) {
+                Timber.w("No camera unit found for flashlight toggle")
+                return
+            }
             cameraManager.setTorchMode(cameraId, enabled)
             Timber.d("Flashlight set to: $enabled")
         } catch (e: Exception) {
@@ -23,8 +27,20 @@ object SystemToggleManager {
 
     fun toggleBluetooth(context: Context, enabled: Boolean) {
         try {
-            val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-            val bluetoothAdapter = bluetoothManager.adapter
+            val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            val bluetoothAdapter = bluetoothManager?.adapter
+            if (bluetoothAdapter == null) {
+                Timber.w("Bluetooth adapter unavailable on device")
+                return
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                Timber.d("Opened Bluetooth settings for user action on API 33+")
+                return
+            }
             if (enabled) {
                 @Suppress("DEPRECATION")
                 bluetoothAdapter.enable()

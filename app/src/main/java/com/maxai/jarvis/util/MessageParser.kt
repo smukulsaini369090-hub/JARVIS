@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 
 @JsonClass(generateAdapter = true)
@@ -279,10 +280,10 @@ object MessageParser {
         return@withContext parseAsync(context, command, history, entityContext)
     }
 
-    private var nextRetryTime = 0L
+    private val nextRetryTime = AtomicLong(0L)
 
     suspend fun analyzeShopping(screenDescription: String, apiKey: String, keyManager: GeminiKeyManager? = null): Pair<String, String>? = withContext(Dispatchers.IO) {
-        if (System.currentTimeMillis() < nextRetryTime) return@withContext null
+        if (System.currentTimeMillis() < nextRetryTime.get()) return@withContext null
         try {
             val prompt = """
                 You are MAX AI, an advanced Android Assistant. You are currently analyzing the user's screen.
@@ -312,7 +313,7 @@ object MessageParser {
             }
         } catch (_: QuotaExceededException) {
             Timber.w("Gemini Quota Exceeded (Shopping). Cooling down.")
-            nextRetryTime = System.currentTimeMillis() + 60000
+            nextRetryTime.set(System.currentTimeMillis() + 60000L)
         } catch (e: Exception) {
             Timber.e(e, "Shopping Analysis Failed")
         }
@@ -320,7 +321,7 @@ object MessageParser {
     }
 
     suspend fun classifyNotification(appName: String, title: String, content: String, apiKey: String, keyManager: GeminiKeyManager? = null): NotificationCategory = withContext(Dispatchers.IO) {
-        if (System.currentTimeMillis() < nextRetryTime) {
+        if (System.currentTimeMillis() < nextRetryTime.get()) {
             return@withContext NotificationCategory.UNCERTAIN
         }
 
@@ -376,7 +377,7 @@ object MessageParser {
             }
         } catch (_: QuotaExceededException) {
             Timber.w("Gemini Quota Exceeded (Classification). Cooling down for 60s.")
-            nextRetryTime = System.currentTimeMillis() + 60000
+            nextRetryTime.set(System.currentTimeMillis() + 60000L)
             NotificationCategory.UNCERTAIN
         } catch (e: Exception) {
             Timber.e(e, "Notification Classification Failed")
@@ -820,26 +821,28 @@ object MessageParser {
     private fun extractTime(text: String): String? {
         val regex = Regex("(\\d{1,2})[:\\s]*(\\d{2})?\\s*(am|pm)?", RegexOption.IGNORE_CASE)
         val match = regex.find(text) ?: return null
-        
-        var hour = match.groupValues[1].toInt()
-        val minute = if (match.groupValues[2].isEmpty()) 0 else match.groupValues[2].toInt()
+
+        var hour = match.groupValues[1].toIntOrNull() ?: return null
+        val minute = if (match.groupValues[2].isEmpty()) 0 else (match.groupValues[2].toIntOrNull() ?: return null)
+        if (hour > 23 || minute > 59) return null
         val amPm = match.groupValues[3].lowercase()
-        
+
         if ((amPm == "pm") && (hour < 12)) hour += 12
         if ((amPm == "am") && (hour == 12)) hour = 0
-        
+        if (hour !in 0..23) return null
+
         return String.format(java.util.Locale.US, "%02d:%02d", hour, minute)
     }
 
-    private fun extractSeconds(text: String): Int? {
+    internal fun extractSeconds(text: String): Int? {
         val numberRegex = Regex("(\\d+)")
         val match = numberRegex.find(text) ?: return null
-        val number = match.groupValues[1].toInt()
-        
-        return when {
-            text.contains("hour") || text.contains("ghanta") -> number * 3600
-            text.contains("minute") || text.contains("min") -> number * 60
-            else -> number
+        val number = match.groupValues[1].toLongOrNull() ?: return null
+        val multiplier = when {
+            text.contains("hour") || text.contains("ghanta") -> 3600L
+            text.contains("minute") || text.contains("min") -> 60L
+            else -> 1L
         }
+        return (number.coerceAtMost(Int.MAX_VALUE / multiplier) * multiplier).toInt()
     }
 }

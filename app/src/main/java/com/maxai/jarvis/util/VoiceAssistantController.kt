@@ -41,10 +41,18 @@ class VoiceAssistantController @Inject constructor(
     val partialRecognitionResult: kotlinx.coroutines.flow.StateFlow<String?> = speechRepository.partialResults
 
     fun speakText(text: String) {
+        if (text.isBlank()) return
+        suppressAutoResumeAfterSpeech = true
         speechRepository.speak(text)
     }
 
     fun stopSpeaking() {
+        autoResumeJob?.cancel()
+        autoResumeJob = null
+        val wasSpeaking = speechRepository.isSpeaking.value
+        if (!wasSpeaking) {
+            suppressAutoResumeAfterSpeech = false
+        }
         speechRepository.stopSpeaking()
     }
 
@@ -55,9 +63,13 @@ class VoiceAssistantController @Inject constructor(
     private var startedFromInAppUi = false
     private var isProcessingCommand = false
     private var isDictationMode = false
+    @Volatile
+    private var suppressAutoResumeAfterSpeech = false
     private var lastCopiedText: String? = null
     private var lastMediaActionTime = 0L
     private var mediaMonitorJob: Job? = null
+    private var retryListeningJob: Job? = null
+    private var autoResumeJob: Job? = null
     private var activeCommandJob: Job? = null
 
     companion object {
@@ -70,13 +82,12 @@ class VoiceAssistantController @Inject constructor(
 
     init {
         setupSpeechObservers()
-        startMediaMonitoring()
     }
 
-    private fun startMediaMonitoring() {
-        mediaMonitorJob?.cancel()
+    private fun ensureMediaMonitoringStarted() {
+        if (mediaMonitorJob?.isActive == true) return
         mediaMonitorJob = serviceScope.launch {
-            while (true) {
+            while (isSessionActive) {
                 // If music is actually playing, force the mic to close to prevent noise interference
                 if (systemRepository.isMusicActive()) {
                     val currentStatus = _status.value
@@ -151,12 +162,16 @@ class VoiceAssistantController @Inject constructor(
                     }
                     
                     if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        retryListeningJob?.cancel()
+                        retryListeningJob = null
                         return@collect
                     }
 
                     // --- MEDIA AWARE RETRY BLOCK ---
                     if (systemRepository.isMusicActive() || systemRepository.isMediaAppForeground()) {
                         Timber.w("VoiceAssistantController: Error during media playback. Aborting auto-retry loop.")
+                        retryListeningJob?.cancel()
+                        retryListeningJob = null
                         _status.value = MaxAiStatus.Idle
                         return@collect
                     }
@@ -164,14 +179,17 @@ class VoiceAssistantController @Inject constructor(
                     // Special handling for rate limit (Error 10)
                     val baseDelay = if (error == 10) 3000L else if (isTimeout) 500L else 1000L
                     val delayTime = if (isTimeout) baseDelay else baseDelay * (1 shl (errorCount.coerceAtMost(5)))
-                    delay(delayTime.milliseconds)
-                    
-                    if (!isTimeout && errorCount > 10) {
-                        delay(30.seconds)
-                        errorCount = 0
+                    retryListeningJob?.cancel()
+                    retryListeningJob = serviceScope.launch {
+                        delay(delayTime.milliseconds)
+                        if (!isTimeout && errorCount > 10) {
+                            delay(30.seconds)
+                            errorCount = 0
+                        }
+                        if (isSessionActive && !speechRepository.isSpeaking.value) {
+                            startListening()
+                        }
                     }
-                    
-                    startListening()
                 } else {
                     errorCount = 0
                 }
@@ -199,9 +217,12 @@ class VoiceAssistantController @Inject constructor(
         serviceScope.launch {
             speechRepository.isSpeaking.collect { isSpeaking ->
                 if (isSpeaking) {
+                    autoResumeJob?.cancel()
                     speechRepository.cancelListening()
+                } else if (suppressAutoResumeAfterSpeech) {
+                    suppressAutoResumeAfterSpeech = false
                 } else {
-                    // Speech finished, auto-resume listening smoothly
+                    // Speech finished during an active voice session -> auto-resume listening smoothly
                     autoResumeListening(delayBeforeStartMs = 500L)
                 }
             }
@@ -275,6 +296,12 @@ class VoiceAssistantController @Inject constructor(
     fun unregisterAccessibilityService() {
         Timber.d("VoiceAssistantController: Accessibility Service Unregistered")
         interruptActiveCommand()
+        mediaMonitorJob?.cancel()
+        mediaMonitorJob = null
+        retryListeningJob?.cancel()
+        retryListeningJob = null
+        autoResumeJob?.cancel()
+        autoResumeJob = null
         this.accessibilityServiceReference = null
         this.isSessionActive = false
         this.startedFromInAppUi = false
@@ -328,7 +355,9 @@ class VoiceAssistantController @Inject constructor(
             Timber.d("VoiceAssistantController: startSession ignored - session already active.")
             return
         }
+        suppressAutoResumeAfterSpeech = false
         isSessionActive = true
+        ensureMediaMonitoringStarted()
         serviceScope.launch {
             if (!isSessionActive) return@launch
             Timber.d("VoiceAssistantController: Starting Session")
@@ -400,16 +429,24 @@ class VoiceAssistantController @Inject constructor(
 
         if (isSpeaking || currentStatus is MaxAiStatus.Executing || currentStatus is MaxAiStatus.Processing) {
             Timber.d("VoiceAssistantController: Pill tapped during speech/execution -> Interrupting TTS & activating listening for next command.")
+            suppressAutoResumeAfterSpeech = false
+            retryListeningJob?.cancel()
+            autoResumeJob?.cancel()
             speechRepository.stopSpeaking()
             speechRepository.cancelListening()
             interruptActiveCommand()
             autoResumeListening(delayBeforeStartMs = 150L)
         } else if (currentStatus is MaxAiStatus.Listening || currentStatus is MaxAiStatus.Dictating) {
             Timber.d("VoiceAssistantController: Pill tapped while listening -> Deactivating to Idle.")
+            retryListeningJob?.cancel()
+            autoResumeJob?.cancel()
             speechRepository.cancelListening()
             _status.value = MaxAiStatus.Idle
         } else {
             Timber.d("VoiceAssistantController: Pill tapped while idle -> Activating listening.")
+            suppressAutoResumeAfterSpeech = false
+            retryListeningJob?.cancel()
+            autoResumeJob?.cancel()
             speechRepository.stopSpeaking()
             speechRepository.cancelListening()
             startListening(force = true)
@@ -441,6 +478,13 @@ class VoiceAssistantController @Inject constructor(
     private fun stopInAppSession() {
         isSessionActive = false
         startedFromInAppUi = false
+        suppressAutoResumeAfterSpeech = false
+        mediaMonitorJob?.cancel()
+        mediaMonitorJob = null
+        retryListeningJob?.cancel()
+        retryListeningJob = null
+        autoResumeJob?.cancel()
+        autoResumeJob = null
         interruptActiveCommand()
         isProcessingCommand = false
         speechRepository.stopSpeaking()
@@ -506,7 +550,8 @@ class VoiceAssistantController @Inject constructor(
     }
 
     fun autoResumeListening(delayBeforeStartMs: Long = 400L) {
-        serviceScope.launch {
+        autoResumeJob?.cancel()
+        autoResumeJob = serviceScope.launch {
             var attempts = 0
             while (speechRepository.isSpeaking.value && attempts < 30) {
                 delay(200.milliseconds)
@@ -541,13 +586,16 @@ class VoiceAssistantController @Inject constructor(
         if (_status.value is MaxAiStatus.Proactive) return
 
         serviceScope.launch {
+            if (!isSessionActive) return@launch
             if (!systemRepository.hasMicrophonePermission()) {
+                if (!isSessionActive) return@launch
                 Timber.e("VoiceAssistantController: Microphone permission missing")
                 _status.value = MaxAiStatus.Error("Permission Denied")
                 speechRepository.speak("Sir, I need microphone permission to hear your commands.")
                 return@launch
             }
             
+            if (!isSessionActive) return@launch
             // Set temporary "Starting..." state if repository isn't active yet
             if (!speechRepository.isMicActive.value) {
                 _status.value = MaxAiStatus.Processing(0f)
@@ -567,6 +615,7 @@ class VoiceAssistantController @Inject constructor(
             return
         }
         isProcessingCommand = true
+        suppressAutoResumeAfterSpeech = false
         activeCommandJob = serviceScope.launch {
             
             val cleanCommand = command.trim()

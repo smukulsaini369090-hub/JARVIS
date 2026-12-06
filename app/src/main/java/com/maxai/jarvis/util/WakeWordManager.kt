@@ -14,59 +14,96 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * WakeWordManager: An offline, no-key wake-word detection system using Vosk SDK.
- * Replaces the need for Porcupine/PocketSphinx with a stable, open-source alternative.
  */
 class WakeWordManager(
     private val context: Context,
     private val onDetected: () -> Unit
 ) : org.vosk.android.RecognitionListener {
 
+    private val voskLock = Any()
     private var speechService: SpeechService? = null
+    private var recognizer: Recognizer? = null
     private var model: Model? = null
     private val isRunning = AtomicBoolean(false)
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
-    
-    private val mediaPackages = setOf("com.google.android.youtube", "com.spotify.music")
-    
+
     private var lastTriggerTime = 0L
 
     companion object {
-        private const val TRIGGER_COOLDOWN_MS = 2000L // 2 seconds between wake word detections
+        private const val TRIGGER_COOLDOWN_MS = 2000L
     }
 
-    /**
-     * Initializes the Vosk model and starts the speech service.
-     * Note: This requires a model to be present in assets or internal storage.
-     */
-    fun start() {
-        if (isRunning.getAndSet(true)) return
+    private var unpackInFlight = false
 
-        StorageService.unpack(context, "vosk-model-small-en-in", "model",
-            { model: Model ->
-                this.model = model
-                startRecognition()
+    fun start() {
+        synchronized(voskLock) {
+            if (isRunning.get()) return
+            isRunning.set(true)
+            if (this.model != null) {
+                startRecognitionLocked()
+                return
+            }
+            if (unpackInFlight) return
+            unpackInFlight = true
+        }
+
+        StorageService.unpack(
+            context,
+            "vosk-model-small-en-in",
+            "model",
+            { unpackedModel: Model ->
+                synchronized(voskLock) {
+                    unpackInFlight = false
+                    if (!isRunning.get()) {
+                        runCatching { unpackedModel.close() }
+                        return@unpack
+                    }
+                    val previousModel = this.model
+                    if (previousModel != null && previousModel !== unpackedModel) {
+                        runCatching { previousModel.close() }
+                    }
+                    this.model = unpackedModel
+                    startRecognitionLocked()
+                }
             },
             { exception: IOException ->
-                Timber.e(exception, "Failed to unpack Vosk model")
-                isRunning.set(false)
+                synchronized(voskLock) {
+                    unpackInFlight = false
+                    Timber.e(exception, "Failed to unpack Vosk model")
+                    isRunning.set(false)
+                }
             }
         )
     }
 
-    private fun startRecognition() {
-        val model = this.model ?: return
+    private fun startRecognitionLocked() {
+        val activeModel = this.model ?: return
+        stopRecognitionLocked()
         try {
-            // Tuning: "Hey Max" is primary, [unk] for everything else.
-            // Using a slightly more permissive grammar for better detection
-            val recognizer = Recognizer(model, 16000.0f, "[\"hey max\", \"hey marks\", \"hey macs\", \"[unk]\"]")
-            speechService = SpeechService(recognizer, 16000.0f)
-            speechService?.startListening(this)
+            val nextRecognizer = Recognizer(
+                activeModel,
+                16000.0f,
+                "[\"hey max\", \"hey marks\", \"hey macs\", \"[unk]\"]"
+            )
+            val nextService = SpeechService(nextRecognizer, 16000.0f)
+            recognizer = nextRecognizer
+            speechService = nextService
+            nextService.startListening(this)
             Timber.i("WakeWordManager: Vosk recognition engine started with tuned grammar.")
         } catch (e: Exception) {
             Timber.e(e, "WakeWordManager: Error starting Vosk recognition")
+            stopRecognitionLocked()
             isRunning.set(false)
         }
+    }
+
+    private fun stopRecognitionLocked() {
+        runCatching { speechService?.stop() }
+        runCatching { speechService?.shutdown() }
+        speechService = null
+        runCatching { recognizer?.close() }
+        recognizer = null
     }
 
     override fun onResult(hypothesis: String?) {
@@ -84,19 +121,22 @@ class WakeWordManager(
     }
 
     private fun handleDetection() {
-        val currentTime = System.currentTimeMillis()
-        if (currentTime - lastTriggerTime < TRIGGER_COOLDOWN_MS) {
-            Timber.v("WakeWordManager: Detection ignored due to cooldown.")
-            return
+        val focusRequestToAcquire = synchronized(voskLock) {
+            if (!isRunning.get()) return
+            val currentTime = System.currentTimeMillis()
+            if (currentTime - lastTriggerTime < TRIGGER_COOLDOWN_MS) {
+                Timber.v("WakeWordManager: Detection ignored due to cooldown.")
+                return
+            }
+
+            lastTriggerTime = currentTime
+            Timber.i("WakeWordManager: Triggering Max AI.")
+            val nextFocus = prepareAudioFocusRequestLocked()
+            startRecognitionLocked()
+            nextFocus
         }
-        
-        lastTriggerTime = currentTime
-        Timber.i("WakeWordManager: Triggering Max AI.")
-        requestAudioFocusAndNotify()
-        
-        // Reset recognition to clear the buffer
-        speechService?.stop()
-        startRecognition()
+        audioManager.requestAudioFocus(focusRequestToAcquire)
+        onDetected()
     }
 
     override fun onFinalResult(hypothesis: String?) {
@@ -111,28 +151,34 @@ class WakeWordManager(
         Timber.w("Vosk Recognition Timeout")
     }
 
-    private fun requestAudioFocusAndNotify() {
+    private fun prepareAudioFocusRequestLocked(): AudioFocusRequest {
+        audioFocusRequest?.let { prev ->
+            runCatching { audioManager.abandonAudioFocusRequest(prev) }
+        }
         val playbackAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
-        audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(playbackAttributes)
             .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener { }
             .build()
-
-        audioManager.requestAudioFocus(audioFocusRequest!!)
-        onDetected()
+        audioFocusRequest = focusReq
+        return focusReq
     }
 
     fun stop() {
         isRunning.set(false)
-        speechService?.stop()
-        speechService?.shutdown()
-        speechService = null
-        
-        audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        synchronized(voskLock) {
+            stopRecognitionLocked()
+            runCatching { model?.close() }
+            model = null
+            audioFocusRequest?.let { req ->
+                runCatching { audioManager.abandonAudioFocusRequest(req) }
+            }
+            audioFocusRequest = null
+        }
     }
 }

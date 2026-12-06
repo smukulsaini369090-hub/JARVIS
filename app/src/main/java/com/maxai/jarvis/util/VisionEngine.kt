@@ -7,14 +7,29 @@ import timber.log.Timber
 
 object VisionEngine {
 
-    private var lastScanTime = 0L
+    enum class ScanBucket {
+        MANUAL,
+        PROACTIVE
+    }
+
+    @Volatile
+    private var lastManualScanTime = 0L
+
+    @Volatile
+    private var lastProactiveScanTime = 0L
+
     private const val SCAN_THROTTLE_MS = 2000L
 
     /**
      * Builds a semantic description of the current screen by traversing the accessibility tree.
-     * Integrates PiiMaskingEngine for zero-latency data privacy and financial app halt protection.
+     * Integrates [PiiMaskingEngine] for zero-latency data privacy and financial app halt protection.
      */
-    fun buildScreenDescription(root: AccessibilityNodeInfo?, screenWidth: Int, screenHeight: Int): String {
+    fun buildScreenDescription(
+        root: AccessibilityNodeInfo?,
+        screenWidth: Int,
+        screenHeight: Int,
+        bucket: ScanBucket = ScanBucket.MANUAL
+    ): String {
         if (root == null) return "Screen is empty or not accessible."
 
         val pkgName = root.packageName?.toString().orEmpty()
@@ -24,10 +39,15 @@ object VisionEngine {
         }
 
         val currentTime = System.currentTimeMillis()
-        if (currentTime - lastScanTime < SCAN_THROTTLE_MS) {
+        val lastScan = if (bucket == ScanBucket.MANUAL) lastManualScanTime else lastProactiveScanTime
+        if (currentTime - lastScan < SCAN_THROTTLE_MS) {
             return "Scan throttled. Please wait a moment."
         }
-        lastScanTime = currentTime
+        if (bucket == ScanBucket.MANUAL) {
+            lastManualScanTime = currentTime
+        } else {
+            lastProactiveScanTime = currentTime
+        }
 
         val interactiveElements = mutableListOf<UIElement>()
         traverseAndCollect(root, interactiveElements)

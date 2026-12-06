@@ -19,43 +19,52 @@ data class FeatureStatus(
 )
 
 object CompatibilityManager {
-    
+
+    private val tierLock = Any()
+
+    @Volatile
     private var cachedTier: PerformanceTier? = null
 
     fun getPerformanceTier(context: Context): PerformanceTier {
         cachedTier?.let { return it }
-        
-        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(memInfo)
-        val totalRamGb = memInfo.totalMem / (1024 * 1024 * 1024)
-        val memoryClass = activityManager.memoryClass
-        
-        // System Performance Profiling
-        val gpuTier = GpuProfiler.getGpuTier()
-        val coreCount = CpuProfiler.getCoreCount()
-        val storageTier = IoProfiler.getStorageTier()
-        
-        val tier = when {
-            // High-End: Android 12+, 6GB+ RAM, High-End GPU, 8+ Cores AND UFS Storage
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && 
-            totalRamGb >= 6 && 
-            gpuTier == GpuTier.HIGH && 
-            coreCount >= 8 &&
-            storageTier == StorageTier.UFS &&
-            memoryClass >= 256 -> {
-                PerformanceTier.HIGH_END
+        synchronized(tierLock) {
+            cachedTier?.let { return it }
+
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val memInfo = ActivityManager.MemoryInfo()
+            activityManager.getMemoryInfo(memInfo)
+            val totalRamGb = memInfo.totalMem / (1024 * 1024 * 1024)
+            val memoryClass = activityManager.memoryClass
+
+            // System Performance Profiling
+            val gpuTier = GpuProfiler.getGpuTier()
+            val coreCount = CpuProfiler.getCoreCount()
+            val storageTier = IoProfiler.getStorageTier()
+
+            val tier = when {
+                // High-End: Android 12+, 6GB+ RAM, High-End GPU, 8+ Cores AND UFS Storage
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    totalRamGb >= 6 &&
+                    gpuTier == GpuTier.HIGH &&
+                    coreCount >= 8 &&
+                    storageTier == StorageTier.UFS &&
+                    memoryClass >= 256 -> {
+                    PerformanceTier.HIGH_END
+                }
+                // Mid-Range: 4GB+ RAM OR High-End GPU OR 6+ Cores
+                totalRamGb >= 4 || gpuTier == GpuTier.HIGH || coreCount >= 6 || memoryClass >= 128 -> {
+                    PerformanceTier.MID_RANGE
+                }
+                // Low-End: Default fallback for budget devices or eMMC storage
+                else -> PerformanceTier.LOW_END
             }
-            // Mid-Range: 4GB+ RAM OR High-End GPU OR 6+ Cores
-            totalRamGb >= 4 || gpuTier == GpuTier.HIGH || coreCount >= 6 || memoryClass >= 128 -> {
-                PerformanceTier.MID_RANGE
+
+            // Avoid permanently caching an EMMC-fallback reading if background IoProfiler hasn't finished yet.
+            if (IoProfiler.isInitialized()) {
+                cachedTier = tier
             }
-            // Low-End: Default fallback for budget devices or eMMC storage
-            else -> PerformanceTier.LOW_END
+            return tier
         }
-        
-        cachedTier = tier
-        return tier
     }
 
     fun isLlmSupported(context: Context): Boolean {

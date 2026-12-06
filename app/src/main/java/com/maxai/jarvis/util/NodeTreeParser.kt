@@ -7,6 +7,10 @@ import com.maxai.jarvis.data.model.CustomStep
 import com.maxai.jarvis.data.repository.AccessibilityRepository
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.overlay.MaxAiStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -247,18 +251,25 @@ class NodeTreeParser @Inject constructor(
                         Respond ONLY with the exact label (or 'NONE').
                     """.trimIndent()
 
-                    var suggestedLabel: String? = null
-                    for (modelName in keyManager.getOrderedModelPipeline()) {
-                        try {
-                            val model = GenerativeModel(modelName = modelName, apiKey = cloudKey)
-                            val res = model.generateContent(prompt).text?.trim()
-                            if (!res.isNullOrBlank()) {
-                                suggestedLabel = res
-                                keyManager.saveWorkingModel(modelName)
-                                break
+                    val suggestedLabel = withContext(Dispatchers.IO) {
+                        withTimeoutOrNull(8_000L) {
+                            var found: String? = null
+                            for (modelName in keyManager.getOrderedModelPipeline()) {
+                                try {
+                                    val model = GenerativeModel(modelName = modelName, apiKey = cloudKey)
+                                    val res = model.generateContent(prompt).text?.trim()
+                                    if (!res.isNullOrBlank()) {
+                                        keyManager.saveWorkingModel(modelName)
+                                        found = res
+                                        break
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Timber.w("NodeTreeParser Self-Healing: Model '$modelName' failed: ${e.message}")
+                                }
                             }
-                        } catch (e: Exception) {
-                            Timber.w("NodeTreeParser Self-Healing: Model '$modelName' failed: ${e.message}")
+                            found
                         }
                     }
 
@@ -266,7 +277,8 @@ class NodeTreeParser @Inject constructor(
                         Timber.i("NodeTreeParser Self-Healing: Gemini suggested new label '$suggestedLabel'")
                         accessibilityRepository.useAllWindowRoots { roots ->
                             for (root in roots) {
-                                if (root.packageName?.toString() == servicePackageName) continue
+                                val pkg = root.packageName?.toString()
+                                if (pkg == servicePackageName || PiiMaskingEngine.isSensitivePackage(pkg)) continue
                                 val nodes = mutableListOf<AccessibilityNodeInfo>()
                                 findNodesByTextRecursive(root, suggestedLabel.lowercase(), nodes)
                                 if (nodes.isNotEmpty()) {

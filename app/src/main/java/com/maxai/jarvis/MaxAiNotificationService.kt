@@ -9,11 +9,13 @@ import android.content.Intent
 import android.os.PowerManager
 import com.maxai.jarvis.data.model.NotificationCategory
 import com.maxai.jarvis.data.repository.AiRepository
+import com.maxai.jarvis.util.PiiMaskingEngine
 import com.maxai.jarvis.util.PreferenceManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
@@ -24,9 +26,22 @@ class MaxAiNotificationService : NotificationListenerService() {
     @Inject lateinit var aiRepository: AiRepository
     @Inject lateinit var preferenceManager: PreferenceManager
 
+    companion object {
+        private val SENSITIVE_KEYWORD_REGEX = Regex(
+            "\\b(otp|verification code|one time password|passcode|password|cvv|pin|bank|balance|txn|transaction|debited|credited|amount)\\b",
+            RegexOption.IGNORE_CASE
+        )
+
+        internal fun isSensitiveNotificationContent(title: String, text: String): Boolean {
+            val combined = "$title $text"
+            return SENSITIVE_KEYWORD_REGEX.containsMatchIn(combined)
+        }
+    }
+
     private var lastSbn: StatusBarNotification? = null
     private var lastRepliablePackage: String? = null
     private var isDrivingMode = false
+    private val cacheLock = Any()
     private val notificationCache = mutableListOf<CachedNotification>()
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
@@ -66,39 +81,60 @@ class MaxAiNotificationService : NotificationListenerService() {
         if (sbn == null) return
 
         val packageName = sbn.packageName
+        if (packageName == this.packageName) return
+        if (PiiMaskingEngine.isSensitivePackage(packageName)) {
+            Timber.i("Notification skipped for financial/sensitive package privacy: $packageName")
+            return
+        }
+
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "No Title"
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "No Content"
 
+        if (isSensitiveNotificationContent(title, text)) {
+            Timber.i("Sensitive OTP/financial notification skipped for privacy from $packageName")
+            return
+        }
+
         Timber.d("Notification received from: $packageName")
-        
-        // --- Smart AI Classification (Phase 1: Filter & Proactive) ---
+
         serviceScope.launch {
             val appName = getFriendlyAppName(packageName)
-            val category = aiRepository.classifyNotification(appName, title, text)
-            
+            val safeTitle = PiiMaskingEngine.sanitize(title)
+            val safeText = PiiMaskingEngine.sanitize(text)
+            val category = aiRepository.classifyNotification(appName, safeTitle, safeText)
+
             when (category) {
                 NotificationCategory.IMPORTANT -> {
-                    Timber.i("AI Classified: IMPORTANT. App: $appName, From: $title")
-                    handleImportantNotification(appName, title, text, sbn)
+                    Timber.i("AI Classified: IMPORTANT. App: $appName")
+                    handleImportantNotification(appName, safeTitle, safeText, sbn)
                 }
                 NotificationCategory.USELESS -> {
                     Timber.i("AI Classified: USELESS (Ad/Spam). Suppressing.")
-                    return@launch // Just drop it
+                    return@launch
                 }
                 else -> {
-                    // Fallback to existing logic for Uncertain/Transaction/System
-                    processLegacyNotification(sbn, title, text)
+                    processLegacyNotification(sbn, safeTitle, safeText)
                 }
             }
         }
     }
 
+    private fun recordCachedNotification(entry: CachedNotification) {
+        synchronized(cacheLock) {
+            notificationCache.add(0, entry)
+            while (notificationCache.size > 10) {
+                notificationCache.removeAt(notificationCache.lastIndex)
+            }
+        }
+    }
+
     private fun handleImportantNotification(appName: String, title: String, text: String, sbn: StatusBarNotification) {
-        // Add to cache
-        notificationCache.add(0, CachedNotification(title, text, sbn.packageName, System.currentTimeMillis()))
-        if (notificationCache.size > 10) notificationCache.removeAt(10)
-        
+        if (isSensitiveNotificationContent(title, text)) {
+            Timber.i("Sensitive important notification skipped for privacy")
+            return
+        }
+        recordCachedNotification(CachedNotification(title, text, sbn.packageName, System.currentTimeMillis()))
         lastSbn = sbn
 
         val pm = getSystemService(POWER_SERVICE) as PowerManager
@@ -218,21 +254,14 @@ class MaxAiNotificationService : NotificationListenerService() {
     }
 
     private fun handleIncomingMessage(sender: String, message: String, sbn: StatusBarNotification) {
-        // Privacy Filter: Skip sensitive patterns
-        val sensitiveKeywords = listOf("otp", "verification code", "password", "bank", "balance", "txn", "transaction", "amount")
-        val lowerMessage = message.lowercase()
-        if (sensitiveKeywords.any { lowerMessage.contains(it) }) {
-            Timber.i("Sensitive notification skipped for privacy: $sender")
+        if (isSensitiveNotificationContent(sender, message)) {
+            Timber.i("Sensitive notification skipped for privacy")
             return
         }
 
-        Timber.i("New message from $sender: $message")
         lastSbn = sbn
-        
-        // Add to cache
-        notificationCache.add(0, CachedNotification(sender, message, sbn.packageName, System.currentTimeMillis()))
-        if (notificationCache.size > 10) notificationCache.removeAt(10)
-        
+        recordCachedNotification(CachedNotification(sender, message, sbn.packageName, System.currentTimeMillis()))
+
         // Broadcast to Accessibility Service or UI to read aloud or show overlay
         val intent = Intent("com.maxai.jarvis.NEW_MESSAGE").apply {
             setPackage(packageName)
@@ -276,7 +305,7 @@ class MaxAiNotificationService : NotificationListenerService() {
     }
 
     private fun readLastNotification() {
-        val last = notificationCache.firstOrNull()
+        val last = synchronized(cacheLock) { notificationCache.firstOrNull() }
         if (last != null) {
             val intent = Intent("com.maxai.jarvis.NEW_MESSAGE").apply {
                 setPackage(packageName)
@@ -296,7 +325,8 @@ class MaxAiNotificationService : NotificationListenerService() {
     }
 
     private fun summarizeNotifications() {
-        if (notificationCache.isEmpty()) {
+        val snapshot = synchronized(cacheLock) { notificationCache.toList() }
+        if (snapshot.isEmpty()) {
             val intent = Intent("com.maxai.jarvis.SPEAK").apply {
                 setPackage(packageName)
                 putExtra("text", "Sir, there are no new notifications to summarize.")
@@ -308,7 +338,7 @@ class MaxAiNotificationService : NotificationListenerService() {
         val summaryMap = mutableMapOf<String, MutableMap<String, Int>>()
         
         // Group by App -> Sender
-        notificationCache.forEach { cached ->
+        snapshot.forEach { cached ->
             val appName = getFriendlyAppName(cached.packageName)
             val senders = summaryMap.getOrPut(appName) { mutableMapOf() }
             senders[cached.sender] = (senders[cached.sender] ?: 0) + 1
@@ -357,5 +387,11 @@ class MaxAiNotificationService : NotificationListenerService() {
         if (sbn == lastSbn) {
             lastSbn = null
         }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        lastSbn = null
+        super.onDestroy()
     }
 }

@@ -26,7 +26,8 @@ object VoicePackManager {
 
     fun isHindiSupported(tts: TextToSpeech?): Boolean {
         if (tts == null) return false
-        val result = tts.isLanguageAvailable(Locale("hi", "IN"))
+        val hindiLocale = Locale.Builder().setLanguage("hi").setRegion("IN").build()
+        val result = tts.isLanguageAvailable(hindiLocale)
         return result >= TextToSpeech.LANG_AVAILABLE
     }
 

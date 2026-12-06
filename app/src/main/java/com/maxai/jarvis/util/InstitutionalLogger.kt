@@ -10,17 +10,20 @@ object InstitutionalLogger {
     private val logBuffer = ConcurrentLinkedQueue<String>()
 
     fun log(message: String, level: Int = 4) { // 4 is Log.INFO
-        val formatted = "[${System.currentTimeMillis()}] $message"
+        val redacted = PiiMaskingEngine.sanitize(message)
+        val formatted = "[${System.currentTimeMillis()}] $redacted"
         Timber.log(level, formatted)
-        
+
         logBuffer.add(formatted)
-        if (logBuffer.size > MAX_BUFFER_SIZE) {
+        while (logBuffer.size > MAX_BUFFER_SIZE) {
             logBuffer.poll()
         }
     }
 
     fun error(message: String, throwable: Throwable? = null) {
-        log("ERROR: $message | ${throwable?.message}", 6) // 6 is Log.ERROR
+        val safeMsg = PiiMaskingEngine.sanitize(message)
+        val safeErr = PiiMaskingEngine.sanitize(throwable?.javaClass?.simpleName ?: "None")
+        log("ERROR: $safeMsg | $safeErr", 6)
     }
 
     fun getHealthReport(): String {
@@ -33,9 +36,9 @@ object InstitutionalLogger {
         val file = File(cacheDir, "maxai_crash_dump.txt")
         runCatching {
             FileOutputStream(file).use { out ->
-                out.write(getHealthReport().toByteArray())
+                out.write(getHealthReport().toByteArray(Charsets.UTF_8))
             }
-            Timber.i("Logs dumped to ${file.absolutePath}")
+            Timber.i("Logs dumped safely")
         }.onFailure {
             Timber.e(it, "Failed to dump logs")
         }

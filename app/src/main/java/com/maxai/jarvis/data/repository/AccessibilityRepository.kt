@@ -31,6 +31,7 @@ class AccessibilityRepository @Inject constructor() {
             block(root)
         } finally {
             if (root != null && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+                @Suppress("DEPRECATION")
                 root.recycle()
             }
         }
@@ -56,6 +57,7 @@ class AccessibilityRepository @Inject constructor() {
             block(roots)
         } finally {
             if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+                @Suppress("DEPRECATION")
                 roots.forEach { it.recycle() }
             }
         }

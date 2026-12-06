@@ -20,6 +20,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -137,7 +138,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                     intent.getStringExtra("command")?.let { voiceAssistantController.processCommand(it) }
                 }
                 "com.maxai.jarvis.WAKE_WORD_DETECTED" -> {
-                    wakeScreen()
+                    acquireCpuWakeLock()
                     voiceAssistantController.processCommand("max ai")
                 }
                 "com.maxai.jarvis.NEW_CALL" -> {
@@ -158,6 +159,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
     val status get() = voiceAssistantController.status
 
     private var proactiveJob: Job? = null
+    private var proactiveClearJob: Job? = null
     private val shoppingApps = setOf("com.amazon.mShop.android.shopping", "com.flipkart.android")
 
     override fun onServiceConnected() {
@@ -196,11 +198,14 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                 addAction("com.maxai.jarvis.START_TEACHING")
                 addAction("com.maxai.jarvis.ACTIVATE_LISTENER")
             }
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                // Using signature-level permission for internal safety
-                RECEIVER_EXPORTED 
-            } else 0
-            registerReceiver(notificationReceiver, filter, "com.maxai.jarvis.permission.INTERNAL_COMMAND", null, flags)
+            ContextCompat.registerReceiver(
+                this,
+                notificationReceiver,
+                filter,
+                "com.maxai.jarvis.permission.INTERNAL_COMMAND",
+                null,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
             
             Timber.d("MaxAI: Accessibility Service connected and Receiver registered")
             
@@ -361,11 +366,13 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                     "bluetooth" -> {
                         val enabled = value == "on"
                         systemRepository.toggleBluetooth(enabled)
-                        // Fallback to UI automation if API doesn't reflect change quickly
-                        serviceScope.launch {
-                            delay(1000.milliseconds)
-                            if (!isBluetoothActualStateMatches(enabled)) {
-                                toggleSystemSettingViaQuickSettings("bluetooth")
+                        // On API 33+, toggleBluetooth opens system Bluetooth settings directly for the user.
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            serviceScope.launch {
+                                delay(1000.milliseconds)
+                                if (!isBluetoothActualStateMatches(enabled)) {
+                                    toggleSystemSettingViaQuickSettings("bluetooth")
+                                }
                             }
                         }
                     }
@@ -592,9 +599,23 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
         
         delay(2500.milliseconds) // Wait for content to settle
         
+        var sensitivePkg: String? = null
         val foundTexts = mutableListOf<String>()
         accessibilityRepository.useAllWindowRoots { roots ->
-            roots.forEach { collectTextRecursive(it, foundTexts) }
+            sensitivePkg = roots.firstOrNull { PiiMaskingEngine.isSensitivePackage(it.packageName?.toString()) }
+                ?.packageName?.toString()
+            if (sensitivePkg != null) return@useAllWindowRoots
+
+            roots.forEach { root ->
+                val pkg = root.packageName?.toString()
+                if (pkg != null && pkg != packageName) {
+                    collectTextRecursive(root, foundTexts)
+                }
+            }
+        }
+        if (sensitivePkg != null) {
+            Timber.w("MaxAI: Halted payload extraction on sensitive financial app ($sensitivePkg)")
+            return false
         }
         
         val result = if (keywords.isEmpty()) {
@@ -607,7 +628,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
         
         return if (result.isNotEmpty()) {
             sessionPayload[key] = result.take(500) 
-            Timber.d("MaxAI: Scraped context for '$key': ${sessionPayload[key]}")
+            Timber.d("MaxAI: Scraped context for '$key' (len=${sessionPayload[key]?.length ?: 0})")
             true
         } else {
             Timber.w("MaxAI: Extraction failed for $keywords")
@@ -697,8 +718,13 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                 accessibilityRepository.performGlobalAction(GLOBAL_ACTION_BACK)
                 return true
             }
-            lower.contains("emergency sos") || lower == "sos" -> {
-                SecurityManager.triggerSOS(this)
+            isEmergencySosTrigger(lower) -> {
+                val decision = hitlOverlayManager.awaitUserConfirmation("Trigger Emergency SOS (SMS & call 112)")
+                if (decision == HitlOutcome.APPROVED) {
+                    SecurityManager.triggerSOS(this)
+                } else {
+                    speak("Emergency SOS cancelled.")
+                }
                 return true
             }
             lower.contains("clear clipboard") || lower.contains("wipe clipboard") -> {
@@ -885,8 +911,8 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
         if (lower.contains("call")) {
             val contact = extractTarget(command, "call")
             if (contact.isNotEmpty()) {
-                makeCall(contact)
-                return true
+                val outcome = executeAiAction(AiAction(type = "CALL", target = contact))
+                return outcome != ActionExecutionOutcome.FAILED
             }
         }
         return false
@@ -961,10 +987,27 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
         speak("Sir, $text")
     }
 
+    internal fun isEmergencySosTrigger(lowerCommand: String): Boolean {
+        val normalized = lowerCommand.trim().removeSuffix(".").removeSuffix("!")
+        return normalized == "sos" ||
+            normalized == "emergency sos" ||
+            normalized == "trigger emergency sos" ||
+            normalized == "activate emergency sos"
+    }
+
     private fun collectTextRecursive(node: Any, result: MutableList<String>) {
         if (node is AccessibilityNodeInfo) {
-            node.text?.let { result.add(it.toString()) }
-            for (i in 0 until node.childCount) node.getChild(i)?.let { collectTextRecursive(it, result) }
+            if (PiiMaskingEngine.isSensitivePackage(node.packageName?.toString())) return
+            val safeText = PiiMaskingEngine.sanitizeNodeText(node)
+            if (safeText.isNotBlank()) result.add(safeText)
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collectTextRecursive(child, result)
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    @Suppress("DEPRECATION")
+                    child.recycle()
+                }
+            }
         }
     }
 
@@ -1363,12 +1406,18 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
 
     private fun collectAllText(node: AccessibilityNodeInfo?, results: MutableList<String>) {
         if (node == null) return
-        val text = node.text?.toString()
-        if (!text.isNullOrBlank() && text.length > 1) {
-            results.add(text)
+        if (PiiMaskingEngine.isSensitivePackage(node.packageName?.toString())) return
+        val safeText = PiiMaskingEngine.sanitizeNodeText(node)
+        if (safeText.isNotBlank() && safeText.length > 1) {
+            results.add(safeText)
         }
         for (i in 0 until node.childCount) {
-            collectAllText(node.getChild(i), results)
+            val child = node.getChild(i) ?: continue
+            collectAllText(child, results)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                @Suppress("DEPRECATION")
+                child.recycle()
+            }
         }
     }
 
@@ -1414,7 +1463,8 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                 VisionEngine.buildScreenDescription(
                     root,
                     resources.displayMetrics.widthPixels,
-                    resources.displayMetrics.heightPixels
+                    resources.displayMetrics.heightPixels,
+                    bucket = VisionEngine.ScanBucket.PROACTIVE
                 )
             } ?: return@launch
 
@@ -1429,9 +1479,10 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                         actionCommand = command
                     )
                 )
-                
+
                 // Clear suggestion after 15 seconds if not acted upon
-                serviceScope.launch {
+                proactiveClearJob?.cancel()
+                proactiveClearJob = serviceScope.launch {
                     delay(15000.milliseconds)
                     if (voiceAssistantController.status.value is MaxAiStatus.Proactive) {
                         voiceAssistantController.updateStatus(MaxAiStatus.Idle)
@@ -1471,22 +1522,31 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
             Timber.w("MaxAI: recordAction: event.source is null")
             return
         }
+        val pkg = node.packageName?.toString()
+        if (PiiMaskingEngine.isSensitivePackage(pkg)) {
+            Timber.w("MaxAI: Skipping macro step capture inside sensitive financial app ($pkg)")
+            speak("Cannot record steps inside sensitive banking or payment apps.")
+            return
+        }
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
-        
+
+        val safeText = if (node.isPassword) null else node.text?.toString()?.let { PiiMaskingEngine.sanitize(it) }
+        val safeDesc = if (node.isPassword) null else node.contentDescription?.toString()?.let { PiiMaskingEngine.sanitize(it) }
+
         val step = CustomStep(
-            packageName = node.packageName?.toString(),
+            packageName = pkg,
             className = node.className?.toString(),
             resourceId = node.viewIdResourceName,
-            text = node.text?.toString(),
-            contentDescription = node.contentDescription?.toString(),
+            text = safeText,
+            contentDescription = safeDesc,
             x = bounds.centerX(),
             y = bounds.centerY(),
             actionType = "CLICK"
         )
         recordedSteps.add(step)
         recordedStepCount.value = recordedSteps.size
-        Timber.d("MaxAI: Recorded step: $step")
+        Timber.d("MaxAI: Recorded step in $pkg (${step.actionType})")
         speak("Step captured.")
     }
 
@@ -1719,9 +1779,11 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
         }
     }
 
-    private fun wakeScreen() {
+    private fun acquireCpuWakeLock() {
         val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
-        if (!pm.isInteractive) pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "MaxAI:WakeUp").acquire(3000L)
+        if (!pm.isInteractive) {
+            pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "MaxAI:WakeUp").acquire(3000L)
+        }
     }
 
     private fun performFormAutoFill(targetType: String? = null) {
@@ -1809,9 +1871,10 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
     }
 
     override fun onInterrupt() {
-        hitlOverlayManager.detachService(this)
+        hitlOverlayManager.dismissPending()
         voiceAssistantController.interruptActiveCommand()
-        cleanup()
+        speechRepository.stopSpeaking()
+        speechRepository.cancelListening()
     }
 
     override fun onDestroy() {
@@ -1833,9 +1896,16 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.removePrimaryClipChangedListener(it)
             }
-            unregisterReceiver(notificationReceiver)
-            speechRepository.shutdown()
-            serviceScope.cancel()
         }
+        runCatching { unregisterReceiver(notificationReceiver) }
+        runCatching {
+            speechRepository.stopSpeaking()
+            speechRepository.cancelListening()
+        }
+        proactiveJob?.cancel()
+        proactiveJob = null
+        proactiveClearJob?.cancel()
+        proactiveClearJob = null
+        runCatching { serviceScope.cancel() }
     }
 }

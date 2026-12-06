@@ -9,8 +9,7 @@ object SecurityVault {
         try {
             System.loadLibrary("jarvis_security")
         } catch (e: UnsatisfiedLinkError) {
-            // Log or handle the case where NDK build failed or library is missing
-            android.util.Log.e("SecurityVault", "Failed to load jarvis_security library", e)
+            timber.log.Timber.e(e, "Failed to load jarvis_security library")
         }
     }
 

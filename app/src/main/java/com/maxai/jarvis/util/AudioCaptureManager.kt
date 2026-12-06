@@ -4,56 +4,115 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import timber.log.Timber
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import timber.log.Timber
 
 class AudioCaptureManager(private val onAudioData: (ShortArray) -> Unit) {
+    private val stateLock = Any()
+
+    @Volatile
     private var audioRecord: AudioRecord? = null
     private var recordingJob: Job? = null
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private var sessionGeneration: Long = 0L
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val sampleRate = 16000
     private val channelConfig = AudioFormat.CHANNEL_IN_MONO
     private val audioFormat = AudioFormat.ENCODING_PCM_16BIT
-    private val bufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
 
     @SuppressLint("MissingPermission")
     fun startCapturing() {
-        if (audioRecord != null) return
+        synchronized(stateLock) {
+            if (!scope.isActive || audioRecord != null) return
 
-        audioRecord = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
-            sampleRate,
-            channelConfig,
-            audioFormat,
-            bufferSize
-        )
+            val minBufBytes = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+            if (minBufBytes <= 0) {
+                Timber.e("AudioCaptureManager: Invalid min buffer size ($minBufBytes)")
+                return
+            }
 
-        audioRecord?.startRecording()
-        recordingJob = scope.launch {
-            val buffer = ShortArray(bufferSize)
-            while (isActive && audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                val read = audioRecord?.read(buffer, 0, bufferSize) ?: 0
-                if (read > 0) {
-                    onAudioData(buffer.copyOfRange(0, read))
+            val recorder = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sampleRate,
+                    channelConfig,
+                    audioFormat,
+                    minBufBytes
+                )
+            }.onFailure {
+                Timber.e(it, "AudioCaptureManager: Failed to instantiate AudioRecord")
+            }.getOrNull() ?: return
+
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                Timber.e("AudioCaptureManager: AudioRecord failed to initialize")
+                runCatching { recorder.release() }
+                return
+            }
+
+            val activeGen = ++sessionGeneration
+            audioRecord = recorder
+            recorder.startRecording()
+            val sampleCapacity = (minBufBytes / 2).coerceAtLeast(1)
+            val released = java.util.concurrent.atomic.AtomicBoolean(false)
+            val job = scope.launch {
+                val buffer = ShortArray(sampleCapacity)
+                while (
+                    isActive &&
+                    audioRecord === recorder &&
+                    sessionGeneration == activeGen &&
+                    recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                ) {
+                    val read = runCatching {
+                        recorder.read(buffer, 0, buffer.size)
+                    }.getOrElse { 0 }
+                    if (read > 0) {
+                        onAudioData(buffer.copyOfRange(0, read))
+                    } else if (read < 0) {
+                        break
+                    }
                 }
             }
+            job.invokeOnCompletion {
+                if (released.compareAndSet(false, true)) {
+                    runCatching {
+                        if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            recorder.stop()
+                        }
+                    }
+                    runCatching { recorder.release() }
+                }
+            }
+            recordingJob = job
         }
     }
 
     fun stopCapturing() {
-        recordingJob?.cancel()
-        recordingJob = null
-        try {
-            audioRecord?.stop()
-            audioRecord?.release()
-        } catch (e: Exception) {
-            Timber.e(e, "Error stopping capture")
+        val jobToCancel: Job?
+        val recorderToStop: AudioRecord?
+        synchronized(stateLock) {
+            sessionGeneration++
+            jobToCancel = recordingJob
+            recordingJob = null
+            recorderToStop = audioRecord
+            audioRecord = null
         }
-        audioRecord = null
+        jobToCancel?.cancel()
+        if (recorderToStop != null) {
+            runCatching { recorderToStop.stop() }
+            if (jobToCancel == null) {
+                runCatching { recorderToStop.release() }
+            }
+        }
+    }
+
+    fun release() {
+        stopCapturing()
+        scope.cancel()
     }
 }
