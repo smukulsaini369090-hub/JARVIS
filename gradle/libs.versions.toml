@@ -58,7 +58,6 @@ mediapipeTasksGenai = "0.10.35"
 mlkitTextRecognition = "16.0.1"
 vosk = "0.3.75"
 securityCrypto = "1.1.0-alpha06"
-generativeAi = "0.9.0"
 mediapipeTasksVision = "1.0.0"
 playServicesBase = "18.10.0"
 litert = "1.4.2"
@@ -140,7 +139,6 @@ litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "
 litert-support = { group = "com.google.ai.edge.litert", name = "litert-support", version.ref = "litert" }
 litert-gpu = { group = "com.google.ai.edge.litert", name = "litert-gpu", version.ref = "litert" }
 androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
-google-generativeai = { group = "com.google.ai.client.generativeai", name = "generativeai", version.ref = "generativeAi" }
 androidx-biometric = { group = "androidx.biometric", name = "biometric-ktx", version.ref = "biometric" }
 gdt-runtime = { group = "com.google.android.datatransport", name = "transport-runtime", version.ref = "googleDatatransport" }
 gdt-api = { group = "com.google.android.datatransport", name = "transport-api", version.ref = "googleDatatransportApi" }

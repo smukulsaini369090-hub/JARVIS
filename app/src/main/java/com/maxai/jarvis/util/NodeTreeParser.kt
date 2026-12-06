@@ -2,8 +2,8 @@ package com.maxai.jarvis.util
 
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
-import com.google.ai.client.generativeai.GenerativeModel
 import com.maxai.jarvis.data.model.CustomStep
+import com.maxai.jarvis.data.remote.GeminiRestClient
 import com.maxai.jarvis.data.repository.AccessibilityRepository
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.overlay.MaxAiStatus
@@ -22,8 +22,14 @@ import javax.inject.Singleton
 @Singleton
 class NodeTreeParser @Inject constructor(
     private val accessibilityRepository: AccessibilityRepository,
-    private val keyManager: GeminiKeyManager
+    private val keyManager: GeminiKeyManager,
+    private val geminiClient: GeminiRestClient
 ) {
+
+    constructor(
+        accessibilityRepository: AccessibilityRepository,
+        keyManager: GeminiKeyManager
+    ) : this(accessibilityRepository, keyManager, GeminiRestClient.shared)
 
     fun obtainAccessibilityNodeInfo(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -253,23 +259,18 @@ class NodeTreeParser @Inject constructor(
 
                     val suggestedLabel = withContext(Dispatchers.IO) {
                         withTimeoutOrNull(8_000L) {
-                            var found: String? = null
-                            for (modelName in keyManager.getOrderedModelPipeline()) {
-                                try {
-                                    val model = GenerativeModel(modelName = modelName, apiKey = cloudKey)
-                                    val res = model.generateContent(prompt).text?.trim()
-                                    if (!res.isNullOrBlank()) {
-                                        keyManager.saveWorkingModel(modelName)
-                                        found = res
-                                        break
-                                    }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    Timber.w("NodeTreeParser Self-Healing: Model '$modelName' failed: ${e.message}")
-                                }
+                            try {
+                                geminiClient.generateContent(
+                                    apiKey = cloudKey,
+                                    prompt = prompt,
+                                    keyManager = keyManager
+                                ).text.trim()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.w("NodeTreeParser Self-Healing: Cloud repair failed: ${e.message}")
+                                null
                             }
-                            found
                         }
                     }
 

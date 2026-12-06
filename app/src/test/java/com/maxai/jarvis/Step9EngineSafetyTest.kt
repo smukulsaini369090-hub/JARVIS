@@ -160,9 +160,9 @@ class Step9EngineSafetyTest {
         assertNotNull(huge)
         assertTrue(huge!! > 0)
 
-        assertFalse(GeminiKeyManager.GEMINI_MODEL_PIPELINE.contains("gemini-3.5-flash-lite"))
+        assertTrue(GeminiKeyManager.GEMINI_MODEL_PIPELINE.contains("gemini-3.5-flash-lite"))
         assertFalse(GeminiKeyManager.GEMINI_MODEL_PIPELINE.contains("gemini-3.8-flash"))
-        assertTrue(GeminiKeyManager.GEMINI_MODEL_PIPELINE.contains("gemini-2.5-flash"))
+        assertEquals("gemini-3.5-flash-lite", GeminiKeyManager.GEMINI_MODEL_PIPELINE.first())
 
         assertEquals(GpuTier.HIGH, GpuProfiler.determineTier("Adreno (TM) 740"))
         assertEquals(GpuTier.LOW, GpuProfiler.determineTier("Mali-400 MP"))

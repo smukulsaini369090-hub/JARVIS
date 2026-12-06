@@ -3,12 +3,12 @@ package com.maxai.jarvis.util
 
 import android.content.Context
 import android.app.ActivityManager
-import com.google.ai.client.generativeai.GenerativeModel
-import com.google.ai.client.generativeai.type.QuotaExceededException
 import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.tasks.await
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.maxai.jarvis.data.model.NotificationCategory
+import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
+import com.maxai.jarvis.data.remote.GeminiRestClient
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -114,20 +114,20 @@ object MessageParser {
             Timber.w("Failed to acquire Firebase App Check Token: ${e.message}")
         }
 
-        val pipeline = keyManager?.getOrderedModelPipeline() ?: GeminiKeyManager.GEMINI_MODEL_PIPELINE
-        for (modelName in pipeline) {
-            try {
-                val model = GenerativeModel(modelName = modelName, apiKey = apiKey)
-                val text = model.generateContent(prompt).text
-                if (!text.isNullOrBlank()) {
-                    keyManager?.saveWorkingModel(modelName)
-                    return text
-                }
-            } catch (e: Exception) {
-                Timber.w("Gemini model '$modelName' failed or quota exceeded: ${e.message}. Switching to next pipeline model...")
-            }
+        return try {
+            GeminiRestClient.shared.generateContent(
+                apiKey = apiKey,
+                prompt = prompt,
+                keyManager = keyManager
+            ).text.takeIf { it.isNotBlank() }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (q: GeminiQuotaExceededException) {
+            throw q
+        } catch (e: Exception) {
+            Timber.w("Gemini generation pipeline failed: ${e.message}")
+            null
         }
-        return null
     }
 
     /**
@@ -135,31 +135,25 @@ object MessageParser {
      * Streams Gemini text tokens chunk by chunk for instant Voice TTS output.
      */
     suspend fun generateStreamWithGemini(
-        apiKey: String, 
-        prompt: String, 
+        apiKey: String,
+        prompt: String,
         keyManager: GeminiKeyManager? = null,
         onChunkReceived: (String) -> Unit
     ) {
-        val pipeline = keyManager?.getOrderedModelPipeline() ?: GeminiKeyManager.GEMINI_MODEL_PIPELINE
-        for (modelName in pipeline) {
-            try {
-                val model = GenerativeModel(modelName = modelName, apiKey = apiKey)
-                var hasReceivedChunk = false
-                model.generateContentStream(prompt).collect { response ->
-                    response.text?.let { chunk ->
-                        if (chunk.isNotBlank()) {
-                            hasReceivedChunk = true
-                            onChunkReceived(chunk)
-                        }
-                    }
+        try {
+            GeminiRestClient.shared.streamGenerateContent(
+                apiKey = apiKey,
+                prompt = prompt,
+                keyManager = keyManager
+            ) { chunk ->
+                if (chunk.isNotBlank()) {
+                    onChunkReceived(chunk)
                 }
-                if (hasReceivedChunk) {
-                    keyManager?.saveWorkingModel(modelName)
-                    return
-                }
-            } catch (e: Exception) {
-                Timber.w("Gemini Streaming model '$modelName' failed: ${e.message}. Switching to next pipeline model...")
             }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            Timber.w("Gemini Streaming pipeline failed: ${e.message}")
         }
     }
 
@@ -270,7 +264,7 @@ object MessageParser {
             if (rawResponse.isNotBlank()) {
                 return@withContext ContextLeakageSanitizer.validateAndSanitize(AiAction(type = "CHAT", response = rawResponse.trim()))
             }
-        } catch (_: QuotaExceededException) {
+        } catch (_: GeminiQuotaExceededException) {
             Timber.w("Gemini Quota Exceeded (Parsing). Falling back to local.")
         } catch (e: Exception) {
             Timber.w("Cloud AI Parsing Failed: ${e.message}. Falling back to local.")
@@ -311,7 +305,7 @@ object MessageParser {
             if (suggestion != null && action != null) {
                 return@withContext Pair(suggestion, action)
             }
-        } catch (_: QuotaExceededException) {
+        } catch (_: GeminiQuotaExceededException) {
             Timber.w("Gemini Quota Exceeded (Shopping). Cooling down.")
             nextRetryTime.set(System.currentTimeMillis() + 60000L)
         } catch (e: Exception) {
@@ -375,7 +369,7 @@ object MessageParser {
                 response.contains("SYSTEM") -> NotificationCategory.SYSTEM
                 else -> NotificationCategory.UNCERTAIN
             }
-        } catch (_: QuotaExceededException) {
+        } catch (_: GeminiQuotaExceededException) {
             Timber.w("Gemini Quota Exceeded (Classification). Cooling down for 60s.")
             nextRetryTime.set(System.currentTimeMillis() + 60000L)
             NotificationCategory.UNCERTAIN

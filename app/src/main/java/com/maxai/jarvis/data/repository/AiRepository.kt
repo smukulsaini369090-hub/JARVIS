@@ -1,11 +1,13 @@
 package com.maxai.jarvis.data.repository
 
 import android.content.Context
-import com.google.ai.client.generativeai.GenerativeModel
-import com.google.ai.client.generativeai.type.InvalidAPIKeyException
-import com.google.ai.client.generativeai.type.QuotaExceededException
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.maxai.jarvis.data.model.NotificationCategory
+import com.maxai.jarvis.data.remote.GeminiInvalidApiKeyException
+import com.maxai.jarvis.data.remote.GeminiModelUnavailableException
+import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
+import com.maxai.jarvis.data.remote.GeminiRestClient
+import com.maxai.jarvis.data.remote.GeminiStreamEvent
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.util.AiAction
 import com.maxai.jarvis.util.ContextManager
@@ -43,8 +45,25 @@ class AiRepository @Inject constructor(
     private val knowledgeDao: com.maxai.jarvis.data.db.KnowledgeDao,
     private val preferenceManager: PreferenceManager,
     private val contextManager: ContextManager,
-    private val promptRegistry: SystemPromptRegistry
+    private val promptRegistry: SystemPromptRegistry,
+    private val geminiClient: GeminiRestClient
 ) {
+    constructor(
+        context: Context,
+        keyManager: GeminiKeyManager,
+        knowledgeDao: com.maxai.jarvis.data.db.KnowledgeDao,
+        preferenceManager: PreferenceManager,
+        contextManager: ContextManager,
+        promptRegistry: SystemPromptRegistry
+    ) : this(
+        context = context,
+        keyManager = keyManager,
+        knowledgeDao = knowledgeDao,
+        preferenceManager = preferenceManager,
+        contextManager = contextManager,
+        promptRegistry = promptRegistry,
+        geminiClient = GeminiRestClient.shared
+    )
     suspend fun saveKnowledge(category: String, content: String) {
         knowledgeDao.insertKnowledge(com.maxai.jarvis.data.model.Knowledge(category = category, content = content))
     }
@@ -128,42 +147,46 @@ class AiRepository @Inject constructor(
             promptVersion = activePromptVersion
         )
 
-        val pipeline = keyManager.getOrderedModelPipeline()
-        var lastError: Throwable? = null
+        val startedAt = System.currentTimeMillis()
+        var emittedStart = false
+        var activeModelName = keyManager.getWorkingModel()
+        val buffer = StringBuilder()
 
-        for (modelName in pipeline) {
-            val buffer = StringBuilder()
-            var emittedStart = false
-            val startedAt = System.currentTimeMillis()
-            try {
-                val model = GenerativeModel(modelName = modelName, apiKey = cloudKey)
-                model.generateContentStream(fullPrompt).collect { response ->
-                    val chunk = response.text
-                    if (!chunk.isNullOrEmpty()) {
-                        if (!emittedStart) {
-                            emittedStart = true
-                            emit(ChatStreamEvent.Started(modelName))
+        try {
+            geminiClient.streamGenerateContentFlow(
+                apiKey = cloudKey,
+                prompt = fullPrompt,
+                keyManager = keyManager
+            ).collect { event ->
+                when (event) {
+                    is GeminiStreamEvent.Started -> {
+                        emittedStart = true
+                        activeModelName = event.modelName
+                        emit(ChatStreamEvent.Started(event.modelName))
+                    }
+                    is GeminiStreamEvent.Chunk -> {
+                        buffer.append(event.text)
+                        emit(ChatStreamEvent.Chunk(event.text))
+                    }
+                    is GeminiStreamEvent.Completed -> {
+                        val latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                        runCatching {
+                            promptRegistry.updateMetrics(latencyMs = latencyMs, promptLength = fullPrompt.length)
                         }
-                        buffer.append(chunk)
-                        emit(ChatStreamEvent.Chunk(chunk))
+                        emit(ChatStreamEvent.Completed(event.fullText, event.modelName))
                     }
                 }
-                if (buffer.isNotEmpty()) {
-                    val latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
-                    runCatching {
-                        promptRegistry.updateMetrics(latencyMs = latencyMs, promptLength = fullPrompt.length)
-                    }
-                    keyManager.saveWorkingModel(modelName)
-                    emit(ChatStreamEvent.Completed(buffer.toString(), modelName))
-                    return@flow
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: InvalidAPIKeyException) {
-                Timber.e(e, "Gemini API key rejected on $modelName")
+            }
+            if (buffer.isNotEmpty()) return@flow
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: GeminiRestClient.StreamAwareException) {
+            val root = e.original
+            if (root is GeminiInvalidApiKeyException) {
+                Timber.e(root, "Gemini API key rejected on $activeModelName")
                 emit(
                     ChatStreamEvent.Error(
-                        message = if (buffer.isNotEmpty()) {
+                        message = if (e.hadEmittedOutput) {
                             "Response interrupted: Gemini API key was rejected."
                         } else {
                             "Gemini API key was rejected. Verify your key in Cloud Key setup."
@@ -172,35 +195,38 @@ class AiRepository @Inject constructor(
                     )
                 )
                 return@flow
-            } catch (e: QuotaExceededException) {
-                lastError = e
-                Timber.w(e, "Gemini model '$modelName' quota exceeded.")
-                if (buffer.isNotEmpty()) {
-                    emit(
-                        ChatStreamEvent.Error(
-                            message = "Response interrupted due to API quota limits. Tap Retry to continue.",
-                            recoverable = true
-                        )
-                    )
-                    return@flow
-                }
-            } catch (e: Exception) {
-                lastError = e
-                Timber.w(e, "Gemini streaming '$modelName' failed.")
-                if (buffer.isNotEmpty()) {
-                    emit(
-                        ChatStreamEvent.Error(
-                            message = "Response interrupted while streaming. Tap Retry to try again.",
-                            recoverable = true
-                        )
-                    )
-                    return@flow
-                }
             }
+            if (e.hadEmittedOutput) {
+                emit(
+                    ChatStreamEvent.Error(
+                        message = if (root is GeminiQuotaExceededException) {
+                            "Response interrupted due to API quota limits. Tap Retry to continue."
+                        } else {
+                            "Response interrupted while streaming. Tap Retry to try again."
+                        },
+                        recoverable = true
+                    )
+                )
+                return@flow
+            }
+            emit(ChatStreamEvent.Error(message = mapStreamFailureToMessage(root), recoverable = true))
+            return@flow
+        } catch (e: GeminiInvalidApiKeyException) {
+            Timber.e(e, "Gemini API key rejected")
+            emit(
+                ChatStreamEvent.Error(
+                    message = "Gemini API key was rejected. Verify your key in Cloud Key setup.",
+                    recoverable = true
+                )
+            )
+            return@flow
+        } catch (e: Exception) {
+            Timber.w(e, "Gemini streaming pipeline failed")
+            emit(ChatStreamEvent.Error(message = mapStreamFailureToMessage(e), recoverable = true))
+            return@flow
         }
 
-        val errorDetail = mapStreamFailureToMessage(lastError)
-        emit(ChatStreamEvent.Error(message = errorDetail, recoverable = true))
+        emit(ChatStreamEvent.Error(message = mapStreamFailureToMessage(null), recoverable = true))
     }.flowOn(Dispatchers.IO)
 
     suspend fun analyzeShoppingContext(screenDescription: String): Pair<String, String>? {
@@ -219,8 +245,12 @@ class AiRepository @Inject constructor(
 }
 
 internal fun mapStreamFailureToMessage(error: Throwable?): String = when {
-    error is QuotaExceededException ->
+    error is GeminiQuotaExceededException ->
         "All Gemini models hit quota limits right now. Wait a moment and retry."
+    error is GeminiInvalidApiKeyException ->
+        "Gemini API key was rejected. Verify your key in Cloud Key setup."
+    error is GeminiModelUnavailableException ->
+        "No compatible Gemini model is active for this key right now. Re-verify your key in Cloud Key setup."
     error is java.io.IOException ->
         "Network connection unavailable. Check your internet connection and retry."
     else -> "Unable to reach Gemini right now. Check your connection and retry."

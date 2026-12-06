@@ -7,7 +7,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
-import com.google.ai.client.generativeai.GenerativeModel
+import com.maxai.jarvis.data.remote.GeminiRestClient
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
@@ -21,8 +21,11 @@ import javax.inject.Singleton
 @Singleton
 class GeminiVoiceAssistant @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val keyManager: GeminiKeyManager
+    private val keyManager: GeminiKeyManager,
+    private val geminiClient: GeminiRestClient
 ) : RecognitionListener {
+
+    constructor(context: Context, keyManager: GeminiKeyManager) : this(context, keyManager, GeminiRestClient.shared)
 
     // Disabled redundant SpeechRecognizer to avoid microphone conflicts
     // private var speechRecognizer: SpeechRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
@@ -57,21 +60,17 @@ class GeminiVoiceAssistant @Inject constructor(
 
     private suspend fun processWithGemini(prompt: String) = withContext(Dispatchers.IO) {
         val apiKey = keyManager.getApiKey() ?: return@withContext
-        val models = keyManager.getOrderedModelPipeline()
-        var textResponse: String? = null
-        
-        for (modelName in models) {
-            try {
-                val model = GenerativeModel(modelName = modelName, apiKey = apiKey)
-                val result = model.generateContent(prompt)
-                textResponse = result.text
-                if (!textResponse.isNullOrBlank()) {
-                    keyManager.saveWorkingModel(modelName)
-                    break
-                }
-            } catch (e: Exception) {
-                Timber.w("GeminiVoiceAssistant: Model '$modelName' failed: ${e.message}")
-            }
+        val textResponse: String? = try {
+            geminiClient.generateContent(
+                apiKey = apiKey,
+                prompt = prompt,
+                keyManager = keyManager
+            ).text
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            Timber.w("GeminiVoiceAssistant: Self-healing pipeline failed: ${e.message}")
+            null
         }
         
         if (!textResponse.isNullOrBlank()) {

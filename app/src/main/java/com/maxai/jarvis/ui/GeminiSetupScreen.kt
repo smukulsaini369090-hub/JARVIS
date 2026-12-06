@@ -77,8 +77,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.google.ai.client.generativeai.GenerativeModel
-import com.google.ai.client.generativeai.type.InvalidAPIKeyException
+import com.maxai.jarvis.data.remote.GeminiInvalidApiKeyException
+import com.maxai.jarvis.data.remote.GeminiModelUnavailableException
+import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
+import com.maxai.jarvis.data.remote.GeminiRestClient
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
@@ -94,7 +96,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 sealed interface GeminiPingResult {
-    data class Verified(val modelName: String) : GeminiPingResult
+    data class Verified(
+        val modelName: String,
+        val discoveredModels: List<String> = emptyList()
+    ) : GeminiPingResult
     data class Failed(val message: String) : GeminiPingResult
 }
 
@@ -174,6 +179,9 @@ fun GeminiSetupScreen(
                 if (result is GeminiPingResult.Verified) {
                     withContext(Dispatchers.IO) {
                         keyManager.saveApiKey(candidate)
+                        if (result.discoveredModels.isNotEmpty()) {
+                            keyManager.cacheDiscoveredModels(result.discoveredModels)
+                        }
                         keyManager.saveWorkingModel(result.modelName)
                     }
                     apiKeyInput = ""
@@ -613,35 +621,41 @@ private suspend fun pingGeminiPipeline(
     apiKey: String,
     modelsToTry: List<String>
 ): GeminiPingResult = withContext(Dispatchers.IO) {
-    var firstError: String? = null
-    for (modelName in modelsToTry) {
-        try {
-            val verified = withTimeout(12_000L) {
-                val model = GenerativeModel(modelName = modelName, apiKey = apiKey)
-                val response = model.generateContent("Reply strictly with OK.")
-                !response.text.isNullOrBlank()
-            }
-            if (verified) {
-                return@withContext GeminiPingResult.Verified(modelName)
-            }
-        } catch (t: TimeoutCancellationException) {
-            if (firstError == null) {
-                firstError = "Timed out waiting for $modelName"
-            }
-        } catch (c: CancellationException) {
-            throw c
-        } catch (_: InvalidAPIKeyException) {
-            return@withContext GeminiPingResult.Failed(
-                "API key was rejected as invalid. Check the pasted key in Google AI Studio."
+    try {
+        val verified = withTimeout(25_000L) {
+            GeminiRestClient.shared.verifyAndDiscoverModel(
+                apiKey = apiKey,
+                preferredCandidates = modelsToTry
             )
-        } catch (e: Exception) {
-            if (firstError == null) {
-                firstError = e.localizedMessage
-            }
         }
+        GeminiPingResult.Verified(
+            modelName = verified.modelName,
+            discoveredModels = verified.discoveredModels
+        )
+    } catch (_: TimeoutCancellationException) {
+        GeminiPingResult.Failed("Timed out connecting to Gemini. Check your internet connection.")
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: GeminiInvalidApiKeyException) {
+        GeminiPingResult.Failed(
+            "API key was rejected as invalid. Check the pasted key in Google AI Studio."
+        )
+    } catch (_: GeminiQuotaExceededException) {
+        GeminiPingResult.Failed(
+            "Gemini quota limit reached right now. Wait a moment and try verifying again."
+        )
+    } catch (e: GeminiModelUnavailableException) {
+        GeminiPingResult.Failed(
+            "No active Gemini model was available for this key (${e.message ?: "unavailable"})."
+        )
+    } catch (_: java.io.IOException) {
+        GeminiPingResult.Failed(
+            "Could not reach Gemini API. Check your internet connection and retry."
+        )
+    } catch (e: Exception) {
+        GeminiPingResult.Failed(
+            e.message?.takeIf { it.isNotBlank() }?.let { "Could not verify key against Gemini models: $it" }
+                ?: "Could not verify key. Check your internet connection and key permissions."
+        )
     }
-    GeminiPingResult.Failed(
-        firstError?.let { "Could not verify key against Gemini models: $it" }
-            ?: "Could not verify key. Check your internet connection and key permissions."
-    )
 }

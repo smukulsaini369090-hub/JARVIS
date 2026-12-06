@@ -128,7 +128,6 @@ dependencies {
     implementation(libs.litert.gpu)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.security.crypto)
-    implementation(libs.google.generativeai)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
     implementation(libs.moshi.kotlin)
     implementation(libs.timber)

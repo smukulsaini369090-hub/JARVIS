@@ -15,21 +15,27 @@ class GeminiKeyManager @Inject constructor(
     companion object {
         private const val KEY_GEMINI_API = "gemini_api_key"
         private const val KEY_LAST_WORKING_MODEL = "last_working_model"
+        private const val KEY_CACHED_MODELS = "cached_gemini_models"
+        private const val KEY_CACHED_MODELS_TS = "cached_gemini_models_ts"
+        internal const val MODEL_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
 
         val GEMINI_MODEL_PIPELINE = listOf(
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-3-flash-preview",
             "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
             "gemini-2.5-pro",
             "gemini-2.0-flash",
-            "gemini-2.0-flash-lite",
-            "gemini-1.5-flash",
-            "gemini-1.5-flash-8b",
-            "gemini-1.5-pro"
+            "gemini-2.0-flash-lite"
         )
     }
 
     fun saveApiKey(key: String) {
-        sharedPreferences.edit().putString(KEY_GEMINI_API, key).apply()
+        sharedPreferences.edit()
+            .putString(KEY_GEMINI_API, key)
+            .remove(KEY_CACHED_MODELS_TS)
+            .apply()
     }
 
     fun getApiKey(): String? {
@@ -41,7 +47,12 @@ class GeminiKeyManager @Inject constructor(
     }
 
     fun clearApiKey() {
-        sharedPreferences.edit().remove(KEY_GEMINI_API).apply()
+        sharedPreferences.edit()
+            .remove(KEY_GEMINI_API)
+            .remove(KEY_LAST_WORKING_MODEL)
+            .remove(KEY_CACHED_MODELS)
+            .remove(KEY_CACHED_MODELS_TS)
+            .apply()
     }
 
     fun clearAll() {
@@ -65,16 +76,72 @@ class GeminiKeyManager @Inject constructor(
     }
 
     fun getWorkingModel(): String {
-        return sharedPreferences.getString(KEY_LAST_WORKING_MODEL, null) ?: GEMINI_MODEL_PIPELINE.first()
+        return sharedPreferences.getString(KEY_LAST_WORKING_MODEL, null)?.takeIf { it.isNotBlank() }
+            ?: getCachedDiscoveredModels().firstOrNull()
+            ?: GEMINI_MODEL_PIPELINE.first()
     }
 
     fun saveWorkingModel(modelName: String) {
-        sharedPreferences.edit().putString(KEY_LAST_WORKING_MODEL, modelName).apply()
+        val clean = modelName.removePrefix("models/").trim()
+        if (clean.isEmpty()) return
+        sharedPreferences.edit().putString(KEY_LAST_WORKING_MODEL, clean).apply()
+    }
+
+    fun cacheDiscoveredModels(models: List<String>, nowMs: Long = System.currentTimeMillis()) {
+        val normalized = models
+            .map { it.removePrefix("models/").trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (normalized.isEmpty()) return
+        val editor = sharedPreferences.edit()
+            .putString(KEY_CACHED_MODELS, normalized.joinToString(","))
+            .putLong(KEY_CACHED_MODELS_TS, nowMs)
+        val currentPreferred = sharedPreferences.getString(KEY_LAST_WORKING_MODEL, null)
+        if (!currentPreferred.isNullOrBlank() && currentPreferred !in normalized) {
+            editor.remove(KEY_LAST_WORKING_MODEL)
+        }
+        editor.apply()
+    }
+
+    fun getCachedDiscoveredModels(): List<String> {
+        val raw = sharedPreferences.getString(KEY_CACHED_MODELS, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    fun needsModelDiscovery(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (getCachedDiscoveredModels().isEmpty()) return true
+        val lastFetch = sharedPreferences.getLong(KEY_CACHED_MODELS_TS, 0L)
+        return (nowMs - lastFetch) > MODEL_CACHE_TTL_MS || nowMs < lastFetch
+    }
+
+    fun invalidateModel(modelName: String) {
+        val clean = modelName.removePrefix("models/").trim()
+        if (clean.isEmpty()) return
+        val editor = sharedPreferences.edit()
+        if (sharedPreferences.getString(KEY_LAST_WORKING_MODEL, null) == clean) {
+            editor.remove(KEY_LAST_WORKING_MODEL)
+        }
+        val cached = getCachedDiscoveredModels()
+        if (clean in cached) {
+            val filtered = cached.filter { it != clean }
+            if (filtered.isEmpty()) {
+                editor.remove(KEY_CACHED_MODELS).remove(KEY_CACHED_MODELS_TS)
+            } else {
+                editor.putString(KEY_CACHED_MODELS, filtered.joinToString(","))
+            }
+        }
+        editor.apply()
     }
 
     fun getOrderedModelPipeline(): List<String> {
-        val preferred = getWorkingModel()
-        val rest = GEMINI_MODEL_PIPELINE.filter { it != preferred }
-        return listOf(preferred) + rest
+        val preferred = sharedPreferences.getString(KEY_LAST_WORKING_MODEL, null)?.takeIf { it.isNotBlank() }
+        val cached = getCachedDiscoveredModels()
+        val combined = buildList {
+            if (preferred != null) add(preferred)
+            addAll(cached)
+            addAll(GEMINI_MODEL_PIPELINE)
+        }
+        return combined.distinct()
     }
 }

@@ -2,9 +2,9 @@ package com.maxai.jarvis.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.ai.client.generativeai.GenerativeModel
-import com.google.ai.client.generativeai.type.InvalidAPIKeyException
-import com.google.ai.client.generativeai.type.QuotaExceededException
+import com.maxai.jarvis.data.remote.GeminiInvalidApiKeyException
+import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
+import com.maxai.jarvis.data.remote.GeminiRestClient
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -33,7 +33,10 @@ internal fun parseModerationVerdict(rawResponse: String?): ModerationDecision {
 @HiltViewModel
 class SuggestionViewModel @Inject constructor(
     private val keyManager: GeminiKeyManager,
+    private val geminiClient: GeminiRestClient
 ) : ViewModel() {
+
+    constructor(keyManager: GeminiKeyManager) : this(keyManager, GeminiRestClient.shared)
 
     private val _uiState = MutableStateFlow<SuggestionUiState>(SuggestionUiState.Idle)
     val uiState = _uiState.asStateFlow()
@@ -65,33 +68,34 @@ class SuggestionViewModel @Inject constructor(
             var invalidKey = false
             var firstFailure: Throwable? = null
             val verdict = withContext(Dispatchers.IO) {
-                for (modelName in keyManager.getOrderedModelPipeline()) {
-                    try {
-                        val raw = withTimeout(12_000L) {
-                            GenerativeModel(modelName = modelName, apiKey = apiKey)
-                                .generateContent(prompt)
-                                .text
-                        }
-                        keyManager.saveWorkingModel(modelName)
-                        return@withContext parseModerationVerdict(raw)
-                    } catch (t: TimeoutCancellationException) {
-                        if (firstFailure == null) firstFailure = t
-                        Timber.w(t, "Suggestion moderation timed out on $modelName")
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (k: InvalidAPIKeyException) {
-                        invalidKey = true
-                        if (firstFailure == null) firstFailure = k
-                        break
-                    } catch (q: QuotaExceededException) {
-                        quotaHit = true
-                        if (firstFailure == null) firstFailure = q
-                    } catch (e: Exception) {
-                        if (firstFailure == null) firstFailure = e
-                        Timber.w(e, "Suggestion moderation fallback from $modelName")
+                try {
+                    val result = withTimeout(15_000L) {
+                        geminiClient.generateContent(
+                            apiKey = apiKey,
+                            prompt = prompt,
+                            keyManager = keyManager
+                        )
                     }
+                    parseModerationVerdict(result.text)
+                } catch (t: TimeoutCancellationException) {
+                    firstFailure = t
+                    Timber.w(t, "Suggestion moderation timed out")
+                    null
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (k: GeminiInvalidApiKeyException) {
+                    invalidKey = true
+                    firstFailure = k
+                    null
+                } catch (q: GeminiQuotaExceededException) {
+                    quotaHit = true
+                    firstFailure = q
+                    null
+                } catch (e: Exception) {
+                    firstFailure = e
+                    Timber.w(e, "Suggestion moderation failed")
+                    null
                 }
-                null
             }
 
             _uiState.value = when (verdict) {

@@ -4,11 +4,11 @@ import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import androidx.sqlite.db.SupportSQLiteDatabase
-import com.google.ai.client.generativeai.type.QuotaExceededException
 import com.maxai.jarvis.data.db.AppDatabase
 import com.maxai.jarvis.data.db.ChatDao
 import com.maxai.jarvis.data.db.KnowledgeDao
 import com.maxai.jarvis.data.model.ChatMessageEntity
+import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
 import com.maxai.jarvis.data.repository.AiRepository
 import com.maxai.jarvis.data.repository.ChatStreamEvent
 import com.maxai.jarvis.data.repository.SystemRepository
@@ -326,7 +326,7 @@ class Step3ChatTest {
     @Test
     fun `mapStreamFailureToMessage maps transport and quota errors without leaking raw exceptions`() {
         assertTrue(mapStreamFailureToMessage(IOException("ECONNREFUSED 10.0.0.1")).contains("Network connection unavailable"))
-        assertTrue(mapStreamFailureToMessage(QuotaExceededException("429 quota details")).contains("quota limits"))
+        assertTrue(mapStreamFailureToMessage(GeminiQuotaExceededException("429 quota details")).contains("quota limits"))
         assertFalse(mapStreamFailureToMessage(IOException("internal-socket-path")).contains("internal-socket-path"))
     }
 
