@@ -150,7 +150,7 @@ jobs:
             SIGN_NOTE="Signed with ephemeral debug certificate (reinstall required across runners)"
           fi
 
-          "${BUILD_TOOLS}/zipalign" -p -f -P 16 4 "$DBG_ARM64_SRC" "${RUNNER_TEMP}/dbg-arm64-aligned.apk"
+          "${BUILD_TOOLS}/zipalign" -f -P 16 4 "$DBG_ARM64_SRC" "${RUNNER_TEMP}/dbg-arm64-aligned.apk"
           sign_apk "${RUNNER_TEMP}/dbg-arm64-aligned.apk" "$DBG_ARM64_OUT"
           sign_apk "$REL_ARM64_SRC" "$REL_ARM64_OUT"
           sign_apk "$REL_ARM32_SRC" "$REL_ARM32_OUT"
