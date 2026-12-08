@@ -1,6 +1,7 @@
 # MAX AI - Enterprise-Grade On-Device Android Automation Engine
 
 [![Latest Release](https://img.shields.io/github/v/release/smukulsaini369090-hub/JARVIS?style=for-the-badge&color=brightgreen&label=Download%20APK)](https://github.com/smukulsaini369090-hub/JARVIS/releases/latest)
+[![Official Web Portal](https://img.shields.io/badge/Web_Portal-jarvis--maxai.vercel.app-4F8BFF?style=for-the-badge&logo=vercel&logoColor=white)](https://jarvis-maxai.vercel.app)
 ![Kotlin](https://img.shields.io/badge/Kotlin-100%25-blue?style=for-the-badge&logo=kotlin)
 ![Gemini API](https://img.shields.io/badge/Gemini_API-Supported-orange?style=for-the-badge&logo=google)
 ![Architecture](https://img.shields.io/badge/Architecture-Clean%2FSRP-brightgreen?style=for-the-badge)
@@ -13,6 +14,8 @@ Powered by advanced Prompt Engineering and the Gemini API, it seamlessly parses 
 ---
 
 ## 📦 Download & Install Latest Android App (`v1.0.4`)
+
+> **Official Download & QR Verification Portal:** **[jarvis-maxai.vercel.app](https://jarvis-maxai.vercel.app)** — pick your device ABI, scan the desktop-to-phone QR code, verify SHA-256 checksums, and follow guided fresh or upgrade steps.
 
 Installable APKs are published in **[GitHub Releases (`v1.0.4`)](https://github.com/smukulsaini369090-hub/JARVIS/releases/latest)** with **per-ABI splits** so modern 64-bit Android phones only download `~158 MiB` instead of `451 MiB`. All APKs are signed with **one permanent repository signing key** (`apksigner`, seamless in-place OTA updates from `v1.0.4+`), **16KB page-aligned** (`zipalign -P 16`), contain zero baked-in API keys (`DEFAULT_GEMINI_KEY=""`), and include **pre-install signature mismatch guard + Save APK / App Info flow**, **zero-lag Compose + ART Baseline Profiles (`ProfileInstaller`)**, **Apple iOS-calibrated spring parallax transitions**, **32ms SSE stream coalescing**, and **self-healing Direct Gemini REST API (`gemini-3.5-flash-lite` + dynamic `/v1beta/models` failover)** for **Android 10+ (API 29+)**.
 
@@ -146,6 +149,7 @@ graph TD
 * **Dependency Injection**: Dagger Hilt
 * **UI**: Jetpack Compose (Material Design 3 & Glassmorphism)
 * **AI Provider**: Google Generative AI (Gemini Flash/Pro Series)
+* **Web Distribution Portal**: Next.js 16 (App Router) + Tailwind CSS v4 on Vercel (`web/`, live at [jarvis-maxai.vercel.app](https://jarvis-maxai.vercel.app))
 
 ---
 

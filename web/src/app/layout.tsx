@@ -19,9 +19,19 @@ const SITE_URL =
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
+  alternates: {
+    canonical: "/",
+  },
   title: "MAX AI / JARVIS — Official Android APK & Release Portal",
   description:
     "Download verified 16KB page-aligned MAX AI / JARVIS Android APKs directly from GitHub Releases with SHA-256 checksums, permanent OTA signing, and local-first AI architecture.",
+  keywords: [
+    "MAX AI Assistant",
+    "JARVIS Android APK",
+    "Android voice assistant",
+    "offline wake word Vosk",
+    "MediaPipe LiteRT Android",
+  ],
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
