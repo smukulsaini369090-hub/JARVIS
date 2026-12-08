@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { verifyBearerToken } from "../revalidate-auth.ts";
+import { PORTAL_REVALIDATE_PATHS, verifyBearerToken } from "../revalidate-auth.ts";
+
+test("PORTAL_REVALIDATE_PATHS covers root, commands, and guides routes", () => {
+  assert.deepEqual([...PORTAL_REVALIDATE_PATHS], ["/", "/commands", "/guides"]);
+});
 
 test("verifyBearerToken enforces secret configuration and constant-time Bearer equality", () => {
   assert.deepEqual(verifyBearerToken("Bearer anything", undefined), {

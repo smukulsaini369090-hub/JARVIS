@@ -60,7 +60,8 @@ export function CommandDirectory() {
             />
             <input
               id={searchInputId}
-              type="search"
+              type="text"
+              role="searchbox"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search Spotify, WhatsApp, Flashlight, Scroll..."
