@@ -22,7 +22,7 @@ export function ReleaseHistory({ releases }: ReleaseHistoryProps) {
     <section
       id="releases"
       aria-labelledby="releases-heading"
-      className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16"
+      className="mx-auto max-w-6xl scroll-mt-24 px-4 py-12 sm:px-6 sm:py-16"
     >
       <div className="max-w-2xl">
         <p className="font-mono text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">

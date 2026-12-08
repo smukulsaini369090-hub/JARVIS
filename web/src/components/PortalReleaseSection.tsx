@@ -1,17 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import {
-  AlertTriangle,
-  ArrowDownRight,
-  CheckCircle2,
-  KeyRound,
-  ShieldAlert,
-  Smartphone,
-} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowDownRight, CheckCircle2 } from "lucide-react";
 import { ApkDownloadWorkbench } from "@/components/ApkDownloadWorkbench";
+import { InstallStateSwitcher } from "@/components/InstallStateSwitcher";
 import { ReleaseHistory } from "@/components/ReleaseHistory";
 import { VerificationTabs } from "@/components/VerificationTabs";
+import {
+  type DeviceGuidance,
+  detectDeviceGuidance,
+  readClientDeviceSignals,
+} from "@/lib/device-hint";
 import {
   type ApkVariantId,
   GITHUB_RELEASES_API,
@@ -32,8 +31,35 @@ export function PortalReleaseSection({
   const [selectedVariantId, setSelectedVariantId] = useState<ApkVariantId>(
     "arm64-v8a-release"
   );
+  const manualSelectionRef = useRef(false);
+  const [deviceGuidance, setDeviceGuidance] = useState<DeviceGuidance | null>(
+    null
+  );
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    readClientDeviceSignals().then((signals) => {
+      if (cancelled) return;
+      const guidance = detectDeviceGuidance(signals);
+      setDeviceGuidance(guidance);
+      if (
+        !manualSelectionRef.current &&
+        guidance.suggestedVariant === "armeabi-v7a-release"
+      ) {
+        setSelectedVariantId("armeabi-v7a-release");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSelectVariant = (variant: ApkVariantId) => {
+    manualSelectionRef.current = true;
+    setSelectedVariantId(variant);
+  };
 
   const activeApk =
     feed.latest.apks.find((apk) => apk.id === selectedVariantId) ??
@@ -85,7 +111,7 @@ export function PortalReleaseSection({
       <section
         id="downloads"
         aria-labelledby="hero-heading"
-        className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-16"
+        className="mx-auto max-w-6xl scroll-mt-24 px-4 py-10 sm:px-6 sm:py-16"
       >
         <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-12">
           <div className="lg:col-span-5">
@@ -136,7 +162,8 @@ export function PortalReleaseSection({
               syncNotice={syncNotice}
               onSyncLatest={handleSyncLatest}
               selectedVariantId={selectedVariantId}
-              onSelectVariant={setSelectedVariantId}
+              onSelectVariant={handleSelectVariant}
+              deviceGuidance={deviceGuidance}
             />
           </div>
         </div>
@@ -145,91 +172,10 @@ export function PortalReleaseSection({
       <section
         id="install-guide"
         aria-labelledby="install-heading"
-        className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16"
+        className="mx-auto max-w-6xl scroll-mt-24 px-4 py-12 sm:px-6 sm:py-16"
       >
         <div className="surface-card p-5 sm:p-7">
-          <div className="rounded-xl border border-[var(--border-warning)] bg-[var(--bg-tint-warning)] p-4 sm:p-5">
-            <div className="flex items-start gap-3">
-              <AlertTriangle
-                className="mt-0.5 h-5 w-5 shrink-0 text-[var(--status-warning)]"
-                aria-hidden="true"
-              />
-              <div className="min-w-0">
-                <h2
-                  id="install-heading"
-                  className="text-base font-semibold text-[var(--text-primary)]"
-                >
-                  Upgrading from v1.0.0 - v1.0.3? Uninstall once before installing {feed.latest.tagName}
-                </h2>
-                <p className="mt-1.5 max-w-[68ch] text-sm leading-relaxed text-[var(--text-secondary)]">
-                  Pre-v1.0.4 releases used per-build debug certificates, which triggers{" "}
-                  <strong className="font-semibold text-[var(--text-primary)]">
-                    App not installed
-                  </strong>{" "}
-                  on direct overwrite. Starting in v1.0.4, all APKs share permanent
-                  signing key{" "}
-                  <code className="font-mono text-[var(--status-warning)]">
-                    65bd8241...
-                  </code>{" "}
-                  so future updates apply cleanly inside the app.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div className="surface-elevated p-4 sm:p-5">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                <Smartphone
-                  className="h-4 w-4 text-[var(--text-secondary)]"
-                  aria-hidden="true"
-                />
-                <span>1. Pick arm64-v8a Release</span>
-              </div>
-              <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
-                Download{" "}
-                <code className="font-mono text-xs text-[var(--text-secondary)]">
-                  arm64-v8a-release.apk
-                </code>{" "}
-                on 64-bit phones and allow{" "}
-                <strong className="font-medium text-[var(--text-secondary)]">
-                  Install unknown apps
-                </strong>{" "}
-                when Android prompts.
-              </p>
-            </div>
-
-            <div className="surface-elevated p-4 sm:p-5">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                <KeyRound
-                  className="h-4 w-4 text-[var(--text-secondary)]"
-                  aria-hidden="true"
-                />
-                <span>2. Add your Gemini Key</span>
-              </div>
-              <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
-                Release builds ship with zero embedded keys (
-                <code className="font-mono text-xs text-[var(--text-secondary)]">
-                  DEFAULT_GEMINI_KEY=&quot;&quot;
-                </code>
-                ). Add your own Gemini API key in Onboarding or Settings.
-              </p>
-            </div>
-
-            <div className="surface-elevated p-4 sm:p-5">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                <ShieldAlert
-                  className="h-4 w-4 text-[var(--text-secondary)]"
-                  aria-hidden="true"
-                />
-                <span>3. Enable Voice &amp; Actions</span>
-              </div>
-              <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
-                Approve Microphone, Overlay, and AccessibilityService only if you
-                use offline wake-word triggers and hands-free navigation.
-              </p>
-            </div>
-          </div>
+          <InstallStateSwitcher latestTag={feed.latest.tagName} />
 
           <div className="mt-6">
             <VerificationTabs

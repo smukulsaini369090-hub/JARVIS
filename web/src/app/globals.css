@@ -60,6 +60,8 @@
   --card-radius: 1.5rem;
   --elevated-radius: 1rem;
   --control-radius: 0.75rem;
+  --qr-pad-bg: #e9eef6;
+  --qr-module-fg: var(--obsidian-950);
   --focus-ring: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--cobalt-400);
 }
 

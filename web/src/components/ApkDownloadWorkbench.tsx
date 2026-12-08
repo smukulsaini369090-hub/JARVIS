@@ -12,6 +12,8 @@ import {
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
+import { PhoneTransferPanel } from "@/components/PhoneTransferPanel";
+import type { DeviceGuidance } from "@/lib/device-hint";
 import {
   type ApkVariantId,
   RELEASE_SIGNING_CERT_SHA256,
@@ -28,6 +30,8 @@ interface ApkDownloadWorkbenchProps {
   onSyncLatest: () => Promise<void>;
   selectedVariantId: ApkVariantId;
   onSelectVariant: (variant: ApkVariantId) => void;
+  deviceGuidance?: DeviceGuidance | null;
+  portalUrl?: string;
 }
 
 export function ApkDownloadWorkbench({
@@ -38,6 +42,8 @@ export function ApkDownloadWorkbench({
   onSyncLatest,
   selectedVariantId,
   onSelectVariant,
+  deviceGuidance = null,
+  portalUrl = "https://jarvis-maxai.vercel.app/#downloads",
 }: ApkDownloadWorkbenchProps) {
   const [copiedKey, setCopiedKey] = useState<"sha" | "cert" | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -104,6 +110,19 @@ export function ApkDownloadWorkbench({
           {syncNotice}
         </p>
       ) : null}
+
+      <p
+        aria-live="polite"
+        className="mt-3.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]"
+      >
+        <span className="font-mono font-medium text-[var(--accent-link)]">
+          {deviceGuidance?.badge ?? "Android 10+ APK Guide"}:
+        </span>
+        <span className="text-[var(--text-muted)]">
+          {deviceGuidance?.detail ??
+            "Select 64-bit ARM Release for most Android phones, or open the phone QR below on desktop."}
+        </span>
+      </p>
 
       <div
         role="tablist"
@@ -228,6 +247,12 @@ export function ApkDownloadWorkbench({
             </button>
           </div>
         ) : null}
+
+        <PhoneTransferPanel
+          apkName={selectedApk.name}
+          apkUrl={selectedApk.downloadUrl}
+          portalUrl={portalUrl}
+        />
 
         <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border-subtle)] pt-3">
           <button

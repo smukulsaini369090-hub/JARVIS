@@ -57,6 +57,7 @@ export default function RootLayout({
 }>) {
   return (
     <html
+      id="top"
       lang="en"
       className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
     >

@@ -253,3 +253,16 @@ jobs:
               --notes-file "${DIR}/RELEASE_NOTES.md" \
               --latest
           fi
+
+      - name: Revalidate Vercel portal cache (optional)
+        env:
+          VERCEL_REVALIDATE_SECRET: ${{ secrets.VERCEL_REVALIDATE_SECRET }}
+        run: |
+          if [ -n "${VERCEL_REVALIDATE_SECRET:-}" ]; then
+            curl -sS -X POST "https://jarvis-maxai.vercel.app/api/revalidate" \
+              -H "Authorization: Bearer ${VERCEL_REVALIDATE_SECRET}" \
+              --max-time 15 \
+              --fail-with-body || echo "WARNING: Vercel portal cache revalidation skipped (non-fatal)"
+          else
+            echo "VERCEL_REVALIDATE_SECRET not configured; Vercel portal refreshes via ISR TTL."
+          fi

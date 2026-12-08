@@ -15,7 +15,7 @@ export default async function HomePage() {
   const feed = await fetchReleasesFeed();
 
   return (
-    <div id="top" className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col">
       <a
         href="#downloads"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-[var(--btn-primary-bg)] focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-[var(--btn-primary-fg)]"
