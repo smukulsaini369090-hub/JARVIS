@@ -15,7 +15,14 @@ export default async function HomePage() {
   const feed = await fetchReleasesFeed();
 
   return (
-    <div id="top" className="min-h-screen flex flex-col">
+    <div id="top" className="flex min-h-screen flex-col">
+      <a
+        href="#downloads"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-[var(--btn-primary-bg)] focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-[var(--btn-primary-fg)]"
+      >
+        Skip to APK downloads
+      </a>
+
       <SiteHeader latestTag={feed.latest.tagName} />
 
       <main className="flex-1">
@@ -33,8 +40,11 @@ export default async function HomePage() {
               <p className="font-medium text-[var(--text-primary)]">
                 MAX AI / JARVIS Android Distribution Portal
               </p>
-              <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--text-muted)]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[var(--status-verified)]" aria-hidden="true" />
+              <p className="mt-0.5 flex items-center gap-1.5 font-mono text-xs text-[var(--text-muted)]">
+                <ShieldCheck
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--status-verified)]"
+                  aria-hidden="true"
+                />
                 <span>
                   Release Cert: {RELEASE_SIGNING_CERT_SHA256.slice(0, 16)}... •
                   Android 10+ (API 29-37)
@@ -48,18 +58,18 @@ export default async function HomePage() {
               href={feed.latest.htmlUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="interactive-control inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="interactive-link touch-target inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
-              <span>Latest Release ({feed.latest.tagName})</span>
+              <span>Latest release ({feed.latest.tagName})</span>
               <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
             </a>
             <a
               href={GITHUB_REPO_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="interactive-control inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="interactive-link touch-target inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
-              <span>Source Repository</span>
+              <span>Source repository</span>
               <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
             </a>
           </div>

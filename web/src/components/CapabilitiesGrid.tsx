@@ -57,10 +57,10 @@ export function CapabilitiesGrid() {
     <section
       id="capabilities"
       aria-labelledby="capabilities-heading"
-      className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-16"
+      className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16"
     >
       <div className="max-w-2xl">
-        <p className="font-mono text-xs font-medium uppercase tracking-wider text-[var(--cobalt-400)]">
+        <p className="font-mono text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
           Verified Native Architecture
         </p>
         <h2
@@ -69,7 +69,7 @@ export function CapabilitiesGrid() {
         >
           Built natively in Kotlin, Compose, and C++ NDK
         </h2>
-        <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-muted)] sm:text-base">
+        <p className="mt-2.5 max-w-[60ch] text-base leading-relaxed text-[var(--text-muted)]">
           Every module below maps directly to the Android build configuration and
           prominent privacy declarations shipped in the repository.
         </p>
@@ -81,14 +81,14 @@ export function CapabilitiesGrid() {
           return (
             <article
               key={item.title}
-              className="surface-card flex flex-col justify-between p-5"
+              className="surface-card flex flex-col justify-between p-5 sm:p-6"
             >
               <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-accent)] bg-[var(--bg-tint-accent)] text-[var(--cobalt-400)]">
+                <div className="flex items-center justify-between gap-2.5">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
                     <Icon className="h-5 w-5" aria-hidden="true" />
                   </span>
-                  <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-muted)]">
+                  <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-muted)]">
                     {item.tag}
                   </span>
                 </div>
