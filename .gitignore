@@ -23,3 +23,10 @@ app/build/
 *.env
 .env
 .env.*
+
+# Next.js web portal (Vercel rootDirectory: web)
+web/node_modules/
+web/.next/
+web/.vercel/
+web/out/
+

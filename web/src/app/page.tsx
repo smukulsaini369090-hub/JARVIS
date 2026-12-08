@@ -1,0 +1,70 @@
+import { ArrowUpRight, ShieldCheck } from "lucide-react";
+import { CapabilitiesGrid } from "@/components/CapabilitiesGrid";
+import { JarvisMark } from "@/components/JarvisMark";
+import { PortalReleaseSection } from "@/components/PortalReleaseSection";
+import { SiteHeader } from "@/components/SiteHeader";
+import {
+  GITHUB_REPO_URL,
+  RELEASE_SIGNING_CERT_SHA256,
+  fetchReleasesFeed,
+} from "@/lib/releases";
+
+export const revalidate = 300;
+
+export default async function HomePage() {
+  const feed = await fetchReleasesFeed();
+
+  return (
+    <div id="top" className="min-h-screen flex flex-col">
+      <SiteHeader latestTag={feed.latest.tagName} />
+
+      <main className="flex-1">
+        <PortalReleaseSection
+          initialFeed={feed}
+          capabilitiesSlot={<CapabilitiesGrid />}
+        />
+      </main>
+
+      <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-8 text-xs text-[var(--text-muted)] sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="flex items-start gap-3 sm:items-center">
+            <JarvisMark className="h-6 w-6 shrink-0" />
+            <div>
+              <p className="font-medium text-[var(--text-primary)]">
+                MAX AI / JARVIS Android Distribution Portal
+              </p>
+              <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--text-muted)]">
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--status-verified)]" aria-hidden="true" />
+                <span>
+                  Release Cert: {RELEASE_SIGNING_CERT_SHA256.slice(0, 16)}... •
+                  Android 10+ (API 29-37)
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <a
+              href={feed.latest.htmlUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="interactive-control inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <span>Latest Release ({feed.latest.tagName})</span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="interactive-control inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <span>Source Repository</span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

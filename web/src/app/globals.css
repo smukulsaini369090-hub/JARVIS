@@ -1,0 +1,157 @@
+@import "tailwindcss";
+
+:root {
+  /* Tier 1: Primitive Design Tokens */
+  --obsidian-950: #05070b;
+  --obsidian-900: #0b0f17;
+  --obsidian-850: #111827;
+  --obsidian-800: #182132;
+  --cobalt-600: #2563eb;
+  --cobalt-500: #4f8bff;
+  --cobalt-400: #78a8ff;
+  --emerald-400: #34d399;
+  --amber-400: #fbbf24;
+  --rose-400: #fb7185;
+  --slate-50: #f2f4f8;
+  --slate-200: #d1d9e6;
+  --slate-400: #9ba7bc;
+  --slate-500: #778399;
+  --ease-ios: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Tier 2: Semantic Design Tokens */
+  --bg-canvas: var(--obsidian-950);
+  --bg-surface: var(--obsidian-900);
+  --bg-elevated: var(--obsidian-850);
+  --bg-glass: rgba(11, 15, 23, 0.9);
+  --bg-tint-accent: rgba(79, 139, 255, 0.12);
+  --bg-tint-verified: rgba(52, 211, 153, 0.11);
+  --bg-tint-warning: rgba(251, 191, 36, 0.11);
+  --bg-tint-danger: rgba(251, 113, 133, 0.11);
+
+  --text-primary: var(--slate-50);
+  --text-secondary: var(--slate-200);
+  --text-muted: var(--slate-400);
+  --text-subtle: var(--slate-500);
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-accent: rgba(79, 139, 255, 0.42);
+  --border-verified: rgba(52, 211, 153, 0.36);
+  --border-warning: rgba(251, 191, 36, 0.36);
+
+  --accent-primary: var(--cobalt-500);
+  --accent-primary-hover: var(--cobalt-400);
+  --status-verified: var(--emerald-400);
+  --status-warning: var(--amber-400);
+  --status-danger: var(--rose-400);
+
+  /* Tier 3: Component Tokens */
+  --btn-primary-bg: var(--cobalt-600);
+  --btn-primary-bg-hover: var(--cobalt-500);
+  --btn-primary-fg: var(--slate-50);
+  --btn-secondary-bg: rgba(255, 255, 255, 0.04);
+  --btn-secondary-bg-hover: rgba(255, 255, 255, 0.09);
+  --btn-secondary-border: var(--border-strong);
+  --card-radius: 1.25rem;
+  --pill-radius: 9999px;
+  --focus-ring: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--cobalt-400);
+}
+
+@theme inline {
+  --font-sans: var(--font-jakarta), "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  scroll-behavior: smooth;
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(65rem 36rem at 14% -8%, rgba(79, 139, 255, 0.14), transparent 62%),
+    radial-gradient(48rem 32rem at 88% 8%, rgba(52, 211, 153, 0.06), transparent 64%);
+  background-repeat: no-repeat;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius);
+}
+
+.surface-elevated {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+}
+
+.glass-bar {
+  background-color: var(--bg-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.interactive-control {
+  transition:
+    transform 220ms var(--ease-ios),
+    opacity 220ms var(--ease-ios),
+    background-color 180ms ease-out,
+    border-color 180ms ease-out,
+    color 180ms ease-out;
+}
+
+.interactive-control:active {
+  transform: scale(0.985);
+}
+
+.interactive-control:focus-visible,
+a:focus-visible,
+button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.field-pair {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.5rem;
+}
+
+@media (pointer: coarse), (max-width: 900px) {
+  .interactive-control {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

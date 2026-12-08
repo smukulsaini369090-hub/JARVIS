@@ -1,0 +1,108 @@
+import {
+  Cpu,
+  Layers,
+  Lock,
+  Mic,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react";
+
+const CAPABILITIES = [
+  {
+    icon: Mic,
+    tag: "Vosk 0.3.75",
+    title: "Offline Wake Word & Voice",
+    detail:
+      "Detects spoken wake words directly on your phone without streaming background audio to external servers.",
+  },
+  {
+    icon: Cpu,
+    tag: "MediaPipe + LiteRT 1.4.2",
+    title: "On-Device GenAI & GPU Vision",
+    detail:
+      "Runs local GenAI, text, and vision pipelines alongside ML Kit language detection, translation, and OCR.",
+  },
+  {
+    icon: Lock,
+    tag: "Room + SQLCipher 4.21",
+    title: "Encrypted Local Memory",
+    detail:
+      "Protects chat history, notes, and credentials locally with SQLCipher, AndroidX Security Crypto, and Biometric gates.",
+  },
+  {
+    icon: ShieldCheck,
+    tag: "BYOK + PII Masking",
+    title: "Accessibility & Cloud Control",
+    detail:
+      "Executes explicit cross-app Accessibility actions and masks sensitive PII before optional BYOK Gemini requests.",
+  },
+  {
+    icon: Layers,
+    tag: "API 29-37 • 16KB Aligned",
+    title: "Compact Per-ABI APK Splits",
+    detail:
+      "Ships dedicated arm64-v8a and armeabi-v7a builds on Jetpack Compose BOM 2026.06.01, Navigation3, and ProfileInstaller.",
+  },
+  {
+    icon: RefreshCw,
+    tag: "Cert 65bd8241...",
+    title: "Verified In-App OTA Guard",
+    detail:
+      "Inspects downloaded APKs for package ID, version code, and signing certificate match before launching Android install.",
+  },
+] as const;
+
+export function CapabilitiesGrid() {
+  return (
+    <section
+      id="capabilities"
+      aria-labelledby="capabilities-heading"
+      className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-16"
+    >
+      <div className="max-w-2xl">
+        <p className="font-mono text-xs font-medium uppercase tracking-wider text-[var(--cobalt-400)]">
+          Verified Native Architecture
+        </p>
+        <h2
+          id="capabilities-heading"
+          className="mt-2 text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-3xl"
+        >
+          Built natively in Kotlin, Compose, and C++ NDK
+        </h2>
+        <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-muted)] sm:text-base">
+          Every module below maps directly to the Android build configuration and
+          prominent privacy declarations shipped in the repository.
+        </p>
+      </div>
+
+      <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {CAPABILITIES.map((item) => {
+          const Icon = item.icon;
+          return (
+            <article
+              key={item.title}
+              className="surface-card flex flex-col justify-between p-5"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-accent)] bg-[var(--bg-tint-accent)] text-[var(--cobalt-400)]">
+                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-muted)]">
+                    {item.tag}
+                  </span>
+                </div>
+                <h3 className="mt-4 text-base font-semibold text-[var(--text-primary)]">
+                  {item.title}
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-muted)]">
+                  {item.detail}
+                </p>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
