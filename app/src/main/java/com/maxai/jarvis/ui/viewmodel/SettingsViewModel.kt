@@ -10,9 +10,12 @@ import com.maxai.jarvis.data.remote.AppUpdateRepository
 import com.maxai.jarvis.data.remote.UpdateCheckResult
 import com.maxai.jarvis.data.repository.LocalDataWiper
 import com.maxai.jarvis.data.repository.SystemRepository
+import com.maxai.jarvis.di.DefaultDirectDistributionPolicy
+import com.maxai.jarvis.di.DistributionPolicy
 import com.maxai.jarvis.service.MaxWakeWordService
 import com.maxai.jarvis.ui.theme.MaxThemeMode
 import com.maxai.jarvis.util.PreferenceManager
+import com.maxai.jarvis.util.RestrictedSettingsHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +43,7 @@ class SettingsViewModel private constructor(
     val preferenceManager: PreferenceManager,
     private val localDataWiper: LocalDataWiper,
     val updateRepository: AppUpdateRepository?,
+    private val distributionPolicy: DistributionPolicy,
     @Suppress("UNUSED_PARAMETER") unusedMarker: Boolean
 ) : ViewModel() {
 
@@ -49,15 +53,36 @@ class SettingsViewModel private constructor(
         systemRepository: SystemRepository,
         preferenceManager: PreferenceManager,
         localDataWiper: LocalDataWiper,
+        updateRepository: AppUpdateRepository,
+        distributionPolicy: DistributionPolicy
+    ) : this(context, systemRepository, preferenceManager, localDataWiper, updateRepository, distributionPolicy, true)
+
+    constructor(
+        context: Context,
+        systemRepository: SystemRepository,
+        preferenceManager: PreferenceManager,
+        localDataWiper: LocalDataWiper,
         updateRepository: AppUpdateRepository
-    ) : this(context, systemRepository, preferenceManager, localDataWiper, updateRepository, true)
+    ) : this(context, systemRepository, preferenceManager, localDataWiper, updateRepository, DefaultDirectDistributionPolicy, false)
 
     constructor(
         context: Context,
         systemRepository: SystemRepository,
         preferenceManager: PreferenceManager,
         localDataWiper: LocalDataWiper
-    ) : this(context, systemRepository, preferenceManager, localDataWiper, null, false)
+    ) : this(context, systemRepository, preferenceManager, localDataWiper, null, DefaultDirectDistributionPolicy, false)
+
+    val canSelfUpdate: Boolean get() = distributionPolicy.canSelfUpdate
+    val portalBaseUrl: String get() = distributionPolicy.portalBaseUrl
+    val channelName: String get() = distributionPolicy.channelName
+    val supportsDirectRestrictedSettingsGuide: Boolean get() = distributionPolicy.supportsDirectRestrictedSettingsGuide
+
+    fun reopenReadinessChecklist() {
+        viewModelScope.launch {
+            runCatching { preferenceManager.setReadinessChecklistDismissed(false) }
+        }
+        refreshStatus()
+    }
 
     @Stable
     data class SystemStatus(
@@ -69,7 +94,8 @@ class SettingsViewModel private constructor(
         val isIgnoringBatteryOptimizations: Boolean = false,
         val isWakeWordEnabled: Boolean = false,
         val isDynamicColorEnabled: Boolean = false,
-        val themeMode: MaxThemeMode = MaxThemeMode.SYSTEM
+        val themeMode: MaxThemeMode = MaxThemeMode.SYSTEM,
+        val showRestrictedSettingsHelp: Boolean = false
     )
 
     private val _status = MutableStateFlow(SystemStatus())
@@ -163,6 +189,7 @@ class SettingsViewModel private constructor(
     }
 
     fun checkForUpdatesManually() {
+        if (!distributionPolicy.canSelfUpdate) return
         val repo = updateRepository ?: return
         viewModelScope.launch {
             _updateState.value = SettingsUpdateState.Checking
@@ -198,16 +225,26 @@ class SettingsViewModel private constructor(
     private suspend fun refreshStatusNow() {
         runCatching {
             val current = _status.value
+            val isServiceEnabled = systemRepository.isAccessibilityEnabled()
+            val hasNotificationAccess = systemRepository.hasNotificationAccess()
+            val installSource = runCatching { RestrictedSettingsHelper.detectInstallSource(context) }
+                .getOrDefault(com.maxai.jarvis.util.InstallSourceKind.SIDELOAD_OR_PACKAGE_INSTALLER)
             val next = SystemStatus(
-                isServiceEnabled = systemRepository.isAccessibilityEnabled(),
-                hasNotificationAccess = systemRepository.hasNotificationAccess(),
+                isServiceEnabled = isServiceEnabled,
+                hasNotificationAccess = hasNotificationAccess,
                 hasMicrophonePermission = systemRepository.hasMicrophonePermission(),
                 hasOverlayPermission = systemRepository.hasOverlayPermission(),
                 hasWriteSettings = systemRepository.hasWriteSettingsPermission(),
                 isIgnoringBatteryOptimizations = systemRepository.isIgnoringBatteryOptimizations(),
                 isWakeWordEnabled = preferenceManager.isWakeWordEnabled.first(),
                 isDynamicColorEnabled = preferenceManager.isDynamicColorEnabled.first(),
-                themeMode = MaxThemeMode.fromStorage(preferenceManager.themeMode.first())
+                themeMode = MaxThemeMode.fromStorage(preferenceManager.themeMode.first()),
+                showRestrictedSettingsHelp = RestrictedSettingsHelper.shouldShowRestrictedSettingsHelp(
+                    supportsDirectRestrictedSettingsGuide = distributionPolicy.supportsDirectRestrictedSettingsGuide,
+                    installSourceKind = installSource,
+                    isAccessibilityEnabled = isServiceEnabled,
+                    hasNotificationAccess = hasNotificationAccess
+                )
             )
             if (current != next) {
                 _status.value = next

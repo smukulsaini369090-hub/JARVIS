@@ -72,6 +72,8 @@ export function buildPortalMarkdown(
     `- Upgrading from **v1.0.0 - v1.0.3**: uninstall the legacy APK once before installing ${latest.tagName}, because earlier builds used ephemeral debug certificates.`,
     `- Upgrading from **v1.0.4+**: direct in-place upgrade works cleanly via permanent signing key \`${RELEASE_SIGNING_CERT_SHA256.slice(0, 16)}...\`.`,
     `- Primary Recommended URL: ${primaryApk?.downloadUrl ?? latest.htmlUrl}`,
+    `- Commands Reference: ${normalizedSite}/commands`,
+    `- OEM & Android 13+ Setup Guides: ${normalizedSite}/guides`,
     `- Sitemap: ${normalizedSite}/sitemap.xml`,
     ``,
   ]

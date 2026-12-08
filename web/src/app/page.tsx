@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ArrowUpRight, ShieldCheck } from "lucide-react";
 import { CapabilitiesGrid } from "@/components/CapabilitiesGrid";
 import { JarvisMark } from "@/components/JarvisMark";
@@ -88,6 +89,18 @@ export default async function HomePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
+            <Link
+              href="/commands"
+              className="interactive-link touch-target inline-flex items-center rounded-lg px-2 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              Commands
+            </Link>
+            <Link
+              href="/guides"
+              className="interactive-link touch-target inline-flex items-center rounded-lg px-2 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              Setup guides
+            </Link>
             <a
               href={feed.latest.htmlUrl}
               target="_blank"

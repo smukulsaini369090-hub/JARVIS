@@ -112,6 +112,7 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var geminiKeyManager: GeminiKeyManager
     @Inject lateinit var promptRegistry: SystemPromptRegistry
     @Inject lateinit var appUpdateRepository: AppUpdateRepository
+    @Inject lateinit var distributionPolicy: com.maxai.jarvis.di.DistributionPolicy
 
     private var openChatSignal by mutableIntStateOf(0)
 
@@ -290,6 +291,7 @@ class MainActivity : FragmentActivity() {
                                     preferenceManager = preferenceManager,
                                     promptRegistry = promptRegistry,
                                     appUpdateRepository = appUpdateRepository,
+                                    distributionPolicy = distributionPolicy,
                                     openChatSignal = openChatSignal
                                 )
                             }
@@ -439,17 +441,22 @@ fun MainContent(
     preferenceManager: PreferenceManager,
     promptRegistry: SystemPromptRegistry,
     appUpdateRepository: AppUpdateRepository? = null,
+    distributionPolicy: com.maxai.jarvis.di.DistributionPolicy = com.maxai.jarvis.di.DefaultDirectDistributionPolicy,
     openChatSignal: Int = 0
 ) {
-    val permissionsToRequest = remember {
+    val permissionsToRequest = remember(distributionPolicy.supportsDirectTelephony) {
         buildList {
             add(Manifest.permission.RECORD_AUDIO)
             add(Manifest.permission.CAMERA)
             add(Manifest.permission.READ_CONTACTS)
-            add(Manifest.permission.SEND_SMS)
-            add(Manifest.permission.CALL_PHONE)
+            if (distributionPolicy.supportsDirectTelephony) {
+                add(Manifest.permission.SEND_SMS)
+                add(Manifest.permission.CALL_PHONE)
+            }
             add(Manifest.permission.READ_PHONE_STATE)
-            add(Manifest.permission.ANSWER_PHONE_CALLS)
+            if (distributionPolicy.supportsDirectTelephony) {
+                add(Manifest.permission.ANSWER_PHONE_CALLS)
+            }
             add(Manifest.permission.SET_ALARM)
             add(Manifest.permission.WRITE_CALENDAR)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -470,8 +477,8 @@ fun MainContent(
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var updatePromptDismissed by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(appUpdateRepository) {
-        if (appUpdateRepository != null && !updatePromptDismissed && availableUpdate == null) {
+    LaunchedEffect(appUpdateRepository, distributionPolicy.canSelfUpdate) {
+        if (distributionPolicy.canSelfUpdate && appUpdateRepository != null && !updatePromptDismissed && availableUpdate == null) {
             val result = appUpdateRepository.checkForUpdates(forceManual = false)
             if (result is UpdateCheckResult.Available) {
                 availableUpdate = result.release
@@ -596,7 +603,7 @@ fun MainContent(
     }
 
     val currentUpdate = availableUpdate
-    if (currentUpdate != null && appUpdateRepository != null && !updatePromptDismissed && !showTeachingDialog) {
+    if (distributionPolicy.canSelfUpdate && currentUpdate != null && appUpdateRepository != null && !updatePromptDismissed && !showTeachingDialog) {
         AppUpdateDialog(
             release = currentUpdate,
             updateRepository = appUpdateRepository,

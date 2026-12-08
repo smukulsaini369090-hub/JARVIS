@@ -75,19 +75,36 @@ class SmartLaunchManager(private val context: Context) {
 
     private fun safeStartActivity(intent: Intent, platformName: String): Boolean {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            if (intent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(intent)
-                true
-            } else {
-                Timber.w("No activity found to handle intent for $platformName")
-                speakThroughAccessibility("Sir, I couldn't find the $platformName app on your device.")
-                false
-            }
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to launch $platformName")
-            false
+        val launched = RestrictedSettingsHelper.safeStartActivity(context, intent, platformName)
+        if (!launched) {
+            Timber.w("No activity found to handle intent for $platformName")
+            speakThroughAccessibility("Sir, I couldn't find the $platformName app on your device.")
         }
+        return launched
+    }
+
+    internal fun buildDialUriString(phoneNumber: String): String {
+        val cleanNumber = phoneNumber.trim()
+        return if (cleanNumber.isNotEmpty()) "tel:$cleanNumber" else "tel:"
+    }
+
+    internal fun buildSmsUriString(phoneNumber: String): String {
+        val cleanNumber = phoneNumber.trim()
+        val encoded = URLEncoder.encode(cleanNumber, Charsets.UTF_8.name()).replace("+", "%20")
+        return "smsto:$encoded"
+    }
+
+    fun openDialer(phoneNumber: String): Boolean {
+        return safeStartActivity(Intent(Intent.ACTION_DIAL, buildDialUriString(phoneNumber).toUri()), "Phone")
+    }
+
+    fun composeSms(phoneNumber: String, message: String = ""): Boolean {
+        val intent = Intent(Intent.ACTION_SENDTO, buildSmsUriString(phoneNumber).toUri()).apply {
+            if (message.isNotBlank()) {
+                putExtra("sms_body", message)
+            }
+        }
+        return safeStartActivity(intent, "Messages")
     }
 
     private fun speakThroughAccessibility(text: String) {
@@ -290,15 +307,9 @@ class SmartLaunchManager(private val context: Context) {
     }
 
     private fun handleEmail(command: String): Boolean {
-        return try {
-            val intent = Intent(Intent.ACTION_SENDTO).apply {
-                data = "mailto:".toUri()
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            true
-        } catch (e: Exception) {
-            false
+        val intent = Intent(Intent.ACTION_SENDTO).apply {
+            data = "mailto:".toUri()
         }
+        return RestrictedSettingsHelper.safeStartActivity(context, intent, "Email")
     }
 }

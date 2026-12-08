@@ -106,7 +106,7 @@ fun DisclosureScreen(
                 )
 
                 Text(
-                    text = "MAX AI runs locally on your device. Review how sensitive permissions are used before continuing.",
+                    text = "MAX AI runs locally on your device. Review how optional automation and core permissions are used before continuing.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary
                 )
@@ -124,23 +124,23 @@ fun DisclosureScreen(
                     ) {
                         DisclosureItem(
                             icon = Icons.Rounded.AccessibilityNew,
-                            title = "Accessibility Service API",
-                            description = "Used solely to read visible UI elements, perform taps, scroll screens, and automate multi-step tasks you explicitly command."
+                            title = "Optional Accessibility Service API",
+                            description = "Disabled by default. Used solely when enabled and explicitly commanded to read visible UI elements, perform taps, scroll screens, or automate multi-step tasks. Core AI Chat, Knowledge Base, and Q&A continue to work if you keep Accessibility disabled."
                         )
                         DisclosureItem(
                             icon = Icons.Rounded.Mic,
                             title = "Microphone & Wake Word",
-                            description = "Used when voice input or hands-free wake detection is active to transcribe spoken commands locally or send prompts you initiate."
+                            description = "Used only when you tap voice input or turn on hands-free wake detection to transcribe spoken prompts locally or send prompts you initiate."
                         )
                         DisclosureItem(
                             icon = Icons.Rounded.Visibility,
                             title = "On-Demand Screen Context",
-                            description = "Screen text or structure is inspected only during active commands to locate requested buttons, contacts, or context."
+                            description = "Screen text or UI hierarchy is never collected in the background. It is checked only during an active screen command you explicitly trigger."
                         )
                         DisclosureItem(
                             icon = Icons.Rounded.Lock,
-                            title = "Private Storage & Control",
-                            description = "Chat history, learned commands, and API keys stay encrypted on this device and can be wiped at any time from Settings."
+                            title = "Private Storage & User Control",
+                            description = "Chat history, learned commands, and your BYOK Gemini key stay encrypted on this device and can be wiped anytime in Settings."
                         )
                     }
                 }
@@ -154,6 +154,11 @@ fun DisclosureScreen(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
             ) {
+                Text(
+                    text = "AI Chat, BYOK Gemini Q&A, and Knowledge Base work immediately without Accessibility.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary
+                )
                 Button(
                     onClick = onAgree,
                     modifier = Modifier

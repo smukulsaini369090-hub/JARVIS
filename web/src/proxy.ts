@@ -6,6 +6,8 @@ const SITE_URL =
 
 const KNOWN_PUBLIC_PATHS = new Set([
   "/",
+  "/commands",
+  "/guides",
   "/llms.txt",
   "/icon.svg",
   "/manifest.webmanifest",

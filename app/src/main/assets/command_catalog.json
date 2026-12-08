@@ -1,0 +1,209 @@
+{
+  "version": "1.0.5",
+  "portalBaseUrl": "https://jarvis-maxai.vercel.app",
+  "commandCategories": [
+    {
+      "category": "Messaging",
+      "chipLabel": "Chats",
+      "summary": "Compose messages across WhatsApp, Telegram, notifications, and email.",
+      "commands": [
+        {
+          "prompt": "Send a WhatsApp message to Rahul saying I'll be there in 10 minutes",
+          "requiresAccessibility": true,
+          "worksWithoutAccessibility": false,
+          "note": "Without Accessibility, ask MAX AI in Chat to draft the message for one-tap sharing."
+        },
+        {
+          "prompt": "Read my recent unread notifications",
+          "requiresAccessibility": false,
+          "requiresNotificationAccess": true,
+          "worksWithoutAccessibility": false,
+          "note": "Requires Notification Access in Android Settings; optional API 33+ Restricted Settings unlock applies on sideloads."
+        },
+        {
+          "prompt": "Open Telegram and message Mom",
+          "requiresAccessibility": true,
+          "worksWithoutAccessibility": false,
+          "note": "Uses deep link launch plus Accessibility tap automation for hands-free sending."
+        },
+        {
+          "prompt": "Draft a quick email reply",
+          "requiresAccessibility": false,
+          "worksWithoutAccessibility": true,
+          "note": "Drafts locally or via your BYOK Gemini key and opens your mail chooser (ACTION_SENDTO)."
+        }
+      ]
+    },
+    {
+      "category": "Media",
+      "chipLabel": "Audio & Video",
+      "summary": "Search, launch, and control music or video playback with voice or text.",
+      "commands": [
+        {
+          "prompt": "Play Arijit Singh songs on Spotify",
+          "requiresAccessibility": false,
+          "worksWithoutAccessibility": true,
+          "note": "Launches Spotify search intent directly."
+        },
+        {
+          "prompt": "Pause music playback",
+          "requiresAccessibility": false,
+          "worksWithoutAccessibility": true,
+          "note": "Uses standard Android media controls."
+        },
+        {
+          "prompt": "Open YouTube and search for AI engineering podcasts",
+          "requiresAccessibility": false,
+          "worksWithoutAccessibility": true,
+          "note": "Launches YouTube query fallback safely without requiring Accessibility."
+        },
+        {
+          "prompt": "Turn media volume up to 70%",
+          "requiresAccessibility": false,
+          "worksWithoutAccessibility": true,
+          "note": "Handled locally via AudioManager without Accessibility."
+        }
+      ]
+    },
+    {
+      "category": "System",
+      "chipLabel": "Device Controls",
+      "summary": "Everyday hardware toggles, battery status, and quick Settings jumps.",
+      "commands": [
+        {
+          "prompt": "Turn on Flashlight",
+          "requiresAccessibility": false,
+          "worksWithoutAccessibility": true,
+          "note": "Toggles camera torch locally via CameraManager."
+        },
+        {
+          "prompt": "Set brightness to 50%",
+          "requiresAccessibility": false,
+          "worksWithoutAccessibility": true,
+          "note": "Uses Modify System Settings (WRITE_SETTINGS) permission."
+        },
+        {
+          "prompt": "Enable Do Not Disturb mode",
+          "requiresAccessibility": true,
+          "worksWithoutAccessibility": false,
+          "note": "Uses notification policy or Accessibility quick-settings toggle."
+        },
+        {
+          "prompt": "Open Wi-Fi settings",
+          "requiresAccessibility": false,
+          "worksWithoutAccessibility": true,
+          "note": "Opens Android connectivity settings panel directly."
+        },
+        {
+          "prompt": "Check current battery level",
+          "requiresAccessibility": false,
+          "worksWithoutAccessibility": true,
+          "note": "Reads device battery state locally with zero cloud calls."
+        }
+      ]
+    },
+    {
+      "category": "Navigation & Screen",
+      "chipLabel": "Screen Actions",
+      "summary": "Hands-free taps, scrolling, global navigation, and live screen summaries.",
+      "commands": [
+        {
+          "prompt": "Scroll down to read more",
+          "requiresAccessibility": true,
+          "worksWithoutAccessibility": false,
+          "note": "Requires optional Accessibility Service API."
+        },
+        {
+          "prompt": "Tap Send on the current screen",
+          "requiresAccessibility": true,
+          "worksWithoutAccessibility": false,
+          "note": "Requires optional Accessibility Service API to inspect and tap the button node."
+        },
+        {
+          "prompt": "Go back to home screen",
+          "requiresAccessibility": true,
+          "worksWithoutAccessibility": false,
+          "note": "Performs GLOBAL_ACTION_HOME via Accessibility Service."
+        },
+        {
+          "prompt": "Summarize what's on my screen right now",
+          "requiresAccessibility": true,
+          "worksWithoutAccessibility": false,
+          "note": "Reads visible screen hierarchy on demand, masks PII locally via PiiMaskingEngine, then summarizes cleanly."
+        }
+      ]
+    }
+  ],
+  "restrictedSettingsGuide": {
+    "title": "Android 13–15+ Restricted Settings (Sideloaded APK Only)",
+    "appliesTo": "Direct APK installs from GitHub Releases or this portal on Android 13, 14, and 15+ (Play Store builds do not need this step).",
+    "whyItHappens": "Android protects Accessibility Service and Notification Listener toggles on sideloaded APKs until you explicitly allow restricted settings once.",
+    "steps": [
+      "Open MAX AI Settings or the Chat Readiness Checklist and tap Open App Info (or go to Android Settings → Apps → MAX AI Assistant).",
+      "Tap the 3-dots menu (⋮) in the top-right corner of App Info.",
+      "Tap Allow restricted settings and confirm with your device PIN, pattern, or fingerprint.",
+      "Return to Accessibility or Notification Access in Android Settings—the MAX AI toggle is now unlocked."
+    ]
+  },
+  "oemGuides": [
+    {
+      "id": "samsung",
+      "brand": "Samsung (One UI)",
+      "marketNote": "Prevents One UI Sleeping Apps & Adaptive Battery from pausing wake-word listening.",
+      "steps": [
+        "Open Settings → Apps → MAX AI Assistant → Battery → select Unrestricted.",
+        "Open Settings → Device care → Battery → Background usage limits → Never auto sleeping apps → add MAX AI Assistant.",
+        "Keep Display over other apps enabled if you use the floating assistant orb."
+      ]
+    },
+    {
+      "id": "xiaomi",
+      "brand": "Xiaomi, Redmi & POCO (HyperOS / MIUI)",
+      "marketNote": "HyperOS and MIUI disable background service restarts until Autostart is turned on.",
+      "steps": [
+        "Open Security app → Permissions → Autostart → enable MAX AI Assistant.",
+        "Open Settings → Apps → Manage apps → MAX AI Assistant → Battery saver → select No restrictions.",
+        "Optional: Open Recent Apps, long-press the MAX AI card, and tap Lock so swiping clear does not kill wake-word detection."
+      ]
+    },
+    {
+      "id": "oppo-realme",
+      "brand": "OPPO & Realme (ColorOS / realme UI)",
+      "marketNote": "ColorOS requires both Auto-launch and foreground-service battery exemptions.",
+      "steps": [
+        "Open Settings → Apps → App management → MAX AI Assistant → Battery usage → enable Allow background activity.",
+        "Enable Allow auto-launch in the same App info screen (or Phone Manager → Privacy permissions → Startup manager).",
+        "Turn off Suspend execution for cached apps effects by locking MAX AI in Recents if wake-word stops overnight."
+      ]
+    },
+    {
+      "id": "oneplus",
+      "brand": "OnePlus (OxygenOS)",
+      "marketNote": "OxygenOS 13–15+ shares ColorOS background battery controls.",
+      "steps": [
+        "Open Settings → Apps → App management → MAX AI Assistant → Battery usage → enable Allow foreground activity and Allow background activity.",
+        "Enable Auto-launch if shown under Battery usage.",
+        "Inside App Info → ⋮ (top right) → Allow restricted settings before toggling Accessibility on direct APK installs."
+      ]
+    },
+    {
+      "id": "vivo-iqoo",
+      "brand": "Vivo & iQOO (Funtouch OS / OriginOS)",
+      "marketNote": "High background power consumption toggle must be enabled for reliable offline Vosk.",
+      "steps": [
+        "Open iManager → App management → Autostart (or Settings → Apps → MAX AI Assistant → Permissions → Autostart).",
+        "Open Settings → Battery → Background power consumption management → MAX AI Assistant → select Unrestricted / High background power usage.",
+        "Exclude MAX AI Assistant from iManager one-tap cleanup."
+      ]
+    },
+    {
+      "id": "pixel",
+      "brand": "Google Pixel (Stock Android 10–15+)",
+      "marketNote": "No vendor Autostart toggle needed—only App Battery Usage and API 33+ Restricted Settings on sideloads.",
+      "steps": [
+        "Open Settings → Apps → MAX AI Assistant → App battery usage → tap Allow background usage text → choose Unrestricted.",
+        "For direct APK installs on Android 13–15+: tap App Info → ⋮ (top right) → Allow restricted settings once before enabling Accessibility."
+      ]
+    }
+  ]
+}

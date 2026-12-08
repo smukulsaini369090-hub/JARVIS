@@ -57,14 +57,14 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x ./gradlew
 
-      - name: Run JVM unit tests and build Debug + Release APKs
+      - name: Run dual-flavor JVM unit tests and build Direct APKs
         env:
           INPUT_TAG: ${{ inputs.tag_name }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
           VER_NAME="${TAG#v}"
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease -PRELEASE_VERSION_NAME="${VER_NAME}" --no-daemon --console=plain
+          ./gradlew :app:testDirectDebugUnitTest :app:testPlayDebugUnitTest :app:assembleDirectDebug :app:assembleDirectRelease -PRELEASE_VERSION_NAME="${VER_NAME}" --no-daemon --console=plain
 
       - name: Sign, verify 16KB alignment, and package release assets
         env:
@@ -87,9 +87,9 @@ jobs:
           STAGE="${RUNNER_TEMP}/release_assets"
           mkdir -p "$STAGE"
 
-          DBG_ARM64_SRC="app/build/outputs/apk/debug/app-arm64-v8a-debug.apk"
-          REL_ARM64_SRC="app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk"
-          REL_ARM32_SRC="app/build/outputs/apk/release/app-armeabi-v7a-release-unsigned.apk"
+          DBG_ARM64_SRC="app/build/outputs/apk/direct/debug/app-direct-arm64-v8a-debug.apk"
+          REL_ARM64_SRC="app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release-unsigned.apk"
+          REL_ARM32_SRC="app/build/outputs/apk/direct/release/app-direct-armeabi-v7a-release-unsigned.apk"
 
           DBG_ARM64_OUT="${STAGE}/JARVIS-${TAG}-arm64-v8a-debug.apk"
           REL_ARM64_OUT="${STAGE}/JARVIS-${TAG}-arm64-v8a-release.apk"
@@ -220,6 +220,71 @@ jobs:
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           echo "ASSET_DIR=${STAGE}" >> "$GITHUB_ENV"
 
+      - name: Build Play App Bundle & enforce strict Play manifest permission guard
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          PLAY_APPLICATION_ID: ${{ vars.PLAY_APPLICATION_ID }}
+          PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          VER_NAME="${TAG#v}"
+          GRADLE_ARGS=("-PRELEASE_VERSION_NAME=${VER_NAME}")
+          if [ -n "${PLAY_APPLICATION_ID:-}" ]; then
+            GRADLE_ARGS+=("-PPLAY_APPLICATION_ID=${PLAY_APPLICATION_ID}")
+          fi
+
+          # Run bundlePlayRelease in its own Gradle invocation so splits.abi disables cleanly for AABs.
+          ./gradlew :app:bundlePlayRelease "${GRADLE_ARGS[@]}" --no-daemon --console=plain
+
+          PLAY_MANIFEST="app/build/intermediates/merged_manifests/playRelease/processPlayReleaseManifest/AndroidManifest.xml"
+          if [ ! -f "$PLAY_MANIFEST" ]; then
+            echo "ERROR: Merged Play manifest missing at $PLAY_MANIFEST"
+            exit 1
+          fi
+          FORBIDDEN_PERMS="REQUEST_INSTALL_PACKAGES|SEND_SMS|CALL_PHONE|ANSWER_PHONE_CALLS|READ_CALL_LOG"
+          if grep -E "$FORBIDDEN_PERMS" "$PLAY_MANIFEST"; then
+            echo "ERROR: Restricted permission leaked into playRelease merged manifest!"
+            exit 1
+          fi
+          echo "PASS: Verified playRelease merged manifest contains zero forbidden permissions."
+
+          PLAY_STAGE="${RUNNER_TEMP}/play_assets"
+          mkdir -p "$PLAY_STAGE"
+          AAB_SRC="app/build/outputs/bundle/playRelease/app-play-release.aab"
+          AAB_OUT="${PLAY_STAGE}/JARVIS-${TAG}-play-release.aab"
+          cp "$AAB_SRC" "$AAB_OUT"
+
+          if [ -n "${PLAY_UPLOAD_KEYSTORE_BASE64:-}" ]; then
+            echo "$PLAY_UPLOAD_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/play_upload.jks"
+            cleanup_play_keystore() { rm -f "${RUNNER_TEMP}/play_upload.jks"; }
+            trap cleanup_play_keystore EXIT
+            UPLOAD_PASS="${PLAY_UPLOAD_KEYSTORE_PASSWORD:?Missing PLAY_UPLOAD_KEYSTORE_PASSWORD}"
+            UPLOAD_ALIAS="${PLAY_UPLOAD_KEY_ALIAS:?Missing PLAY_UPLOAD_KEY_ALIAS}"
+            UPLOAD_KEY_PASS="${PLAY_UPLOAD_KEY_PASSWORD:-$UPLOAD_PASS}"
+            jarsigner -sigalg SHA256withRSA -digestalg SHA-256 \
+              -keystore "${RUNNER_TEMP}/play_upload.jks" \
+              -storepass:env UPLOAD_PASS \
+              -keypass:env UPLOAD_KEY_PASS \
+              "$AAB_OUT" \
+              "$UPLOAD_ALIAS"
+            echo "Signed $AAB_OUT with Play upload keystore."
+          else
+            echo "PLAY_UPLOAD_KEYSTORE_BASE64 not configured; staged unsigned playRelease AAB as artifact without blocking direct release."
+          fi
+
+      - name: Upload Play App Bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-play-release-aab
+          path: ${{ runner.temp }}/play_assets/*.aab
+          retention-days: 30
+          if-no-files-found: error
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -259,7 +324,7 @@ jobs:
           VERCEL_REVALIDATE_SECRET: ${{ secrets.VERCEL_REVALIDATE_SECRET }}
         run: |
           if [ -n "${VERCEL_REVALIDATE_SECRET:-}" ]; then
-            curl -sS -X POST "https://jarvis-maxai.vercel.app/api/revalidate" \
+            curl -sS --retry 2 --retry-delay 2 -X POST "https://jarvis-maxai.vercel.app/api/revalidate" \
               -H "Authorization: Bearer ${VERCEL_REVALIDATE_SECRET}" \
               --max-time 15 \
               --fail-with-body || echo "WARNING: Vercel portal cache revalidation skipped (non-fatal)"

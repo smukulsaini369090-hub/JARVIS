@@ -30,13 +30,15 @@ class MaxAiUiTest {
         // Grant essential permissions
         val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val packageName = context.packageName
-        val permissions = listOf(
-            "android.permission.RECORD_AUDIO",
-            "android.permission.CAMERA",
-            "android.permission.READ_CONTACTS",
-            "android.permission.SEND_SMS",
-            "android.permission.CALL_PHONE"
-        )
+        val permissions = buildList {
+            add("android.permission.RECORD_AUDIO")
+            add("android.permission.CAMERA")
+            add("android.permission.READ_CONTACTS")
+            if (BuildConfig.DISTRIBUTION_CHANNEL == "direct") {
+                add("android.permission.SEND_SMS")
+                add("android.permission.CALL_PHONE")
+            }
+        }
         permissions.forEach { permission ->
             uiAutomation.executeShellCommand("pm grant $packageName $permission")
         }

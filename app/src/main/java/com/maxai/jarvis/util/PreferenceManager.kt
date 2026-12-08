@@ -39,6 +39,7 @@ class PreferenceManager @Inject constructor(
         private val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
         private val LAST_RELEASE_ETAG = stringPreferencesKey("last_release_etag")
         private val CACHED_RELEASE_JSON = stringPreferencesKey("cached_latest_release_json")
+        private val READINESS_CHECKLIST_DISMISSED = booleanPreferencesKey("readiness_checklist_dismissed")
         
         // Keys for EncryptedSharedPreferences
         private const val KEY_USER_NAME = "secure_user_name"
@@ -136,6 +137,17 @@ class PreferenceManager @Inject constructor(
         .map { preferences ->
             preferences[DISCLOSURE_AGREED] ?: false
         }
+
+    val isReadinessChecklistDismissed: Flow<Boolean> = context.dataStore.data
+        .map { preferences ->
+            preferences[READINESS_CHECKLIST_DISMISSED] ?: false
+        }
+
+    suspend fun setReadinessChecklistDismissed(dismissed: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[READINESS_CHECKLIST_DISMISSED] = dismissed
+        }
+    }
 
     val isLoggedIn: Flow<Boolean> = context.dataStore.data
         .map { preferences ->

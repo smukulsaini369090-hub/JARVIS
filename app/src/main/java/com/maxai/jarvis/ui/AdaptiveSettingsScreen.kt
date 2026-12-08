@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -70,6 +71,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -79,6 +81,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
@@ -132,6 +135,8 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import coil.compose.AsyncImage
 import com.maxai.jarvis.BuildConfig
 import com.maxai.jarvis.ui.components.AppUpdateDialog
+import com.maxai.jarvis.ui.components.RestrictedSettingsGuideCard
+import com.maxai.jarvis.ui.components.SettingsReadinessSheetContent
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
@@ -145,6 +150,7 @@ import com.maxai.jarvis.util.ActivityUtils
 import com.maxai.jarvis.util.BiometricAuthManager
 import com.maxai.jarvis.util.CompatibilityManager
 import com.maxai.jarvis.util.OEMManager
+import com.maxai.jarvis.util.RestrictedSettingsHelper
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class, ExperimentalMaterial3Api::class)
@@ -214,6 +220,7 @@ fun AdaptiveSettingsScreen(
                 SettingsListPane(
                     status = status,
                     settingsViewModel = viewModel,
+                    hasGeminiKey = geminiKeyManager?.hasValidKey() == true,
                     selectedDetailKey = if (isDualPane) navigator.currentDestination?.contentKey else null,
                     onNavigateToChat = onNavigateToChat,
                     onNavigateToLibrary = { openDetailOrNavigate("library", onNavigateToLibrary) },
@@ -324,6 +331,7 @@ fun AdaptiveSettingsScreen(
 fun SettingsListPane(
     status: SettingsViewModel.SystemStatus,
     settingsViewModel: SettingsViewModel,
+    hasGeminiKey: Boolean = false,
     selectedDetailKey: String? = null,
     onNavigateToChat: () -> Unit = {},
     onNavigateToLibrary: () -> Unit,
@@ -344,6 +352,7 @@ fun SettingsListPane(
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showCompatibilityDetails by remember { mutableStateOf(false) }
+    var showReadinessSheet by remember { mutableStateOf(false) }
     val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
 
     androidx.compose.runtime.LaunchedEffect(updateState) {
@@ -542,6 +551,26 @@ fun SettingsListPane(
                     CompatibilityReportCard(onClick = { showCompatibilityDetails = true })
                 }
 
+                item(key = "readiness_checklist_card", contentType = "status") {
+                    CommandLibraryCard(
+                        title = "Setup & Readiness Checklist",
+                        subtitle = "Review Cloud key, Mic, Accessibility & OEM tips",
+                        icon = Icons.Rounded.Tune,
+                        onClick = {
+                            settingsViewModel.reopenReadinessChecklist()
+                            showReadinessSheet = true
+                        }
+                    )
+                }
+
+                if (status.showRestrictedSettingsHelp) {
+                    item(key = "restricted_settings_guide", contentType = "status") {
+                        RestrictedSettingsGuideCard(
+                            onOpenAppInfo = { RestrictedSettingsHelper.openAppDetailsSettings(context) }
+                        )
+                    }
+                }
+
                 item(key = "optimization_card", contentType = "status") {
                     OEMOptimizationCard(status.isIgnoringBatteryOptimizations)
                 }
@@ -549,7 +578,7 @@ fun SettingsListPane(
                 item(key = "accessibility_status", contentType = "status") {
                     StatusCard(
                         title = "Accessibility Service",
-                        status = if (status.isServiceEnabled) "Active and ready" else "Disabled (limited mode)",
+                        status = if (status.isServiceEnabled) "Active and ready" else "Optional — tap to enable screen automation",
                         icon = Icons.Rounded.AccessibilityNew,
                         isActive = status.isServiceEnabled,
                         onClick = {
@@ -753,6 +782,21 @@ fun SettingsListPane(
                     )
                 }
 
+                item(key = "portal_guides_card", contentType = "feature") {
+                    CommandLibraryCard(
+                        title = "Command Reference & OEM Guides",
+                        subtitle = "View interactive portal setup docs",
+                        icon = Icons.Rounded.Explore,
+                        isExternal = true,
+                        onClick = {
+                            launchSystemIntent(
+                                Intent(Intent.ACTION_VIEW, "${settingsViewModel.portalBaseUrl}/guides".toUri()),
+                                "No browser available to open setup guides"
+                            )
+                        }
+                    )
+                }
+
                 item(key = "privacy_policy_card", contentType = "feature") {
                     CommandLibraryCard(
                         title = "Privacy policy",
@@ -794,18 +838,31 @@ fun SettingsListPane(
                 }
 
                 item(key = "app_version_card", contentType = "feature") {
-                    val updateSubtitle = when (val st = updateState) {
-                        SettingsUpdateState.Checking -> "Checking GitHub releases..."
-                        is SettingsUpdateState.Available -> "Update ${st.release.tagName} available — tap to download"
-                        else -> "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) — tap to check for updates"
+                    if (settingsViewModel.canSelfUpdate) {
+                        val updateSubtitle = when (val st = updateState) {
+                            SettingsUpdateState.Checking -> "Checking GitHub releases..."
+                            is SettingsUpdateState.Available -> "Update ${st.release.tagName} available — tap to download"
+                            else -> "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) — tap to check for updates"
+                        }
+                        CommandLibraryCard(
+                            title = "App Updates",
+                            subtitle = updateSubtitle,
+                            icon = Icons.Rounded.SystemUpdateAlt,
+                            isSelected = updateState is SettingsUpdateState.Available,
+                            onClick = { settingsViewModel.checkForUpdatesManually() }
+                        )
+                    } else {
+                        CommandLibraryCard(
+                            title = "App Version (${settingsViewModel.channelName})",
+                            subtitle = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • Managed via Play Store",
+                            icon = Icons.Rounded.Info,
+                            onClick = {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Play builds update automatically via Google Play.")
+                                }
+                            }
+                        )
                     }
-                    CommandLibraryCard(
-                        title = "App Updates",
-                        subtitle = updateSubtitle,
-                        icon = Icons.Rounded.SystemUpdateAlt,
-                        isSelected = updateState is SettingsUpdateState.Available,
-                        onClick = { settingsViewModel.checkForUpdatesManually() }
-                    )
                 }
 
                 item(key = "actions", contentType = "action") {
@@ -859,13 +916,61 @@ fun SettingsListPane(
 
     val manualUpdate = (updateState as? SettingsUpdateState.Available)?.release
     val updateRepo = settingsViewModel.updateRepository
-    if (manualUpdate != null && updateRepo != null) {
+    if (settingsViewModel.canSelfUpdate && manualUpdate != null && updateRepo != null) {
         AppUpdateDialog(
             release = manualUpdate,
             updateRepository = updateRepo,
             onDismiss = { settingsViewModel.dismissManualUpdateDialog() },
             onSkipVersion = { tag -> settingsViewModel.skipUpdateTag(tag) }
         )
+    }
+
+    if (showReadinessSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showReadinessSheet = false },
+            sheetState = sheetState,
+            containerColor = colors.surface,
+            contentColor = colors.textPrimary
+        ) {
+            SettingsReadinessSheetContent(
+                hasGeminiKey = hasGeminiKey,
+                hasMicrophonePermission = status.hasMicrophonePermission,
+                hasOverlayPermission = status.hasOverlayPermission,
+                isAccessibilityEnabled = status.isServiceEnabled,
+                isIgnoringBatteryOptimizations = status.isIgnoringBatteryOptimizations,
+                showRestrictedSettingsHelp = status.showRestrictedSettingsHelp,
+                onOpenGeminiSetup = {
+                    showReadinessSheet = false
+                    onNavigateToGemini()
+                },
+                onRequestMicrophone = {
+                    if (status.hasMicrophonePermission) {
+                        RestrictedSettingsHelper.openAppDetailsSettings(context)
+                    } else {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                onOpenOverlaySettings = {
+                    launchSystemIntent(
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()),
+                        "Overlay settings unavailable on this device"
+                    )
+                },
+                onOpenAccessibilitySettings = {
+                    launchSystemIntent(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                        "Accessibility settings unavailable on this device"
+                    )
+                },
+                onOpenAutostartSettings = {
+                    OEMManager.openAutostartSettings(context)
+                },
+                onOpenAppInfo = {
+                    RestrictedSettingsHelper.openAppDetailsSettings(context)
+                }
+            )
+        }
     }
 
     if (showDeleteDialog) {

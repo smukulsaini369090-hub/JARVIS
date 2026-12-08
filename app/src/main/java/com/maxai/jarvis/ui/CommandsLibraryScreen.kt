@@ -1,5 +1,6 @@
 package com.maxai.jarvis.ui
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -117,12 +119,51 @@ internal val COMMAND_FILTER_OPTIONS = listOf(
     CommandFilterChipOption("Navigation & Screen", "Screen Actions")
 )
 
+internal fun parseCommandCategoriesJson(rawJson: String): List<Pair<String, List<String>>>? {
+    return runCatching {
+        val root = com.google.gson.JsonParser.parseString(rawJson)
+            .takeIf { it.isJsonObject }?.asJsonObject ?: return@runCatching null
+        val categoriesArray = root.getAsJsonArray("commandCategories") ?: return@runCatching null
+        val parsed = buildList {
+            for (catEl in categoriesArray) {
+                val categoryObj = catEl.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                val categoryName = categoryObj.get("category")
+                    ?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                val cmdsArray = categoryObj.getAsJsonArray("commands") ?: continue
+                val prompts = buildList {
+                    for (entry in cmdsArray) {
+                        val prompt = when {
+                            entry.isJsonObject -> entry.asJsonObject.get("prompt")
+                                ?.takeIf { it.isJsonPrimitive }?.asString
+                            entry.isJsonPrimitive -> entry.asString
+                            else -> null
+                        }?.trim().orEmpty()
+                        if (prompt.isNotEmpty()) add(prompt)
+                    }
+                }
+                if (categoryName.isNotEmpty() && prompts.isNotEmpty()) {
+                    add(categoryName to prompts)
+                }
+            }
+        }
+        parsed.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+}
+
+internal fun loadBuiltinCommandCategories(context: Context): List<Pair<String, List<String>>> {
+    val raw = runCatching {
+        context.assets.open("command_catalog.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }.getOrNull()
+    return raw?.let(::parseCommandCategoriesJson) ?: BUILTIN_COMMAND_CATEGORIES
+}
+
 internal fun filterBuiltinCommands(
     query: String,
-    selectedCategory: String
+    selectedCategory: String,
+    categories: List<Pair<String, List<String>>> = BUILTIN_COMMAND_CATEGORIES
 ): List<Pair<String, List<String>>> {
     val trimmedQuery = query.trim()
-    return BUILTIN_COMMAND_CATEGORIES.mapNotNull { (category, cmds) ->
+    return categories.mapNotNull { (category, cmds) ->
         if (selectedCategory != "All" && category != selectedCategory) {
             return@mapNotNull null
         }
@@ -147,8 +188,10 @@ fun CommandsLibraryScreen(
     viewModel: CustomCommandsViewModel = hiltViewModel()
 ) {
     val customActions by viewModel.customActions.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val colors = MaxTheme.colors
+    val builtinCategories = remember(context) { loadBuiltinCommandCategories(context) }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf("All") }
@@ -165,9 +208,9 @@ fun CommandsLibraryScreen(
         }
     }
 
-    val filteredBuiltins = remember(searchQuery, selectedCategory) {
+    val filteredBuiltins = remember(searchQuery, selectedCategory, builtinCategories) {
         if (selectedCategory == "Learned") emptyList()
-        else filterBuiltinCommands(searchQuery, selectedCategory)
+        else filterBuiltinCommands(searchQuery, selectedCategory, builtinCategories)
     }
 
     val filterCategories = remember { COMMAND_FILTER_OPTIONS }

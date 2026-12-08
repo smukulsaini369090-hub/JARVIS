@@ -13,9 +13,12 @@ import com.maxai.jarvis.data.repository.AiRepository
 import com.maxai.jarvis.data.repository.ChatStreamEvent
 import com.maxai.jarvis.data.repository.SystemRepository
 import com.maxai.jarvis.data.security.GeminiKeyManager
+import com.maxai.jarvis.di.DefaultDirectDistributionPolicy
+import com.maxai.jarvis.di.DistributionPolicy
 import com.maxai.jarvis.overlay.MaxAiStatus
 import com.maxai.jarvis.service.MaxWakeWordService
 import com.maxai.jarvis.util.PreferenceManager
+import com.maxai.jarvis.util.RestrictedSettingsHelper
 import com.maxai.jarvis.util.ServiceUtils
 import com.maxai.jarvis.util.VoiceAssistantController
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -98,7 +101,8 @@ data class JarvisReadiness(
     val hasMicrophonePermission: Boolean = false,
     val isWakeWordRunning: Boolean = false,
     val isWakeWordEnabled: Boolean = false,
-    val hasGeminiKey: Boolean = false
+    val hasGeminiKey: Boolean = false,
+    val isIgnoringBatteryOptimizations: Boolean = false
 )
 
 @Immutable
@@ -116,7 +120,11 @@ data class ChatUiState(
     val livePartialTranscript: String? = null,
     val isSystemEdgeGlowShowing: Boolean = false,
     val readiness: JarvisReadiness = JarvisReadiness(),
-    val starterPrompts: List<StarterPrompt> = DEFAULT_STARTER_PROMPTS
+    val starterPrompts: List<StarterPrompt> = DEFAULT_STARTER_PROMPTS,
+    val isReadinessBannerDismissed: Boolean = false,
+    val showRestrictedSettingsHelp: Boolean = false,
+    val canSelfUpdate: Boolean = true,
+    val supportsDirectRestrictedSettingsGuide: Boolean = true
 )
 
 internal data class RetryPlan(
@@ -160,20 +168,66 @@ val DEFAULT_STARTER_PROMPTS = listOf(
  * actions, and live voice/service state.
  */
 @HiltViewModel
-class ChatViewModel @Inject constructor(
-    @ApplicationContext private val context: Context,
+class ChatViewModel private constructor(
+    private val context: Context,
     private val chatDao: ChatDao,
     private val aiRepository: AiRepository,
     private val systemRepository: SystemRepository,
     private val geminiKeyManager: GeminiKeyManager,
     private val preferenceManager: PreferenceManager,
-    private val voiceAssistantController: VoiceAssistantController
+    private val voiceAssistantController: VoiceAssistantController,
+    private val distributionPolicy: DistributionPolicy,
+    @Suppress("UNUSED_PARAMETER") unusedMarker: Boolean
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        chatDao: ChatDao,
+        aiRepository: AiRepository,
+        systemRepository: SystemRepository,
+        geminiKeyManager: GeminiKeyManager,
+        preferenceManager: PreferenceManager,
+        voiceAssistantController: VoiceAssistantController,
+        distributionPolicy: DistributionPolicy
+    ) : this(
+        context = context,
+        chatDao = chatDao,
+        aiRepository = aiRepository,
+        systemRepository = systemRepository,
+        geminiKeyManager = geminiKeyManager,
+        preferenceManager = preferenceManager,
+        voiceAssistantController = voiceAssistantController,
+        distributionPolicy = distributionPolicy,
+        unusedMarker = true
+    )
+
+    constructor(
+        context: Context,
+        chatDao: ChatDao,
+        aiRepository: AiRepository,
+        systemRepository: SystemRepository,
+        geminiKeyManager: GeminiKeyManager,
+        preferenceManager: PreferenceManager,
+        voiceAssistantController: VoiceAssistantController
+    ) : this(
+        context = context,
+        chatDao = chatDao,
+        aiRepository = aiRepository,
+        systemRepository = systemRepository,
+        geminiKeyManager = geminiKeyManager,
+        preferenceManager = preferenceManager,
+        voiceAssistantController = voiceAssistantController,
+        distributionPolicy = DefaultDirectDistributionPolicy,
+        unusedMarker = false
+    )
 
     private val _sessionId = MutableStateFlow(UUID.randomUUID().toString())
     private val _pendingMessages = MutableStateFlow<Map<String, ChatMessageItem>>(emptyMap())
     private val _isGenerating = MutableStateFlow(false)
     private val _readiness = MutableStateFlow(JarvisReadiness())
+    private val _showRestrictedSettingsHelp = MutableStateFlow(false)
+    private val _localBannerDismissed = MutableStateFlow(false)
     private val _sessionSearchQuery = MutableStateFlow("")
 
     private val dbMutex = Mutex()
@@ -260,12 +314,25 @@ class ChatViewModel @Inject constructor(
         Triple(sessionId, mergeChatMessages(persisted, pending), generating)
     }
 
+    private val persistedBannerDismissedFlow =
+        runCatching { preferenceManager.isReadinessChecklistDismissed }.getOrNull()
+            ?: flowOf(false)
+
+    private val effectiveBannerDismissedFlow = combine(
+        persistedBannerDismissedFlow,
+        _localBannerDismissed,
+        _showRestrictedSettingsHelp
+    ) { persisted, local, restricted ->
+        Triple(persisted || local, restricted, distributionPolicy)
+    }
+
     val uiState: StateFlow<ChatUiState> = combine(
         coreChatFlow,
         liveVoiceMetaFlow,
         _readiness,
-        filteredSessionsFlow
-    ) { (sessionId, merged, generating), voiceMeta, readiness, sessionMeta ->
+        filteredSessionsFlow,
+        effectiveBannerDismissedFlow
+    ) { (sessionId, merged, generating), voiceMeta, readiness, sessionMeta, (bannerDismissed, showRestricted, policy) ->
         val stage = resolveAssistantStage(generating, voiceMeta.status)
         val activeSession = sessionMeta.sessions.firstOrNull { it.sessionId == sessionId }
         val activeTitle = activeSession?.title
@@ -291,7 +358,11 @@ class ChatViewModel @Inject constructor(
             voiceStatus = voiceMeta.status,
             livePartialTranscript = voiceMeta.partialTranscript,
             isSystemEdgeGlowShowing = voiceMeta.isSystemEdgeGlowShowing,
-            readiness = readiness
+            readiness = readiness,
+            isReadinessBannerDismissed = bannerDismissed,
+            showRestrictedSettingsHelp = showRestricted,
+            canSelfUpdate = policy.canSelfUpdate,
+            supportsDirectRestrictedSettingsGuide = policy.supportsDirectRestrictedSettingsGuide
         )
     }.stateIn(
         scope = viewModelScope,
@@ -708,6 +779,21 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun dismissReadinessBanner() {
+        _localBannerDismissed.value = true
+        viewModelScope.launch {
+            runCatching { preferenceManager.setReadinessChecklistDismissed(true) }
+        }
+    }
+
+    fun reopenReadinessChecklist() {
+        _localBannerDismissed.value = false
+        viewModelScope.launch {
+            runCatching { preferenceManager.setReadinessChecklistDismissed(false) }
+        }
+        refreshReadiness()
+    }
+
     /**
      * Refreshes permission and service readiness badges for the Jarvis Engine Readiness sheet.
      */
@@ -720,14 +806,26 @@ class ChatViewModel @Inject constructor(
                 isWakeStopPending = false
             }
             val isWakeRunning = if (isWakeStopPending) false else serviceActive
+            val isAccessibilityEnabled = runCatching { systemRepository.isAccessibilityEnabled() }.getOrDefault(false)
+            val hasNotificationAccess = runCatching { systemRepository.hasNotificationAccess() }.getOrDefault(false)
+            val installSource = runCatching { RestrictedSettingsHelper.detectInstallSource(context) }
+                .getOrDefault(com.maxai.jarvis.util.InstallSourceKind.SIDELOAD_OR_PACKAGE_INSTALLER)
+
+            _showRestrictedSettingsHelp.value = RestrictedSettingsHelper.shouldShowRestrictedSettingsHelp(
+                supportsDirectRestrictedSettingsGuide = distributionPolicy.supportsDirectRestrictedSettingsGuide,
+                installSourceKind = installSource,
+                isAccessibilityEnabled = isAccessibilityEnabled,
+                hasNotificationAccess = hasNotificationAccess
+            )
 
             _readiness.value = JarvisReadiness(
                 hasOverlayPermission = runCatching { systemRepository.hasOverlayPermission() }.getOrDefault(false),
-                isAccessibilityEnabled = runCatching { systemRepository.isAccessibilityEnabled() }.getOrDefault(false),
+                isAccessibilityEnabled = isAccessibilityEnabled,
                 hasMicrophonePermission = runCatching { systemRepository.hasMicrophonePermission() }.getOrDefault(false),
                 isWakeWordRunning = isWakeRunning,
                 isWakeWordEnabled = wakePref,
-                hasGeminiKey = runCatching { geminiKeyManager.hasValidKey() }.getOrDefault(false)
+                hasGeminiKey = runCatching { geminiKeyManager.hasValidKey() }.getOrDefault(false),
+                isIgnoringBatteryOptimizations = runCatching { systemRepository.isIgnoringBatteryOptimizations() }.getOrDefault(false)
             )
         }
     }

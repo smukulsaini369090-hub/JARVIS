@@ -715,11 +715,8 @@ class VoiceAssistantController @Inject constructor(
             "MESSAGING",
             "AUTOMATION",
             "OPEN_APP",
-            "SEARCH",
             "VISION",
-            "MEDIA",
             "CALENDAR",
-            "CALL",
             "SEMANTIC_CLICK",
             "NAVIGATION",
             "EXTRACT_DATA",
@@ -737,7 +734,9 @@ class VoiceAssistantController @Inject constructor(
         }
 
         if (isA11yRequired && accessibilityServiceReference == null) {
-            speechRepository.speakAndWait("Sir, I need Accessibility permission to perform this task. Please enable it in settings.")
+            speechRepository.speakAndWait(
+                "Hands-free screen automation is off right now. Ask me directly in Chat, or enable optional Accessibility in Readiness Checklist."
+            )
             return com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.FAILED
         }
 
@@ -750,6 +749,61 @@ class VoiceAssistantController @Inject constructor(
                     handleSystemControl(action)
                     true
                 }
+                "SEARCH" -> {
+                    val query = (action.value ?: action.target).orEmpty().trim()
+                    if (query.isNotEmpty()) {
+                        val url = "https://www.google.com/search?q=${android.net.Uri.encode(query)}"
+                        val launched = RestrictedSettingsHelper.safeStartActivity(
+                            context,
+                            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)),
+                            "Web Search"
+                        )
+                        if (!launched) {
+                            speechRepository.speakAndWait("No browser found to search for $query.")
+                        }
+                        launched
+                    } else {
+                        false
+                    }
+                }
+                "CALL" -> {
+                    val targetName = action.target.orEmpty().trim()
+                    val matchedNumber = runCatching {
+                        if (targetName.isNotEmpty()) {
+                            com.maxai.jarvis.ContactManager.findContactMatches(context, targetName).firstOrNull()?.number
+                        } else null
+                    }.getOrNull()
+                    val dialUri = if (!matchedNumber.isNullOrBlank()) {
+                        android.net.Uri.parse("tel:$matchedNumber")
+                    } else {
+                        android.net.Uri.parse("tel:")
+                    }
+                    val opened = RestrictedSettingsHelper.safeStartActivity(
+                        context,
+                        Intent(Intent.ACTION_DIAL, dialUri),
+                        "Phone Dialer"
+                    )
+                    speechRepository.speakAndWait(
+                        if (opened) {
+                            if (matchedNumber != null) "Opening dialer for $targetName." else "Opening phone dialer."
+                        } else {
+                            "No phone dialer app found on this device."
+                        }
+                    )
+                    opened
+                }
+                "MEDIA" -> {
+                    val query = (action.value ?: "").trim()
+                    if (query.isNotEmpty()) {
+                        val mediaIntent = Intent(
+                            Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://www.youtube.com/results?search_query=${android.net.Uri.encode(query)}")
+                        )
+                        RestrictedSettingsHelper.safeStartActivity(context, mediaIntent, "YouTube")
+                    } else {
+                        false
+                    }
+                }
                 "CHAT" -> {
                     val resp = action.response ?: "Yes, sir?"
                     _status.value = MaxAiStatus.Executing(resp)
@@ -757,7 +811,7 @@ class VoiceAssistantController @Inject constructor(
                     true
                 }
                 "DICTATION" -> {
-                    speechRepository.speakAndWait("Sir, dictation requires Accessibility to type.")
+                    speechRepository.speakAndWait("Sir, dictation requires optional Accessibility permission to type into other apps.")
                     false
                 }
                 else -> {

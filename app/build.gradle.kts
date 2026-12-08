@@ -64,6 +64,27 @@ android {
             }
         }
     }
+
+    val playApplicationId = (project.findProperty("PLAY_APPLICATION_ID") as? String)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: "com.maxai.assistant"
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            applicationId = "com.maxai.assistant"
+            buildConfigField("String", "DISTRIBUTION_CHANNEL", "\"direct\"")
+            buildConfigField("boolean", "CAN_SELF_UPDATE", "true")
+        }
+        create("play") {
+            dimension = "distribution"
+            applicationId = playApplicationId
+            buildConfigField("String", "DISTRIBUTION_CHANNEL", "\"play\"")
+            buildConfigField("boolean", "CAN_SELF_UPDATE", "false")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
@@ -211,6 +232,9 @@ ksp {
     arg(RoomSchemaArgProvider(schemasDir))
 }
 
-tasks.matching { it.name == "kspReleaseKotlin" }.configureEach {
-    mustRunAfter("kspDebugKotlin")
+tasks.matching { it.name == "kspDirectReleaseKotlin" }.configureEach {
+    tasks.findByName("kspDirectDebugKotlin")?.let { mustRunAfter(it) }
+}
+tasks.matching { it.name == "kspPlayReleaseKotlin" }.configureEach {
+    tasks.findByName("kspPlayDebugKotlin")?.let { mustRunAfter(it) }
 }

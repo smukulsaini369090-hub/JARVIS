@@ -81,6 +81,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
     lateinit var teachingOverlayManager: TeachingOverlayManager
     @Inject lateinit var floatingWidgetManager: FloatingWidgetManager
     @Inject lateinit var hitlOverlayManager: HitlOverlayManager
+    @Inject lateinit var distributionPolicy: com.maxai.jarvis.di.DistributionPolicy
 
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val lifecycleRegistry = LifecycleRegistry(this)
@@ -720,7 +721,8 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
             isEmergencySosTrigger(lower) -> {
                 val decision = hitlOverlayManager.awaitUserConfirmation("Trigger Emergency SOS (SMS & call 112)")
                 if (decision == HitlOutcome.APPROVED) {
-                    SecurityManager.triggerSOS(this)
+                    val directTelephony = !::distributionPolicy.isInitialized || distributionPolicy.supportsDirectTelephony
+                    SecurityManager.triggerSOS(this, directTelephony)
                 } else {
                     speak("Emergency SOS cancelled.")
                 }
@@ -954,13 +956,34 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
     private fun makeCall(contactName: String, useSpeaker: Boolean = false) {
         shouldEnableSpeaker = useSpeaker
         val matches = ContactManager.findContactMatches(this, contactName)
-        if (matches.isNotEmpty()) {
-            val intent = Intent(Intent.ACTION_CALL).apply {
-                data = "tel:${matches[0].number}".toUri()
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (matches.isEmpty()) {
+            speak("Contact not found.")
+            return
+        }
+        val target = matches[0]
+        val directTelephony = !::distributionPolicy.isInitialized || distributionPolicy.supportsDirectTelephony
+        val hasCallPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.CALL_PHONE
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        if (directTelephony && hasCallPerm) {
+            val callIntent = Intent(Intent.ACTION_CALL).apply {
+                data = "tel:${target.number}".toUri()
             }
-            startActivity(intent)
-        } else speak("Contact not found.")
+            if (com.maxai.jarvis.util.RestrictedSettingsHelper.safeStartActivity(this, callIntent, "Direct Call")) {
+                return
+            }
+        }
+
+        val dialIntent = Intent(Intent.ACTION_DIAL).apply {
+            data = "tel:${target.number}".toUri()
+        }
+        if (com.maxai.jarvis.util.RestrictedSettingsHelper.safeStartActivity(this, dialIntent, "Phone Dialer")) {
+            speak("Opening dialer for ${target.name}.")
+        } else {
+            speak("No phone dialer app found on this device.")
+        }
     }
 
     private fun testScreenVision() {

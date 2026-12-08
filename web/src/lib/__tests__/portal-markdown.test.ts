@@ -29,4 +29,6 @@ test("buildPortalMarkdown emits canonical APK links, checksums, and agent guidan
   assert.match(md, /JARVIS-v1\.0\.4-arm64-v8a-release\.apk/);
   assert.match(md, /SHA256SUMS\.txt/);
   assert.match(md, /65bd8241aaadea94aba32179e4d89892788ee5e3d0f794ea15e499b5686b983d/);
+  assert.match(md, /https:\/\/jarvis-maxai\.vercel\.app\/commands/);
+  assert.match(md, /https:\/\/jarvis-maxai\.vercel\.app\/guides/);
 });

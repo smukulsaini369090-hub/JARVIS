@@ -33,66 +33,80 @@ object OEMManager {
     }
 
     /**
-     * Attempts to open the brand-specific "Autostart" or "Background Management" settings.
+     * Pure brand-to-component mapping for autostart / battery management screens across major OEMs.
+     */
+    internal fun buildAutostartComponentCandidates(manufacturer: String): List<Pair<String, String>> {
+        val brand = manufacturer.lowercase()
+        return when {
+            brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") -> listOf(
+                "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity"
+            )
+            brand.contains("oneplus") || brand.contains("oppo") || brand.contains("realme") -> listOf(
+                "com.oplus.safecenter" to "com.oplus.safecenter.startupapp.StartupAppListActivity",
+                "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+                "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+                "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity",
+                "com.oneplus.security" to "com.oneplus.security.chainlaunch.free.ChainLaunchLineActivity"
+            )
+            brand.contains("vivo") || brand.contains("iqoo") -> listOf(
+                "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+                "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"
+            )
+            brand.contains("samsung") -> listOf(
+                "com.samsung.android.lool" to "com.samsung.android.sm.battery.ui.BatteryActivity",
+                "com.samsung.android.lool" to "com.samsung.android.sm.ui.battery.BatteryActivity"
+            )
+            brand.contains("huawei") || brand.contains("honor") -> listOf(
+                "com.huawei.systemmanager" to "com.huawei.systemmanager.optimize.process.ProtectActivity"
+            )
+            brand.contains("infinix") || brand.contains("tecno") -> listOf(
+                "com.transsion.phonemaster" to "com.cyin.himgr.autostart.AutoStartActivity"
+            )
+            brand.contains("asus") -> listOf(
+                "com.asus.mobilemanager" to "com.asus.mobilemanager.autostart.AutoStartActivity"
+            )
+            else -> emptyList()
+        }
+    }
+
+    /**
+     * Attempts to open the brand-specific "Autostart" or "Background Management" settings,
+     * falling back safely to Android battery settings and ACTION_APPLICATION_DETAILS_SETTINGS.
      */
     fun openAutostartSettings(context: Context): Boolean {
-        val brand = Build.MANUFACTURER.lowercase()
-        val intents = mutableListOf<Intent>()
-
-        when {
-            brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") -> {
-                intents.add(Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")))
+        val launched = runCatching {
+            val brand = Build.MANUFACTURER.orEmpty().lowercase()
+            val intents = mutableListOf<Intent>()
+            for ((pkg, cls) in buildAutostartComponentCandidates(brand)) {
+                intents.add(Intent().setComponent(ComponentName(pkg, cls)))
+            }
+            if (brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco")) {
                 intents.add(Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT))
             }
-            brand.contains("oppo") || brand.contains("realme") -> {
-                intents.add(Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")))
-                intents.add(Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity")))
-                intents.add(Intent().setComponent(ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")))
-            }
-            brand.contains("vivo") || brand.contains("iqoo") -> {
-                intents.add(Intent().setComponent(ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")))
-                intents.add(Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager")))
-            }
-            brand.contains("oneplus") || brand.contains("oppo") || brand.contains("realme") -> {
-                intents.add(Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")))
-                intents.add(Intent().setComponent(ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.free.ChainLaunchLineActivity")))
-            }
-            brand.contains("motorola") || brand.contains("lenovo") -> {
-                intents.add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            }
-            brand.contains("samsung") -> {
-                // Samsung uses background limits instead of explicit autostart
-                intents.add(Intent().setComponent(ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")))
-                intents.add(Intent().setComponent(ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity")))
-            }
-            brand.contains("huawei") || brand.contains("honor") -> {
-                intents.add(Intent().setComponent(ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity")))
-            }
-            brand.contains("infinix") || brand.contains("tecno") -> {
-                intents.add(Intent().setComponent(ComponentName("com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity")))
-            }
-            brand.contains("asus") -> {
-                intents.add(Intent().setComponent(ComponentName("com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity")))
-            }
-        }
+            intents.add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            intents.add(RestrictedSettingsHelper.buildAppDetailsIntent(context.packageName))
 
-        // Add standard fallback for all brands
-        intents.add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        intents.add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = "package:${context.packageName}".toUri()
-        })
-
-        for (intent in intents) {
-            try {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-                Timber.d("Successfully launched OEM intent: ${intent.component ?: intent.action}")
-                return true
-            } catch (e: Exception) {
-                Timber.w("Failed to launch OEM intent: ${intent.component ?: intent.action}")
+            for (intent in intents) {
+                val ok = runCatching {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    Timber.d("Successfully launched OEM intent: ${intent.component ?: intent.action}")
+                    true
+                }.onFailure { err ->
+                    Timber.w(err, "Failed to launch OEM intent: ${intent.component ?: intent.action}")
+                }.getOrDefault(false)
+                if (ok) return@runCatching true
             }
+            false
+        }.onFailure { err ->
+            Timber.w(err, "OEM autostart lookup failed; falling back to App Info")
+        }.getOrDefault(false)
+
+        return if (launched) {
+            true
+        } else {
+            RestrictedSettingsHelper.openAppDetailsSettings(context)
         }
-        return false
     }
 
     fun getOptimizationGuidance(): String {

@@ -160,8 +160,12 @@ import com.maxai.jarvis.overlay.MaxAiStatus
 import com.maxai.jarvis.overlay.formatOverlayTranscriptPreview
 import com.maxai.jarvis.ui.components.ChatSessionsDrawerSheetContent
 import com.maxai.jarvis.ui.components.MarkdownRenderer
+import com.maxai.jarvis.ui.components.ReadinessChecklistBanner
+import com.maxai.jarvis.ui.components.ReadinessExtrasSection
 import com.maxai.jarvis.ui.components.copyPlainText
 import com.maxai.jarvis.ui.components.formatMessageTime
+import com.maxai.jarvis.util.OEMManager
+import com.maxai.jarvis.util.RestrictedSettingsHelper
 import com.maxai.jarvis.ui.graphics.AudioReactiveOrb
 import com.maxai.jarvis.ui.graphics.AuroraEdgeGlow
 import com.maxai.jarvis.ui.theme.MaxColors
@@ -413,7 +417,8 @@ fun ChatScreen(
                         }
                     },
                     onOpenCommandLibrary = { currentOnOpenCommandLibrary() },
-                    onOpenGeminiSetup = { currentOnOpenGeminiSetup() }
+                    onOpenGeminiSetup = { currentOnOpenGeminiSetup() },
+                    onDismissReadinessBanner = { viewModel.dismissReadinessBanner() }
                 )
             }
         }
@@ -557,6 +562,7 @@ fun ChatScreen(
         ) {
             JarvisReadinessSheetContent(
                 readiness = uiState.readiness,
+                showRestrictedSettingsHelp = uiState.showRestrictedSettingsHelp,
                 onOpenOverlaySettings = {
                     val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
                         data = "package:${context.packageName}".toUri()
@@ -587,6 +593,12 @@ fun ChatScreen(
                     } else {
                         viewModel.toggleWakeWordService()
                     }
+                },
+                onOpenAutostartSettings = {
+                    OEMManager.openAutostartSettings(context)
+                },
+                onOpenAppInfo = {
+                    RestrictedSettingsHelper.openAppDetailsSettings(context)
                 }
             )
         }
@@ -614,7 +626,8 @@ private fun ChatWorkspaceContent(
     onShareText: (String) -> Unit,
     onMicClick: () -> Unit,
     onOpenCommandLibrary: () -> Unit,
-    onOpenGeminiSetup: () -> Unit
+    onOpenGeminiSetup: () -> Unit,
+    onDismissReadinessBanner: () -> Unit
 ) {
     val colors = MaxTheme.colors
     val reducedMotion = MaxTheme.reducedMotion
@@ -723,6 +736,19 @@ private fun ChatWorkspaceContent(
                         end = innerPadding.calculateEndPadding(layoutDirection)
                     )
             ) {
+                if (!uiState.isReadinessBannerDismissed) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ReadinessChecklistBanner(
+                            readiness = uiState.readiness,
+                            showRestrictedSettingsHint = uiState.showRestrictedSettingsHelp,
+                            onOpenChecklist = onOpenReadiness,
+                            onDismiss = onDismissReadinessBanner
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -1734,11 +1760,14 @@ private fun ChatInputBar(
 @Composable
 private fun JarvisReadinessSheetContent(
     readiness: JarvisReadiness,
+    showRestrictedSettingsHelp: Boolean,
     onOpenOverlaySettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onRequestMicrophone: () -> Unit,
     onOpenGeminiSetup: () -> Unit,
-    onToggleWakeWordService: () -> Unit
+    onToggleWakeWordService: () -> Unit,
+    onOpenAutostartSettings: () -> Unit,
+    onOpenAppInfo: () -> Unit
 ) {
     val colors = MaxTheme.colors
 
@@ -1843,6 +1872,13 @@ private fun JarvisReadinessSheetContent(
                 }
             }
         }
+
+        ReadinessExtrasSection(
+            isIgnoringBatteryOptimizations = readiness.isIgnoringBatteryOptimizations,
+            showRestrictedSettingsHelp = showRestrictedSettingsHelp,
+            onOpenAutostartSettings = onOpenAutostartSettings,
+            onOpenAppInfo = onOpenAppInfo
+        )
 
         Spacer(Modifier.height(MaxSpacing.sm))
     }
