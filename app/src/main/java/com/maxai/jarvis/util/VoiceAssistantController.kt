@@ -37,6 +37,13 @@ class VoiceAssistantController @Inject constructor(
     private val _isSystemEdgeGlowActive = MutableStateFlow(false)
     val isSystemEdgeGlowActive = _isSystemEdgeGlowActive.asStateFlow()
 
+    private val _accessibilityRecoveryNotice = MutableStateFlow<String?>(null)
+    val accessibilityRecoveryNotice = _accessibilityRecoveryNotice.asStateFlow()
+
+    fun dismissAccessibilityRecoveryNotice() {
+        _accessibilityRecoveryNotice.value = null
+    }
+
     val isSpeaking: kotlinx.coroutines.flow.StateFlow<Boolean> = speechRepository.isSpeaking
     val partialRecognitionResult: kotlinx.coroutines.flow.StateFlow<String?> = speechRepository.partialResults
 
@@ -710,30 +717,11 @@ class VoiceAssistantController @Inject constructor(
     private suspend fun executeActionOutcome(
         action: AiAction
     ): com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome {
-        val localSystemTargets = setOf("flashlight", "volume", "battery")
-        val isA11yRequired = when (action.type) {
-            "MESSAGING",
-            "AUTOMATION",
-            "OPEN_APP",
-            "VISION",
-            "CALENDAR",
-            "SEMANTIC_CLICK",
-            "NAVIGATION",
-            "EXTRACT_DATA",
-            "AUTO_SCROLL",
-            "DICTATION",
-            "ALARM",
-            "TIMER",
-            "STOPWATCH",
-            "NOTE",
-            "TRANSLATION",
-            "CALCULATION",
-            "ROUTINE" -> true
-            "SYSTEM_CONTROL" -> action.target !in localSystemTargets
-            else -> false
-        }
+        val isA11yRequired = isAccessibilityRequiredForVoiceAction(action)
 
         if (isA11yRequired && accessibilityServiceReference == null) {
+            _accessibilityRecoveryNotice.value =
+                "Hands-free screen control needs optional Accessibility enabled."
             speechRepository.speakAndWait(
                 "Hands-free screen automation is off right now. Ask me directly in Chat, or enable optional Accessibility in Readiness Checklist."
             )
@@ -742,6 +730,7 @@ class VoiceAssistantController @Inject constructor(
 
         val attachedService = accessibilityServiceReference
         return if (attachedService != null && (isA11yRequired || action.type == "SYSTEM_CONTROL")) {
+            _accessibilityRecoveryNotice.value = null
             attachedService.executeAiAction(action)
         } else {
             val ok = when (action.type) {
@@ -768,11 +757,7 @@ class VoiceAssistantController @Inject constructor(
                 }
                 "CALL" -> {
                     val targetName = action.target.orEmpty().trim()
-                    val matchedNumber = runCatching {
-                        if (targetName.isNotEmpty()) {
-                            com.maxai.jarvis.ContactManager.findContactMatches(context, targetName).firstOrNull()?.number
-                        } else null
-                    }.getOrNull()
+                    val matchedNumber = resolveContactOrDialableNumber(targetName)
                     val dialUri = if (!matchedNumber.isNullOrBlank()) {
                         android.net.Uri.parse("tel:$matchedNumber")
                     } else {
@@ -788,6 +773,34 @@ class VoiceAssistantController @Inject constructor(
                             if (matchedNumber != null) "Opening dialer for $targetName." else "Opening phone dialer."
                         } else {
                             "No phone dialer app found on this device."
+                        }
+                    )
+                    opened
+                }
+                "MESSAGING" -> {
+                    val recipient = action.recipient.orEmpty().trim()
+                    val messageBody = action.message.orEmpty().trim()
+                    val resolvedNumber = resolveContactOrDialableNumber(recipient)
+                    val smsUri = if (!resolvedNumber.isNullOrBlank()) {
+                        android.net.Uri.parse("smsto:${android.net.Uri.encode(resolvedNumber)}")
+                    } else {
+                        android.net.Uri.parse("smsto:")
+                    }
+                    val smsIntent = Intent(Intent.ACTION_SENDTO, smsUri).apply {
+                        if (messageBody.isNotEmpty()) {
+                            putExtra("sms_body", messageBody)
+                        }
+                    }
+                    val opened = RestrictedSettingsHelper.safeStartActivity(
+                        context,
+                        smsIntent,
+                        "Messages"
+                    )
+                    speechRepository.speakAndWait(
+                        if (opened) {
+                            if (recipient.isNotEmpty()) "Opening Messages for $recipient." else "Opening Messages composer."
+                        } else {
+                            "No messaging app found on this device."
                         }
                     )
                     opened
@@ -811,6 +824,8 @@ class VoiceAssistantController @Inject constructor(
                     true
                 }
                 "DICTATION" -> {
+                    _accessibilityRecoveryNotice.value =
+                        "Dictation into other apps needs optional Accessibility enabled."
                     speechRepository.speakAndWait("Sir, dictation requires optional Accessibility permission to type into other apps.")
                     false
                 }
@@ -829,6 +844,14 @@ class VoiceAssistantController @Inject constructor(
         }
     }
 
+    private fun resolveContactOrDialableNumber(target: String): String? {
+        if (target.isBlank()) return null
+        val contactMatch = runCatching {
+            com.maxai.jarvis.ContactManager.findContactMatches(context, target).firstOrNull()?.number
+        }.getOrNull()
+        return contactMatch?.takeIf { it.isNotBlank() } ?: extractDialablePhoneNumber(target)
+    }
+
     private fun handleSystemControl(action: AiAction) {
         val target = action.target ?: ""
         val value = action.value ?: ""
@@ -841,4 +864,59 @@ class VoiceAssistantController @Inject constructor(
             "battery" -> speechRepository.speak(systemRepository.getBatteryStatus())
         }
     }
+}
+
+private val ACCESSIBILITY_DRIVEN_MESSAGING_APPS = setOf(
+    "whatsapp",
+    "telegram",
+    "instagram",
+    "snapchat",
+    "signal",
+    "messenger"
+)
+
+private val LOCAL_SYSTEM_TARGETS = setOf("flashlight", "volume", "battery")
+
+internal fun isAccessibilityRequiredForVoiceAction(action: AiAction): Boolean = when (action.type) {
+    "MESSAGING" -> action.platform
+        ?.trim()
+        ?.lowercase()
+        ?.let { it.isNotEmpty() && it in ACCESSIBILITY_DRIVEN_MESSAGING_APPS }
+        ?: false
+    "AUTOMATION",
+    "OPEN_APP",
+    "VISION",
+    "CALENDAR",
+    "SEMANTIC_CLICK",
+    "NAVIGATION",
+    "EXTRACT_DATA",
+    "AUTO_SCROLL",
+    "DICTATION",
+    "ALARM",
+    "TIMER",
+    "STOPWATCH",
+    "NOTE",
+    "TRANSLATION",
+    "CALCULATION",
+    "ROUTINE" -> true
+    "SYSTEM_CONTROL" -> action.target !in LOCAL_SYSTEM_TARGETS
+    else -> false
+}
+
+internal fun extractDialablePhoneNumber(rawTarget: String?): String? {
+    val trimmed = rawTarget?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    val hasLeadingPlus = trimmed.startsWith("+")
+    val digitsOnly = buildString {
+        trimmed.forEachIndexed { idx, ch ->
+            when {
+                ch.isDigit() -> append(ch)
+                ch == ' ' || ch == '-' || ch == '(' || ch == ')' -> Unit
+                ch == '+' && idx == 0 -> Unit
+                else -> return null
+            }
+        }
+    }
+    if (digitsOnly.length < 3) return null
+    return if (hasLeadingPlus) "+$digitsOnly" else digitsOnly
 }

@@ -24,6 +24,7 @@ import com.maxai.jarvis.util.VoiceAssistantController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -119,6 +120,7 @@ data class ChatUiState(
     val voiceStatus: MaxAiStatus = MaxAiStatus.Idle,
     val livePartialTranscript: String? = null,
     val isSystemEdgeGlowShowing: Boolean = false,
+    val accessibilityRecoveryNotice: String? = null,
     val readiness: JarvisReadiness = JarvisReadiness(),
     val starterPrompts: List<StarterPrompt> = DEFAULT_STARTER_PROMPTS,
     val isReadinessBannerDismissed: Boolean = false,
@@ -144,7 +146,8 @@ private data class LiveVoiceState(
     val status: MaxAiStatus,
     val isSystemEdgeGlowShowing: Boolean,
     val isSpeaking: Boolean,
-    val partialTranscript: String?
+    val partialTranscript: String?,
+    val accessibilityRecoveryNotice: String?
 )
 
 val DEFAULT_STARTER_PROMPTS = listOf(
@@ -234,6 +237,10 @@ class ChatViewModel private constructor(
     private var activeStreamJob: Job? = null
     private var activeStreamingKey: String? = null
     @Volatile
+    private var activeStreamSessionId: String? = null
+    @Volatile
+    private var activeStreamTimestamp: Long = 0L
+    @Volatile
     private var activeStreamBuffer: StringBuilder? = null
     private var lastAssignedTimestamp = 0L
 
@@ -295,13 +302,15 @@ class ChatViewModel private constructor(
             .distinctUntilChanged(),
         voiceAssistantController.isSystemEdgeGlowActive ?: flowOf(false),
         voiceAssistantController.isSpeaking ?: flowOf(false),
-        voiceAssistantController.partialRecognitionResult ?: flowOf(null)
-    ) { voiceStatus, systemEdgeGlow, isSpeaking, partial ->
+        voiceAssistantController.partialRecognitionResult ?: flowOf(null),
+        voiceAssistantController.accessibilityRecoveryNotice ?: flowOf(null)
+    ) { voiceStatus, systemEdgeGlow, isSpeaking, partial, a11yRecovery ->
         LiveVoiceState(
             status = voiceStatus,
             isSystemEdgeGlowShowing = systemEdgeGlow,
             isSpeaking = isSpeaking,
-            partialTranscript = partial
+            partialTranscript = partial,
+            accessibilityRecoveryNotice = a11yRecovery
         )
     }
 
@@ -358,6 +367,7 @@ class ChatViewModel private constructor(
             voiceStatus = voiceMeta.status,
             livePartialTranscript = voiceMeta.partialTranscript,
             isSystemEdgeGlowShowing = voiceMeta.isSystemEdgeGlowShowing,
+            accessibilityRecoveryNotice = voiceMeta.accessibilityRecoveryNotice,
             readiness = readiness,
             isReadinessBannerDismissed = bannerDismissed,
             showRestrictedSettingsHelp = showRestricted,
@@ -481,6 +491,10 @@ class ChatViewModel private constructor(
         }
     }
 
+    fun dismissAccessibilityRecoveryNotice() {
+        runCatching { voiceAssistantController.dismissAccessibilityRecoveryNotice() }
+    }
+
     /**
      * Cancels in-flight token streaming cleanly. When [persistPartial] is true (user tapped Stop),
      * any partial tokens generated so far are finalized and persisted sequentially via [dbMutex].
@@ -492,6 +506,8 @@ class ChatViewModel private constructor(
         activeStreamJob?.cancel()
         activeStreamJob = null
         activeStreamingKey = null
+        activeStreamSessionId = null
+        activeStreamTimestamp = 0L
         _isGenerating.value = false
 
         if (streamKey != null) {
@@ -869,6 +885,8 @@ class ChatViewModel private constructor(
     ) {
         val buffer = StringBuilder()
         activeStreamBuffer = buffer
+        activeStreamSessionId = sessionId
+        activeStreamTimestamp = assistantTimestamp
         var activeModel: String? = null
         var completedOrErrored = false
         var lastUiFlushNs = 0L
@@ -1028,6 +1046,8 @@ class ChatViewModel private constructor(
                 if (activeStreamingKey == assistantKey) {
                     activeStreamingKey = null
                     activeStreamBuffer = null
+                    activeStreamSessionId = null
+                    activeStreamTimestamp = 0L
                     activeStreamJob = null
                     _isGenerating.value = false
                 }
@@ -1064,8 +1084,54 @@ class ChatViewModel private constructor(
         }
     }
 
-    override fun onCleared() {
+    internal fun persistInterruptedStreamOnClear(
+        persistScope: kotlinx.coroutines.CoroutineScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+        )
+    ) {
+        val streamKey = activeStreamingKey
+        val sessionId = activeStreamSessionId
+        val timestamp = activeStreamTimestamp
+        val partial = activeStreamBuffer?.toString()?.trim().orEmpty()
+        val wasStreaming = activeStreamJob?.isActive == true
         activeStreamJob?.cancel()
+        activeStreamJob = null
+        activeStreamingKey = null
+        activeStreamSessionId = null
+        activeStreamTimestamp = 0L
+        activeStreamBuffer = null
+        _isGenerating.value = false
+
+        if (wasStreaming && streamKey != null && sessionId != null) {
+            val interruptedItem = if (partial.isNotEmpty()) {
+                ChatMessageItem(
+                    stableKey = streamKey,
+                    role = ChatRole.ASSISTANT,
+                    content = partial,
+                    timestamp = timestamp,
+                    isStreaming = false,
+                    isError = false
+                )
+            } else {
+                ChatMessageItem(
+                    stableKey = streamKey,
+                    role = ChatRole.ERROR,
+                    content = "Response interrupted before completion. Tap Retry to try again.",
+                    timestamp = timestamp,
+                    isStreaming = false,
+                    isError = true
+                )
+            }
+            _pendingMessages.update { it + (streamKey to interruptedItem) }
+            persistScope.launch {
+                persistMessage(sessionId = sessionId, item = interruptedItem)
+                touchSessionQuietly(sessionId, System.currentTimeMillis())
+            }
+        }
+    }
+
+    override fun onCleared() {
+        persistInterruptedStreamOnClear()
         if (initiatedSpeechFromChat) {
             runCatching { voiceAssistantController.stopSpeaking() }
         }

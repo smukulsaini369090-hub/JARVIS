@@ -418,7 +418,14 @@ fun ChatScreen(
                     },
                     onOpenCommandLibrary = { currentOnOpenCommandLibrary() },
                     onOpenGeminiSetup = { currentOnOpenGeminiSetup() },
-                    onDismissReadinessBanner = { viewModel.dismissReadinessBanner() }
+                    onDismissReadinessBanner = { viewModel.dismissReadinessBanner() },
+                    onOpenAccessibilitySettings = {
+                        viewModel.dismissAccessibilityRecoveryNotice()
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
+                    },
+                    onDismissAccessibilityRecovery = { viewModel.dismissAccessibilityRecoveryNotice() }
                 )
             }
         }
@@ -627,7 +634,9 @@ private fun ChatWorkspaceContent(
     onMicClick: () -> Unit,
     onOpenCommandLibrary: () -> Unit,
     onOpenGeminiSetup: () -> Unit,
-    onDismissReadinessBanner: () -> Unit
+    onDismissReadinessBanner: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onDismissAccessibilityRecovery: () -> Unit
 ) {
     val colors = MaxTheme.colors
     val reducedMotion = MaxTheme.reducedMotion
@@ -748,6 +757,13 @@ private fun ChatWorkspaceContent(
                             onDismiss = onDismissReadinessBanner
                         )
                     }
+                }
+                uiState.accessibilityRecoveryNotice?.let { noticeText ->
+                    AccessibilityRecoveryCard(
+                        message = noticeText,
+                        onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                        onDismiss = onDismissAccessibilityRecovery
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -1793,18 +1809,20 @@ private fun JarvisReadinessSheetContent(
         ReadinessRow(
             icon = Icons.Rounded.Layers,
             title = "Overlay permission",
-            statusLabel = if (readiness.hasOverlayPermission) "Ready" else "Required",
+            statusLabel = if (readiness.hasOverlayPermission) "Ready" else "Optional",
             isReady = readiness.hasOverlayPermission,
             actionLabel = if (readiness.hasOverlayPermission) "Review" else "Enable",
-            onAction = onOpenOverlaySettings
+            onAction = onOpenOverlaySettings,
+            isOptional = true
         )
         ReadinessRow(
             icon = Icons.Rounded.AccessibilityNew,
             title = "Accessibility service",
-            statusLabel = if (readiness.isAccessibilityEnabled) "Active" else "Disabled",
+            statusLabel = if (readiness.isAccessibilityEnabled) "Active" else "Optional",
             isReady = readiness.isAccessibilityEnabled,
             actionLabel = if (readiness.isAccessibilityEnabled) "Settings" else "Enable",
-            onAction = onOpenAccessibilitySettings
+            onAction = onOpenAccessibilitySettings,
+            isOptional = true
         )
         ReadinessRow(
             icon = Icons.Rounded.Mic,
@@ -1885,13 +1903,86 @@ private fun JarvisReadinessSheetContent(
 }
 
 @Composable
+private fun AccessibilityRecoveryCard(
+    message: String,
+    onOpenAccessibilitySettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = MaxTheme.colors
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xs),
+        shape = RoundedCornerShape(MaxRadii.card),
+        color = colors.surfaceElevated,
+        border = BorderStroke(1.dp, colors.accentText.copy(alpha = 0.35f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AccessibilityNew,
+                    contentDescription = null,
+                    tint = colors.accentText,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = MaxSpacing.touchTargetMin,
+                        minHeight = MaxSpacing.touchTargetMin
+                    )
+                ) {
+                    Text("Dismiss", color = colors.textSecondary)
+                }
+                Spacer(Modifier.width(MaxSpacing.sm))
+                Button(
+                    onClick = onOpenAccessibilitySettings,
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = MaxSpacing.touchTargetMin,
+                        minHeight = MaxSpacing.touchTargetMin
+                    ),
+                    shape = RoundedCornerShape(MaxRadii.control),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent
+                    )
+                ) {
+                    Text("Enable Accessibility")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReadinessRow(
     icon: ImageVector,
     title: String,
     statusLabel: String,
     isReady: Boolean,
     actionLabel: String,
-    onAction: () -> Unit
+    onAction: () -> Unit,
+    isOptional: Boolean = false
 ) {
     val colors = MaxTheme.colors
     Surface(
@@ -1925,7 +2016,11 @@ private fun ReadinessRow(
                 Text(
                     text = statusLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isReady) colors.success else colors.warningText
+                    color = when {
+                        isReady -> colors.success
+                        isOptional -> colors.textSecondary
+                        else -> colors.warningText
+                    }
                 )
             }
             Text(

@@ -396,8 +396,11 @@ fun SettingsListPane(
         derivedStateOf { scrollBehavior.state.collapsedFraction > 0.02f }
     }
     val topBarContainerColor by animateColorAsState(
-        targetValue = if (scrolled) colors.surface.copy(alpha = 0.94f) else Color.Transparent,
-        animationSpec = MotionSpecs.iosInteractiveSpring(reducedMotion),
+        targetValue = if (scrolled) colors.surface else colors.surface.copy(alpha = 0f),
+        animationSpec = MotionSpecs.standardTween(
+            durationMs = MotionSpecs.FeedbackDurationMs,
+            reducedMotion = reducedMotion
+        ),
         label = "settings_topbar_bg"
     )
 

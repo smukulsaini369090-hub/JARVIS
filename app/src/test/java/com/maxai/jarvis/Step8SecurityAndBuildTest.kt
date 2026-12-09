@@ -113,4 +113,23 @@ class Step8SecurityAndBuildTest {
         assertTrue(text.contains("chat_sessions"))
         assertTrue(text.contains("chat_messages"))
     }
+
+    @Test
+    fun `proguard-rules preserves JNA Peer and ML Kit ComponentRegistrar and Manifest namespaces INTERNAL_COMMAND`() {
+        val proguard = listOf(File("proguard-rules.pro"), File("app/proguard-rules.pro")).firstOrNull { it.exists() }
+        requireNotNull(proguard)
+        val proguardText = proguard.readText()
+        assertTrue(proguardText.contains("-keep class com.sun.jna.**"))
+        assertTrue(proguardText.contains("-keep class com.google.mlkit.**"))
+        assertTrue(proguardText.contains("ComponentRegistrar"))
+
+        val manifest = listOf(
+            File("src/main/AndroidManifest.xml"),
+            File("app/src/main/AndroidManifest.xml")
+        ).firstOrNull { it.exists() }
+        requireNotNull(manifest)
+        val manifestText = manifest.readText()
+        assertTrue(manifestText.contains("\${applicationId}.permission.INTERNAL_COMMAND"))
+        assertFalse(manifestText.contains("com.maxai.jarvis.permission.INTERNAL_COMMAND"))
+    }
 }

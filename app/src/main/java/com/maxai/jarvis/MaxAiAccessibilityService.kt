@@ -202,7 +202,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                 this,
                 notificationReceiver,
                 filter,
-                "com.maxai.jarvis.permission.INTERNAL_COMMAND",
+                ServiceUtils.INTERNAL_COMMAND_PERMISSION,
                 null,
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )

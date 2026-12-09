@@ -602,6 +602,37 @@ class Step3ChatTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun `ChatViewModel persistInterruptedStreamOnClear saves recoverable error when interrupted before first token`() = runTest {
+        val fakeDao = FakeChatDao()
+        val aiRepository = mock(AiRepository::class.java)
+        `when`(aiRepository.streamChatFlow("Interrupted early", emptyList())).thenReturn(
+            flow {
+                emit(ChatStreamEvent.Started("gemini-3.5-flash-lite"))
+                delay(10_000)
+                emit(ChatStreamEvent.Completed("Late reply", "gemini-3.5-flash-lite"))
+            }
+        )
+
+        val vm = createViewModelHarness(fakeDao, aiRepository)
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.sendMessage("Interrupted early")
+        runCurrent()
+
+        vm.persistInterruptedStreamOnClear(this)
+        advanceUntilIdle()
+
+        val saved = fakeDao.snapshot()
+        assertEquals(2, saved.size)
+        assertEquals("user", saved[0].role)
+        assertEquals("error", saved[1].role)
+        assertTrue(saved[1].isError)
+        assertTrue(saved[1].content.contains("Retry"))
+        collectJob.cancel()
+    }
+
     private class FakeChatDao : ChatDao {
         private val items = MutableStateFlow<List<ChatMessageEntity>>(emptyList())
         private val sessions = MutableStateFlow<List<com.maxai.jarvis.data.model.ChatSessionEntity>>(emptyList())

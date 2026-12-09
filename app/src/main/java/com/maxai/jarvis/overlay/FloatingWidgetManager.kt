@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import com.maxai.jarvis.MaxAiAccessibilityService
 import com.maxai.jarvis.ui.theme.MaxSpacing
+import com.maxai.jarvis.util.ServiceUtils
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.util.PreferenceManager
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -237,7 +238,7 @@ class FloatingWidgetManager @Inject constructor(
         val intent = Intent("com.maxai.jarvis.ACTIVATE_LISTENER").apply {
             setPackage(context.packageName)
         }
-        context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
+        context.sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
     }
 }
 

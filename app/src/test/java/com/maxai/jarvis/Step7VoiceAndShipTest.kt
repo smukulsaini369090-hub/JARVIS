@@ -18,6 +18,7 @@ import com.maxai.jarvis.ui.resolveChatEscapeAction
 import com.maxai.jarvis.ui.viewmodel.AssistantStage
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.VoiceAssistantController
+import com.maxai.jarvis.util.WakeWordManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -287,6 +288,27 @@ class Step7VoiceAndShipTest {
         } finally {
             controller.releaseForTest()
         }
+    }
+
+    @Test
+    fun `WakeWordManager catches UnsatisfiedLinkError from JNA or Vosk without crashing`() = runTest {
+        val context = mock(Context::class.java)
+        var capturedError: Throwable? = null
+        val manager = WakeWordManager(
+            context = context,
+            onDetected = {},
+            onStartupError = { capturedError = it },
+            ioDispatcher = testDispatcher,
+            nativeRuntimeProbe = {
+                throw UnsatisfiedLinkError("Can't obtain peer field ID for class com.sun.jna.Pointer")
+            }
+        )
+
+        manager.start()
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(capturedError is UnsatisfiedLinkError)
+        manager.stop()
     }
 
     private fun controllerPlaceholderStatusFlow(): StateFlow<MaxAiStatus> =

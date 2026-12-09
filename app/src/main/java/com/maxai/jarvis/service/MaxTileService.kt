@@ -6,6 +6,7 @@ import android.os.Handler
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.maxai.jarvis.R
+import com.maxai.jarvis.util.ServiceUtils
 import timber.log.Timber
 
 /**
@@ -30,7 +31,7 @@ class MaxTileService : TileService() {
         val intent = Intent("com.maxai.jarvis.ACTIVATE_LISTENER").apply {
             setPackage(packageName)
         }
-        sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
+        sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
         
         // Reset tile state back to inactive shortly after
         Handler(mainLooper).postDelayed({

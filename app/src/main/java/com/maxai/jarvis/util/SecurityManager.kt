@@ -93,6 +93,6 @@ object SecurityManager {
             setPackage(context.packageName)
             putExtra("text", text)
         }
-        context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
+        context.sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
     }
 }

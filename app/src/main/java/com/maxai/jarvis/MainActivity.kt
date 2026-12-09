@@ -585,7 +585,7 @@ fun MainContent(
                             setPackage(context.packageName)
                             addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                         }
-                        context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
+                        context.sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
                     }
                 }) {
                     Text(

@@ -178,13 +178,13 @@ fun AppUpdateDialog(
                         modifier = Modifier.size(44.dp),
                         shape = RoundedCornerShape(MaxRadii.control),
                         color = colors.accentSubtle,
-                        border = BorderStroke(1.dp, colors.accentText.copy(alpha = 0.35f))
+                        border = BorderStroke(1.dp, colors.onAccentSubtle.copy(alpha = 0.35f))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.SystemUpdateAlt,
                                 contentDescription = null,
-                                tint = colors.accentText,
+                                tint = colors.onAccentSubtle,
                                 modifier = Modifier.size(22.dp)
                             )
                         }

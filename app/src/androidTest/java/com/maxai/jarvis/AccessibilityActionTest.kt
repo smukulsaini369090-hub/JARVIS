@@ -35,7 +35,7 @@ class AccessibilityActionTest {
                 putExtra("command", command)
             }
         }
-        context.sendBroadcast(intent, "com.maxai.jarvis.permission.INTERNAL_COMMAND")
+        context.sendBroadcast(intent, "${context.packageName}.permission.INTERNAL_COMMAND")
     }
 
     @Test

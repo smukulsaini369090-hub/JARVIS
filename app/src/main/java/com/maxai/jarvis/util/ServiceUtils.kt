@@ -9,6 +9,9 @@ import android.view.accessibility.AccessibilityManager
 import com.maxai.jarvis.MaxAiAccessibilityService
 
 object ServiceUtils {
+    const val INTERNAL_COMMAND_PERMISSION =
+        "${com.maxai.jarvis.BuildConfig.APPLICATION_ID}.permission.INTERNAL_COMMAND"
+
     fun isAccessibilityServiceEnabled(context: Context): Boolean {
         val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
         val enabledServices = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)

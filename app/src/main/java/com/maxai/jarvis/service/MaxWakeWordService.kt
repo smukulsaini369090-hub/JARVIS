@@ -4,20 +4,35 @@ import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import com.maxai.jarvis.R
+import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.WakeWordManager
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
+import javax.inject.Inject
 
 /**
  * MaxWakeWordService: A persistent Foreground Service that runs the offline wake-word engine.
  * Uses Vosk for no-key, offline detection.
  */
+@AndroidEntryPoint
 class MaxWakeWordService : Service() {
+
+    @Inject lateinit var preferenceManager: PreferenceManager
 
     companion object {
         private val _isRunning = MutableStateFlow(false)
@@ -25,9 +40,12 @@ class MaxWakeWordService : Service() {
     }
 
     private var wakeWordManager: WakeWordManager? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val channelId = "wake_word_service_channel"
     private val notificationId = 1001
     private var isPausedByAssistant = false
+    @Volatile
+    private var startupFailed = false
 
     private val micStateReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
@@ -61,13 +79,23 @@ class MaxWakeWordService : Service() {
         } else 0
         registerReceiver(micStateReceiver, filter, flags)
         
-        wakeWordManager = WakeWordManager(this) {
-            Timber.d("Wake word detected! Triggering Max AI.")
-            broadcastDetection()
-        }
+        wakeWordManager = WakeWordManager(
+            context = this,
+            onDetected = {
+                Timber.d("Wake word detected! Triggering Max AI.")
+                broadcastDetection()
+            },
+            onStartupError = { error ->
+                handleWakeWordStartupFailure(error)
+            }
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (startupFailed) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             "ACTION_STOP_SERVICE" -> {
                 Timber.d("MaxWakeWordService: Stop action requested.")
@@ -91,6 +119,21 @@ class MaxWakeWordService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    private fun handleWakeWordStartupFailure(error: Throwable) {
+        startupFailed = true
+        _isRunning.value = false
+        Timber.e(error, "MaxWakeWordService: Wake-word initialization failed; disabling auto-start cleanly.")
+        serviceScope.launch {
+            withContext(NonCancellable) {
+                runCatching { preferenceManager.setWakeWordEnabled(false) }
+            }
+        }
+        Handler(Looper.getMainLooper()).post {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf()
+        }
     }
 
     private fun startServiceForeground() {
@@ -165,6 +208,7 @@ class MaxWakeWordService : Service() {
         _isRunning.value = false
         runCatching { unregisterReceiver(micStateReceiver) }
         wakeWordManager?.stop()
+        serviceScope.cancel()
         super.onDestroy()
     }
 }

@@ -80,11 +80,22 @@
 }
 -dontwarn okhttp3.**
 
-# 14. MediaPipe, LiteRT & Vosk STT Native Keep
+# 14. MediaPipe, LiteRT, Vosk STT & JNA Native Keep (plus ML Kit ComponentDiscovery)
 -keep class com.google.mediapipe.framework.** { *; }
 -keep class com.google.mediapipe.tasks.** { *; }
 -dontwarn com.google.mediapipe.proto.**
 -keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.Structure { *; }
+-keepclassmembers class * implements com.sun.jna.Callback { *; }
+-keepclassmembers class * implements com.sun.jna.NativeMapped { *; }
+-dontwarn com.sun.jna.**
+-dontwarn java.awt.**
+-keep class com.google.mlkit.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}
 -keep class com.google.ai.edge.litert.** { *; }
 -keep class org.tensorflow.lite.** { *; }
 -keep class com.google.android.libraries.tensorflow.** { *; }

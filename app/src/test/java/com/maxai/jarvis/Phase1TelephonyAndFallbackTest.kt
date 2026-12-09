@@ -2,9 +2,12 @@ package com.maxai.jarvis
 
 import android.content.Context
 import android.content.Intent
+import com.maxai.jarvis.util.AiAction
 import com.maxai.jarvis.util.CallManager
 import com.maxai.jarvis.util.SecurityManager
 import com.maxai.jarvis.util.SmartLaunchManager
+import com.maxai.jarvis.util.extractDialablePhoneNumber
+import com.maxai.jarvis.util.isAccessibilityRequiredForVoiceAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -55,5 +58,18 @@ class Phase1TelephonyAndFallbackTest {
         assertEquals("tel:+911234567890", manager.buildDialUriString(" +911234567890 "))
         assertEquals("tel:", manager.buildDialUriString("   "))
         assertEquals("smsto:%2B911234567890", manager.buildSmsUriString("+911234567890"))
+    }
+
+    @Test
+    fun `extractDialablePhoneNumber and SMS Accessibility gate work safely`() {
+        assertEquals("9876543210", extractDialablePhoneNumber(" 9876543210 "))
+        assertEquals("+919876543210", extractDialablePhoneNumber("+91 98765-43210"))
+        assertEquals(null, extractDialablePhoneNumber("Mom"))
+        assertEquals(null, extractDialablePhoneNumber("12"))
+
+        assertFalse(isAccessibilityRequiredForVoiceAction(AiAction(type = "MESSAGING", platform = "SMS", recipient = "9876543210", message = "Hi")))
+        assertFalse(isAccessibilityRequiredForVoiceAction(AiAction(type = "MESSAGING", platform = null, recipient = "9876543210", message = "Hi")))
+        assertTrue(isAccessibilityRequiredForVoiceAction(AiAction(type = "MESSAGING", platform = "WhatsApp", recipient = "Mom", message = "Hi")))
+        assertTrue(isAccessibilityRequiredForVoiceAction(AiAction(type = "AUTO_SCROLL")))
     }
 }
