@@ -139,7 +139,9 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                 }
                 "com.maxai.jarvis.WAKE_WORD_DETECTED" -> {
                     acquireCpuWakeLock()
-                    voiceAssistantController.processCommand("max ai")
+                    // Fallback: if broadcast originated externally while controller isn't listening yet,
+                    // activateFromWakeWord is idempotent and won't waste an LLM call on "max ai".
+                    voiceAssistantController.activateFromWakeWord()
                 }
                 "com.maxai.jarvis.NEW_CALL" -> {
                     val number = intent.getStringExtra("phoneNumber") ?: "Unknown"
@@ -150,8 +152,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                     startManualTeaching()
                 }
                 "com.maxai.jarvis.ACTIVATE_LISTENER" -> {
-                    Timber.d("MaxAI: ACTIVATE_LISTENER broadcast received from Background Trigger")
-                    voiceAssistantController.handlePillTap() // Or startListening(force=true) based on logic
+                    Timber.d("MaxAI: ACTIVATE_LISTENER handled cleanly via app controller receiver")
                 }
             }
         }
@@ -467,22 +468,22 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
             "ALARM" -> {
                 val time = resolvedAction.time ?: ""
                 val label = resolvedAction.target
-                TimeManager.setAlarm(this, time, label)
-                speak("Sir, I have set an alarm for $time.")
-                true
+                val ok = TimeManager.setAlarm(this, time, label)
+                speak(if (ok) "Sir, I have set an alarm for $time." else "Unable to open Clock to set an alarm.")
+                ok
             }
             "TIMER" -> {
                 val seconds = resolvedAction.value?.toIntOrNull() ?: 60
                 val label = resolvedAction.target
-                TimeManager.setTimer(this, seconds, label)
-                speak("Sir, I've started a timer for ${seconds / 60} minutes.")
-                true
+                val ok = TimeManager.setTimer(this, seconds, label)
+                speak(if (ok) "Sir, I've started a timer for ${seconds / 60} minutes." else "Unable to open Clock to start timer.")
+                ok
             }
             "STOPWATCH" -> {
                 val action = resolvedAction.value ?: "start"
-                TimeManager.controlStopwatch(this, action)
-                speak("Sir, I've opened the stopwatch for you.")
-                true
+                val ok = TimeManager.controlStopwatch(this, action)
+                speak(if (ok) "Sir, I've opened the stopwatch for you." else "Unable to open Clock app.")
+                ok
             }
             "SEARCH" -> {
                 val query = resolvedAction.value ?: ""

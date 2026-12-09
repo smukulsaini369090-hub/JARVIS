@@ -1,6 +1,11 @@
 package com.maxai.jarvis
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.maxai.jarvis.data.repository.AiRepository
@@ -17,7 +22,17 @@ import javax.inject.Inject
 class MaxAiApp : Application() {
 
     @Inject lateinit var aiRepository: AiRepository
+    @Inject lateinit var voiceAssistantController: VoiceAssistantController
     private val appInitScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val externalTriggerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == "com.maxai.jarvis.ACTIVATE_LISTENER") {
+                Timber.d("MaxAiApp: ACTIVATE_LISTENER received")
+                voiceAssistantController.toggleFromExternalTrigger()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -46,7 +61,20 @@ class MaxAiApp : Application() {
         }
         MemoryOptimizer.init(this)
         ThermalMonitor.init(this)
+        registerInternalVoiceTriggerReceiver()
         setupGlobalExceptionHandler()
+    }
+
+    private fun registerInternalVoiceTriggerReceiver() {
+        val filter = IntentFilter("com.maxai.jarvis.ACTIVATE_LISTENER")
+        ContextCompat.registerReceiver(
+            this,
+            externalTriggerReceiver,
+            filter,
+            ServiceUtils.INTERNAL_COMMAND_PERMISSION,
+            null,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     override fun onTrimMemory(level: Int) {

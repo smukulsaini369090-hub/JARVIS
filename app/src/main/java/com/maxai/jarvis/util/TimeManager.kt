@@ -5,75 +5,60 @@ import android.content.Intent
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import timber.log.Timber
-import java.util.*
 
 object TimeManager {
 
-    fun setAlarm(context: Context, time: String, label: String? = null) {
-        try {
-            val parts = time.split(":")
+    fun setAlarm(context: Context, time: String, label: String? = null): Boolean {
+        return try {
+            val parts = time.trim().split(":")
+            if (parts.size < 2) return false
             val hour = parts[0].toInt()
-            val minute = parts[1].toInt()
+            val minute = parts[1].take(2).toInt()
+            if (hour !in 0..23 || minute !in 0..59) return false
 
             val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
                 putExtra(AlarmClock.EXTRA_HOUR, hour)
                 putExtra(AlarmClock.EXTRA_MINUTES, minute)
                 putExtra(AlarmClock.EXTRA_MESSAGE, label ?: "Alarm from MAX AI")
                 putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-            Timber.d("Alarm set for $time with label: $label")
+            val ok = RestrictedSettingsHelper.safeStartActivity(context, intent, "Clock")
+            if (ok) Timber.d("Alarm set for $time with label: $label")
+            ok
         } catch (e: Exception) {
             Timber.e(e, "Failed to set alarm")
+            false
         }
     }
 
-    fun setTimer(context: Context, seconds: Int, label: String? = null) {
-        try {
-            val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
-                putExtra(AlarmClock.EXTRA_LENGTH, seconds)
-                putExtra(AlarmClock.EXTRA_MESSAGE, label ?: "Timer from MAX AI")
-                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            Timber.d("Timer set for $seconds seconds with label: $label")
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to set timer")
+    fun setTimer(context: Context, seconds: Int, label: String? = null): Boolean {
+        val safeSeconds = seconds.coerceAtLeast(1)
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, safeSeconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label ?: "Timer from MAX AI")
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
         }
+        val ok = RestrictedSettingsHelper.safeStartActivity(context, intent, "Clock")
+        if (ok) Timber.d("Timer set for $safeSeconds seconds with label: $label")
+        return ok
     }
 
-    fun controlStopwatch(context: Context, action: String) {
-        try {
-            // Android doesn't have a standard public intent to start/stop stopwatch directly across all OEMs,
-            // but we can at least open the Clock app to the stopwatch tab if supported, or just open Clock.
-            val intent = Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            // Some devices support specific extras or actions for stopwatch, but they are not standard.
-            // For now, we will inform the user and open the Clock app.
-            context.startActivity(intent)
-            Timber.d("Stopwatch control requested: $action. Opened clock app.")
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to open clock for stopwatch")
-        }
+    fun controlStopwatch(context: Context, action: String): Boolean {
+        // Android has no standard public stopwatch start/stop intent across OEMs; open Clock cleanly.
+        val intent = Intent(AlarmClock.ACTION_SHOW_ALARMS)
+        val ok = RestrictedSettingsHelper.safeStartActivity(context, intent, "Clock")
+        if (ok) Timber.d("Stopwatch control requested: $action. Opened clock app.")
+        return ok
     }
 
-    fun createCalendarEvent(context: Context, title: String, time: String) {
-        // Simple implementation using Intent
-        try {
-            val intent = Intent(Intent.ACTION_INSERT).apply {
-                data = CalendarContract.Events.CONTENT_URI
-                putExtra(CalendarContract.Events.TITLE, title)
-                // In a real app, we'd parse the time properly into a Calendar object
-                putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, System.currentTimeMillis() + 3600000) // Default: 1 hour from now
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            Timber.d("Calendar event created: $title")
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to create calendar event")
+    fun createCalendarEvent(context: Context, title: String, time: String): Boolean {
+        val intent = Intent(Intent.ACTION_INSERT).apply {
+            data = CalendarContract.Events.CONTENT_URI
+            putExtra(CalendarContract.Events.TITLE, title.ifBlank { "Event" })
+            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, System.currentTimeMillis() + 3600000L)
         }
+        val ok = RestrictedSettingsHelper.safeStartActivity(context, intent, "Calendar")
+        if (ok) Timber.d("Calendar event created: $title")
+        return ok
     }
 }

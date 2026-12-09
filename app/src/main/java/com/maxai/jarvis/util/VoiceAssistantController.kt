@@ -79,13 +79,16 @@ class VoiceAssistantController @Inject constructor(
     private var autoResumeJob: Job? = null
     private var activeCommandJob: Job? = null
 
-    companion object {
-        private const val MEDIA_COOLDOWN_MS = 6000L // 6 seconds immunity after playing music
-    }
-    
-    // Reference to the Accessibility Service if active
     private var accessibilityServiceReference: com.maxai.jarvis.MaxAiAccessibilityService? = null
     private var isSessionActive = false
+    private var transientTimeoutRetries = 0
+
+    companion object {
+        private const val MEDIA_COOLDOWN_MS = 6000L // 6 seconds immunity after playing music
+        private const val MAX_TRANSIENT_TIMEOUT_RETRIES = 1
+    }
+
+    fun hasAttachedAccessibilityService(): Boolean = accessibilityServiceReference != null
 
     init {
         setupSpeechObservers()
@@ -113,6 +116,7 @@ class VoiceAssistantController @Inject constructor(
         serviceScope.launch {
             speechRepository.recognitionResults.collect { result ->
                 result?.let { command ->
+                    transientTimeoutRetries = 0
                     if (isDictationMode) {
                         accessibilityServiceReference?.handleDictation(command)
                         startListening()
@@ -183,6 +187,31 @@ class VoiceAssistantController @Inject constructor(
                         return@collect
                     }
 
+                    // --- TRANSIENT (NO-ACCESSIBILITY) AUTO-CLEANUP ---
+                    // Never spin forever on an idle or error retry loop when Accessibility is OFF;
+                    // allow at most 1 brief timeout retry and otherwise release mic back to WakeWordService.
+                    if (startedFromInAppUi && accessibilityServiceReference == null) {
+                        retryListeningJob?.cancel()
+                        retryListeningJob = serviceScope.launch {
+                            if (isTimeout && transientTimeoutRetries < MAX_TRANSIENT_TIMEOUT_RETRIES) {
+                                transientTimeoutRetries++
+                                delay(350.milliseconds)
+                                if (isSessionActive && !isProcessingCommand && !speechRepository.isSpeaking.value) {
+                                    startListening(force = true)
+                                }
+                            } else {
+                                if (!isTimeout) delay(900.milliseconds)
+                                if (isSessionActive && !isProcessingCommand &&
+                                    _status.value !is MaxAiStatus.Listening &&
+                                    _status.value !is MaxAiStatus.Dictating
+                                ) {
+                                    stopInAppSession()
+                                }
+                            }
+                        }
+                        return@collect
+                    }
+
                     // Special handling for rate limit (Error 10)
                     val baseDelay = if (error == 10) 3000L else if (isTimeout) 500L else 1000L
                     val delayTime = if (isTimeout) baseDelay else baseDelay * (1 shl (errorCount.coerceAtMost(5)))
@@ -228,8 +257,12 @@ class VoiceAssistantController @Inject constructor(
                     speechRepository.cancelListening()
                 } else if (suppressAutoResumeAfterSpeech) {
                     suppressAutoResumeAfterSpeech = false
+                } else if (startedFromInAppUi && accessibilityServiceReference == null) {
+                    if (isSessionActive && !isProcessingCommand) {
+                        stopInAppSession()
+                    }
                 } else {
-                    // Speech finished during an active voice session -> auto-resume listening smoothly
+                    // Speech finished during an active Accessibility voice session -> auto-resume listening smoothly
                     autoResumeListening(delayBeforeStartMs = 500L)
                 }
             }
@@ -369,7 +402,8 @@ class VoiceAssistantController @Inject constructor(
             if (!isSessionActive) return@launch
             Timber.d("VoiceAssistantController: Starting Session")
             val attachedService = accessibilityServiceReference
-            val canAttachOverlay = attachedService != null || Settings.canDrawOverlays(context)
+            val canAttachOverlay = attachedService != null ||
+                runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
 
             if (canAttachOverlay) {
                 if (overlayManager == null && attachedService != null) {
@@ -444,11 +478,15 @@ class VoiceAssistantController @Inject constructor(
             interruptActiveCommand()
             autoResumeListening(delayBeforeStartMs = 150L)
         } else if (currentStatus is MaxAiStatus.Listening || currentStatus is MaxAiStatus.Dictating) {
-            Timber.d("VoiceAssistantController: Pill tapped while listening -> Deactivating to Idle.")
-            retryListeningJob?.cancel()
-            autoResumeJob?.cancel()
-            speechRepository.cancelListening()
-            _status.value = MaxAiStatus.Idle
+            Timber.d("VoiceAssistantController: Pill tapped while listening -> Deactivating.")
+            if (startedFromInAppUi && accessibilityServiceReference == null) {
+                stopInAppSession()
+            } else {
+                retryListeningJob?.cancel()
+                autoResumeJob?.cancel()
+                speechRepository.cancelListening()
+                _status.value = MaxAiStatus.Idle
+            }
         } else {
             Timber.d("VoiceAssistantController: Pill tapped while idle -> Activating listening.")
             suppressAutoResumeAfterSpeech = false
@@ -464,9 +502,71 @@ class VoiceAssistantController @Inject constructor(
      * Triggers voice listening cleanly from in-app Chat controls without leaving orphaned
      * system overlays behind when the user toggles listening back off.
      */
+    /**
+     * Activates overlay/voice listening cleanly on wake-word detection ("Hey Max") or Assistant
+     * trigger whether or not the optional AccessibilityService is enabled.
+     * When Accessibility is OFF, enters a transient overlay/voice session that auto-releases the
+     * microphone back to [com.maxai.jarvis.service.MaxWakeWordService] on completion or timeout.
+     */
+    fun activateFromWakeWord() {
+        serviceScope.launch {
+            if (!isSessionActive) {
+                startedFromInAppUi = accessibilityServiceReference == null
+                transientTimeoutRetries = 0
+                startSession()
+                return@launch
+            }
+            val current = _status.value
+            if (current is MaxAiStatus.Listening || current is MaxAiStatus.Dictating) {
+                Timber.d("VoiceAssistantController: activateFromWakeWord ignored - already listening.")
+                return@launch
+            }
+            val wasSpeakingOrBusy = speechRepository.isSpeaking.value ||
+                current is MaxAiStatus.Executing ||
+                current is MaxAiStatus.Processing
+            suppressAutoResumeAfterSpeech = false
+            transientTimeoutRetries = 0
+            retryListeningJob?.cancel()
+            autoResumeJob?.cancel()
+            speechRepository.stopSpeaking()
+            speechRepository.cancelListening()
+            interruptActiveCommand()
+            if (wasSpeakingOrBusy) {
+                autoResumeListening(delayBeforeStartMs = 180L)
+            } else {
+                startListening(force = true)
+            }
+        }
+    }
+
+    /**
+     * Shared entry point for Quick Settings tile, Default Digital Assistant session, and
+     * floating trigger clicks regardless of Accessibility connection state.
+     */
+    fun toggleFromExternalTrigger() {
+        serviceScope.launch {
+            if (hasAttachedAccessibilityService()) {
+                handlePillTap()
+            } else if (isSessionActive) {
+                val current = _status.value
+                if (current is MaxAiStatus.Listening ||
+                    current is MaxAiStatus.Dictating ||
+                    current is MaxAiStatus.Processing
+                ) {
+                    stopInAppSession()
+                } else {
+                    activateFromWakeWord()
+                }
+            } else {
+                activateFromWakeWord()
+            }
+        }
+    }
+
     fun toggleVoiceFromUi() {
         if (!isSessionActive) {
             startedFromInAppUi = accessibilityServiceReference == null
+            transientTimeoutRetries = 0
             startSession()
         } else {
             val current = _status.value
@@ -540,7 +640,7 @@ class VoiceAssistantController @Inject constructor(
         val windowType = if (accessibilityServiceReference != null && isEdgeGlowBoundToService) {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         } else {
-            if (!Settings.canDrawOverlays(context)) return
+            if (!runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)) return
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
         manager.show(statusFlow = status, windowType = windowType)
@@ -708,7 +808,22 @@ class VoiceAssistantController @Inject constructor(
                         _status.value = MaxAiStatus.Idle
                     }
                     activeCommandJob = null
-                    autoResumeListening(delayBeforeStartMs = 500L)
+                    if (startedFromInAppUi && accessibilityServiceReference == null) {
+                        var waitTicks = 0
+                        while (speechRepository.isSpeaking.value && waitTicks < 50) {
+                            delay(200.milliseconds)
+                            waitTicks++
+                        }
+                        delay(300.milliseconds)
+                        if (isSessionActive && !isProcessingCommand &&
+                            _status.value !is MaxAiStatus.Listening &&
+                            _status.value !is MaxAiStatus.Dictating
+                        ) {
+                            stopInAppSession()
+                        }
+                    } else {
+                        autoResumeListening(delayBeforeStartMs = 500L)
+                    }
                 }
             }
         }
@@ -737,6 +852,45 @@ class VoiceAssistantController @Inject constructor(
                 "SYSTEM_CONTROL" -> {
                     handleSystemControl(action)
                     true
+                }
+                "OPEN_APP" -> {
+                    val targetName = action.target.orEmpty().trim()
+                    val opened = launchAppWithoutAccessibility(targetName)
+                    speechRepository.speakAndWait(
+                        if (opened) "Opening $targetName." else "Sir, I couldn't find $targetName on this device."
+                    )
+                    opened
+                }
+                "ALARM" -> {
+                    val time = action.time.orEmpty()
+                    val okAlarm = TimeManager.setAlarm(context, time, action.target)
+                    speechRepository.speakAndWait(
+                        if (okAlarm) "Sir, I have set an alarm for $time." else "Unable to set alarm right now."
+                    )
+                    okAlarm
+                }
+                "TIMER" -> {
+                    val seconds = action.value?.toIntOrNull()?.coerceAtLeast(1) ?: 60
+                    val okTimer = TimeManager.setTimer(context, seconds, action.target)
+                    speechRepository.speakAndWait(
+                        if (okTimer) "Sir, I started a timer." else "Unable to open Clock to start a timer."
+                    )
+                    okTimer
+                }
+                "STOPWATCH" -> {
+                    val okSw = TimeManager.controlStopwatch(context, action.value ?: "start")
+                    speechRepository.speakAndWait(
+                        if (okSw) "Opening Clock stopwatch." else "Unable to open Clock app."
+                    )
+                    okSw
+                }
+                "CALENDAR" -> {
+                    val title = (action.title ?: action.target).orEmpty().trim()
+                    val okCal = TimeManager.createCalendarEvent(context, title, action.time.orEmpty())
+                    speechRepository.speakAndWait(
+                        if (okCal) "Opening calendar." else "Unable to open calendar app."
+                    )
+                    okCal
                 }
                 "SEARCH" -> {
                     val query = (action.value ?: action.target).orEmpty().trim()
@@ -807,12 +961,20 @@ class VoiceAssistantController @Inject constructor(
                 }
                 "MEDIA" -> {
                     val query = (action.value ?: "").trim()
+                    val platform = (action.target ?: "YouTube").trim()
                     if (query.isNotEmpty()) {
-                        val mediaIntent = Intent(
-                            Intent.ACTION_VIEW,
-                            android.net.Uri.parse("https://www.youtube.com/results?search_query=${android.net.Uri.encode(query)}")
-                        )
-                        RestrictedSettingsHelper.safeStartActivity(context, mediaIntent, "YouTube")
+                        val smartOk = runCatching {
+                            SmartLaunchManager(context).playMedia(platform, query)
+                        }.getOrDefault(false)
+                        if (smartOk) {
+                            true
+                        } else {
+                            val mediaIntent = Intent(
+                                Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://www.youtube.com/results?search_query=${android.net.Uri.encode(query)}")
+                            )
+                            RestrictedSettingsHelper.safeStartActivity(context, mediaIntent, "YouTube")
+                        }
                     } else {
                         false
                     }
@@ -842,6 +1004,15 @@ class VoiceAssistantController @Inject constructor(
                 com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.FAILED
             }
         }
+    }
+
+    private fun launchAppWithoutAccessibility(targetName: String): Boolean {
+        val intent = resolveAppLaunchIntentWithoutAccessibility(context, targetName) ?: return false
+        return RestrictedSettingsHelper.safeStartActivity(
+            context,
+            intent,
+            targetName.ifBlank { "App" }
+        )
     }
 
     private fun resolveContactOrDialableNumber(target: String): String? {
@@ -884,17 +1055,12 @@ internal fun isAccessibilityRequiredForVoiceAction(action: AiAction): Boolean = 
         ?.let { it.isNotEmpty() && it in ACCESSIBILITY_DRIVEN_MESSAGING_APPS }
         ?: false
     "AUTOMATION",
-    "OPEN_APP",
     "VISION",
-    "CALENDAR",
     "SEMANTIC_CLICK",
     "NAVIGATION",
     "EXTRACT_DATA",
     "AUTO_SCROLL",
     "DICTATION",
-    "ALARM",
-    "TIMER",
-    "STOPWATCH",
     "NOTE",
     "TRANSLATION",
     "CALCULATION",
@@ -902,6 +1068,65 @@ internal fun isAccessibilityRequiredForVoiceAction(action: AiAction): Boolean = 
     "SYSTEM_CONTROL" -> action.target !in LOCAL_SYSTEM_TARGETS
     else -> false
 }
+
+internal sealed interface DirectLaunchSpec {
+    data class SystemAction(val action: String) : DirectLaunchSpec
+    data class AppTarget(val knownPackage: String?, val query: String) : DirectLaunchSpec
+}
+
+internal fun resolveDirectLaunchSpec(rawTarget: String): DirectLaunchSpec? {
+    val clean = rawTarget.trim()
+    if (clean.isEmpty()) return null
+    val lower = clean.lowercase()
+
+    return when {
+        lower.contains("accessibility") -> DirectLaunchSpec.SystemAction(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        lower == "settings" || lower == "system settings" || lower == "device settings" ->
+            DirectLaunchSpec.SystemAction(Settings.ACTION_SETTINGS)
+        lower == "clock" || lower == "alarms" || lower == "alarm" ->
+            DirectLaunchSpec.SystemAction(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
+        lower == "phone" || lower == "dialer" ->
+            DirectLaunchSpec.SystemAction(Intent.ACTION_DIAL)
+        else -> DirectLaunchSpec.AppTarget(knownPackage = KNOWN_APP_PACKAGES[lower], query = clean)
+    }
+}
+
+internal fun resolveAppLaunchIntentWithoutAccessibility(context: Context, rawTarget: String): Intent? {
+    return when (val spec = resolveDirectLaunchSpec(rawTarget)) {
+        null -> null
+        is DirectLaunchSpec.SystemAction -> Intent(spec.action)
+        is DirectLaunchSpec.AppTarget -> {
+            val pm = runCatching { context.packageManager }.getOrNull() ?: return null
+            if (spec.knownPackage != null) {
+                pm.getLaunchIntentForPackage(spec.knownPackage)?.let { return it }
+            }
+            pm.getLaunchIntentForPackage(spec.query)?.let { return it }
+
+            val lower = spec.query.lowercase()
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolvedPkg = runCatching { pm.queryIntentActivities(launcherIntent, 0) }
+                .getOrDefault(emptyList())
+                .firstOrNull { info ->
+                    runCatching { info.loadLabel(pm).toString().lowercase().contains(lower) }.getOrDefault(false)
+                }
+                ?.activityInfo
+                ?.packageName
+            resolvedPkg?.let { pm.getLaunchIntentForPackage(it) }
+        }
+    }
+}
+
+private val KNOWN_APP_PACKAGES = mapOf(
+    "youtube" to "com.google.android.youtube",
+    "spotify" to "com.spotify.music",
+    "whatsapp" to "com.whatsapp",
+    "telegram" to "org.telegram.messenger",
+    "instagram" to "com.instagram.android",
+    "chrome" to "com.android.chrome",
+    "gmail" to "com.google.android.gm",
+    "maps" to "com.google.android.apps.maps",
+    "google maps" to "com.google.android.apps.maps"
+)
 
 internal fun extractDialablePhoneNumber(rawTarget: String?): String? {
     val trimmed = rawTarget?.trim().orEmpty()

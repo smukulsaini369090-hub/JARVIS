@@ -16,6 +16,7 @@ import com.maxai.jarvis.overlay.shouldShowOverlayTranscript
 import com.maxai.jarvis.ui.ChatEscapeAction
 import com.maxai.jarvis.ui.resolveChatEscapeAction
 import com.maxai.jarvis.ui.viewmodel.AssistantStage
+import com.maxai.jarvis.util.AiAction
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.VoiceAssistantController
 import com.maxai.jarvis.util.WakeWordManager
@@ -38,6 +39,8 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 
@@ -309,6 +312,180 @@ class Step7VoiceAndShipTest {
 
         assertTrue(capturedError is UnsatisfiedLinkError)
         manager.stop()
+    }
+
+    @Test
+    fun `activateFromWakeWord works without Accessibility and cleans up transient session after timeout`() = runTest {
+        val context = mock(Context::class.java)
+        val speechRepo = mock(SpeechRepository::class.java)
+        val aiRepo = mock(AiRepository::class.java)
+        val systemRepo = mock(SystemRepository::class.java)
+        val accessibilityRepo = mock(AccessibilityRepository::class.java)
+        val prefs = mock(PreferenceManager::class.java)
+
+        val recognitionResultsFlow = MutableStateFlow<String?>(null)
+        val partialResultsFlow = MutableStateFlow<String?>(null)
+        val isMicActiveFlow = MutableStateFlow(false)
+        val recognitionErrorFlow = MutableStateFlow<Int?>(null)
+        val rmsFlow = MutableStateFlow(0f)
+        val isSpeakingFlow = MutableStateFlow(false)
+
+        `when`(speechRepo.recognitionResults).thenReturn(recognitionResultsFlow)
+        `when`(speechRepo.partialResults).thenReturn(partialResultsFlow)
+        `when`(speechRepo.isMicActive).thenReturn(isMicActiveFlow)
+        `when`(speechRepo.recognitionError).thenReturn(recognitionErrorFlow)
+        `when`(speechRepo.rms).thenReturn(rmsFlow)
+        `when`(speechRepo.isSpeaking).thenReturn(isSpeakingFlow)
+
+        `when`(systemRepo.isMusicActive()).thenReturn(false)
+        `when`(systemRepo.isMediaAppForeground()).thenReturn(false)
+        `when`(systemRepo.hasMicrophonePermission()).thenReturn(true)
+        `when`(prefs.isJarvisVoiceEnabled).thenReturn(flowOf(true))
+
+        val mockOverlay = mock(MaxAiOverlayManager::class.java)
+        val mockEdgeGlow = mock(EdgeGlowOverlayManager::class.java)
+        val controller = VoiceAssistantController(
+            context = context,
+            speechRepository = speechRepo,
+            aiRepository = aiRepo,
+            systemRepository = systemRepo,
+            accessibilityRepository = accessibilityRepo,
+            preferenceManager = prefs
+        )
+
+        try {
+            controller.setOverlaysForTest(mockOverlay, mockEdgeGlow, overlayBoundToService = false, edgeGlowBoundToService = false)
+            assertFalse(controller.hasAttachedAccessibilityService())
+
+            // 1. Trigger Hey Max with Accessibility OFF -> starts listening directly without LLM parseCommand
+            controller.activateFromWakeWord()
+            runCurrent()
+
+            verify(speechRepo, times(1)).startListening()
+            verify(aiRepo, never()).parseCommand(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString()
+            )
+
+            // 2. Repeating wake trigger while already listening does not drop active listening
+            isMicActiveFlow.value = true
+            runCurrent()
+            controller.activateFromWakeWord()
+            runCurrent()
+            verify(speechRepo, times(1)).startListening()
+
+            // 3. Single timeout retry then clean teardown back to WakeWord (calls cancelListening + hides overlay)
+            isMicActiveFlow.value = false
+            recognitionErrorFlow.value = android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            testScheduler.advanceTimeBy(400L)
+            testScheduler.runCurrent()
+            verify(speechRepo, times(2)).startListening()
+
+            recognitionErrorFlow.value = null
+            recognitionErrorFlow.value = android.speech.SpeechRecognizer.ERROR_NO_MATCH
+            testScheduler.advanceTimeBy(1_000L)
+            testScheduler.runCurrent()
+
+            verify(speechRepo).cancelListening()
+            verify(mockOverlay).hide()
+            verify(mockEdgeGlow, org.mockito.Mockito.atLeastOnce()).hide()
+            assertEquals(MaxAiStatus.Idle, controller.status.value)
+
+            // 4. Subsequent wake trigger re-activates cleanly after transient stop
+            controller.toggleFromExternalTrigger()
+            runCurrent()
+            verify(speechRepo, times(3)).startListening()
+        } finally {
+            controller.releaseForTest()
+        }
+    }
+
+    @Test
+    fun `transient wake session executes non-Accessibility CHAT and surfaces Accessibility recovery notice cleanly`() = runTest {
+        val context = mock(Context::class.java)
+        val speechRepo = mock(SpeechRepository::class.java)
+        val aiRepo = mock(AiRepository::class.java)
+        val systemRepo = mock(SystemRepository::class.java)
+        val accessibilityRepo = mock(AccessibilityRepository::class.java)
+        val prefs = mock(PreferenceManager::class.java)
+
+        val recognitionResultsFlow = MutableStateFlow<String?>(null)
+        val partialResultsFlow = MutableStateFlow<String?>(null)
+        val isMicActiveFlow = MutableStateFlow(false)
+        val recognitionErrorFlow = MutableStateFlow<Int?>(null)
+        val rmsFlow = MutableStateFlow(0f)
+        val isSpeakingFlow = MutableStateFlow(false)
+
+        `when`(speechRepo.recognitionResults).thenReturn(recognitionResultsFlow)
+        `when`(speechRepo.partialResults).thenReturn(partialResultsFlow)
+        `when`(speechRepo.isMicActive).thenReturn(isMicActiveFlow)
+        `when`(speechRepo.recognitionError).thenReturn(recognitionErrorFlow)
+        `when`(speechRepo.rms).thenReturn(rmsFlow)
+        `when`(speechRepo.isSpeaking).thenReturn(isSpeakingFlow)
+
+        `when`(systemRepo.isMusicActive()).thenReturn(false)
+        `when`(systemRepo.isMediaAppForeground()).thenReturn(false)
+        `when`(systemRepo.hasMicrophonePermission()).thenReturn(true)
+        `when`(prefs.isJarvisVoiceEnabled).thenReturn(flowOf(true))
+
+        `when`(
+            aiRepo.parseCommand(
+                org.mockito.ArgumentMatchers.eq("What is Kotlin?") ?: "What is Kotlin?",
+                org.mockito.ArgumentMatchers.any() ?: "",
+                org.mockito.ArgumentMatchers.any() ?: ""
+            )
+        ).thenReturn(AiAction(type = "CHAT", response = "Kotlin is modern and safe."))
+
+        `when`(
+            aiRepo.parseCommand(
+                org.mockito.ArgumentMatchers.eq("scroll down") ?: "scroll down",
+                org.mockito.ArgumentMatchers.any() ?: "",
+                org.mockito.ArgumentMatchers.any() ?: ""
+            )
+        ).thenReturn(AiAction(type = "AUTO_SCROLL", value = "start"))
+
+        val mockOverlay = mock(MaxAiOverlayManager::class.java)
+        val mockEdgeGlow = mock(EdgeGlowOverlayManager::class.java)
+        val controller = VoiceAssistantController(
+            context = context,
+            speechRepository = speechRepo,
+            aiRepository = aiRepo,
+            systemRepository = systemRepo,
+            accessibilityRepository = accessibilityRepo,
+            preferenceManager = prefs
+        )
+
+        try {
+            controller.setOverlaysForTest(mockOverlay, mockEdgeGlow, overlayBoundToService = false, edgeGlowBoundToService = false)
+
+            // 1. Happy-path CHAT command via Hey Max without Accessibility -> speaks & releases session
+            controller.activateFromWakeWord()
+            runCurrent()
+            recognitionResultsFlow.value = "What is Kotlin?"
+            runCurrent()
+            testScheduler.advanceTimeBy(400L)
+            testScheduler.runCurrent()
+
+            verify(speechRepo).speakAndWait("Kotlin is modern and safe.")
+            verify(mockOverlay, times(1)).hide()
+            assertEquals(MaxAiStatus.Idle, controller.status.value)
+
+            // 2. UI-only AUTO_SCROLL command without Accessibility -> sets recovery notice, speaks guidance & releases session
+            recognitionResultsFlow.value = null
+            controller.activateFromWakeWord()
+            runCurrent()
+            recognitionResultsFlow.value = "scroll down"
+            runCurrent()
+            testScheduler.advanceTimeBy(400L)
+            testScheduler.runCurrent()
+
+            assertTrue(!controller.accessibilityRecoveryNotice.value.isNullOrBlank())
+            verify(mockOverlay, times(2)).hide()
+            assertEquals(MaxAiStatus.Idle, controller.status.value)
+        } finally {
+            controller.releaseForTest()
+        }
     }
 
     private fun controllerPlaceholderStatusFlow(): StateFlow<MaxAiStatus> =

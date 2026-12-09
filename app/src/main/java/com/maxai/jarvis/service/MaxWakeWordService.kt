@@ -10,6 +10,8 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 import com.maxai.jarvis.R
 import com.maxai.jarvis.util.PreferenceManager
+import com.maxai.jarvis.util.ServiceUtils
+import com.maxai.jarvis.util.VoiceAssistantController
 import com.maxai.jarvis.util.WakeWordManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +35,7 @@ import javax.inject.Inject
 class MaxWakeWordService : Service() {
 
     @Inject lateinit var preferenceManager: PreferenceManager
+    @Inject lateinit var voiceAssistantController: VoiceAssistantController
 
     companion object {
         private val _isRunning = MutableStateFlow(false)
@@ -183,9 +186,13 @@ class MaxWakeWordService : Service() {
     }
 
     private fun broadcastDetection() {
-        val intent = Intent("com.maxai.jarvis.WAKE_WORD_DETECTED")
-        intent.setPackage(packageName)
-        sendBroadcast(intent)
+        val intent = Intent("com.maxai.jarvis.WAKE_WORD_DETECTED").apply {
+            setPackage(packageName)
+        }
+        sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
+        Handler(Looper.getMainLooper()).post {
+            voiceAssistantController.activateFromWakeWord()
+        }
     }
 
     private fun createNotificationChannel() {

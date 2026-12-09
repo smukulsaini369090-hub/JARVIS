@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
+import com.maxai.jarvis.util.ServiceUtils
 import timber.log.Timber
 
 /**
@@ -20,11 +21,11 @@ class MaxVoiceInteractionSession(context: Context) : VoiceInteractionSession(con
         super.onShow(args, showFlags)
         Timber.d("VoiceInteractionSession showing. Triggering overlay.")
         
-        // Broadcast to start the assistant pill
-        val intent = Intent("com.maxai.jarvis.EXECUTE_COMMAND")
-        intent.putExtra("command", "max ai")
-        intent.setPackage(context.packageName)
-        context.sendBroadcast(intent)
+        // Trigger voice overlay/listening whether Accessibility is enabled or in fallback overlay mode
+        val intent = Intent("com.maxai.jarvis.ACTIVATE_LISTENER").apply {
+            setPackage(context.packageName)
+        }
+        context.sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
         
         // Hide the system's own session window if we are using our custom overlay
         finish()
