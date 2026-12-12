@@ -79,8 +79,9 @@ class WakeWordManager @JvmOverloads constructor(
                 // Verify JNI / JNA initialization inside a catchable block before StorageService
                 // spawns its internal executor (where LinkageError would crash the process).
                 nativeRuntimeProbe()
+            } catch (e: VirtualMachineError) {
+                throw e
             } catch (t: Throwable) {
-                if (t is VirtualMachineError) throw t
                 failStartup(t, "WakeWordManager: Native runtime verification failed")
                 return@launch
             }
@@ -112,8 +113,9 @@ class WakeWordManager @JvmOverloads constructor(
                         failStartup(exception, "Failed to unpack Vosk model")
                     }
                 )
+            } catch (e: VirtualMachineError) {
+                throw e
             } catch (t: Throwable) {
-                if (t is VirtualMachineError) throw t
                 failStartup(t, "WakeWordManager: Failed to launch model unpacker")
             }
         }
@@ -143,8 +145,9 @@ class WakeWordManager @JvmOverloads constructor(
             speechService = nextService
             nextService.startListening(this)
             Timber.i("WakeWordManager: Vosk recognition engine started with tuned grammar.")
+        } catch (e: VirtualMachineError) {
+            throw e
         } catch (t: Throwable) {
-            if (t is VirtualMachineError) throw t
             Timber.e(t, "WakeWordManager: Error starting Vosk recognition")
             stopRecognitionLocked()
             isRunning.set(false)

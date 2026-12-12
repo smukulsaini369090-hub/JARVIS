@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.google.devtools.ksp)
     alias(libs.plugins.jetbrains.kotlin.plugin.serialization)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.detekt)
 }
 
 android {
@@ -114,10 +115,17 @@ android {
             excludes += listOf("**/mips/**", "**/mips64/**", "**/armeabi/**", "**/x86/**")
         }
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-            excludes += "META-INF/LICENSE.md"
-            excludes += "META-INF/LICENSE-notice.md"
-            excludes += "META-INF/gradle/incremental.annotation.processors"
+            excludes += listOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/LICENSE.md",
+                "META-INF/LICENSE-notice.md",
+                "META-INF/NOTICE.md",
+                "META-INF/NOTICE.txt",
+                "META-INF/DEPENDENCIES",
+                "META-INF/gradle/incremental.annotation.processors",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json"
+            )
         }
     }
 }
@@ -165,13 +173,8 @@ dependencies {
     implementation(libs.mlkit.translate)
     implementation(libs.mlkit.text.recognition)
     implementation(libs.vosk.android)
-    implementation(libs.mediapipe.tasks.vision)
-    implementation(libs.mediapipe.tasks.text)
     implementation(libs.mediapipe.tasks.genai)
     implementation(libs.play.services.base)
-    implementation(libs.litert)
-    implementation(libs.litert.support)
-    implementation(libs.litert.gpu)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.security.crypto)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
@@ -237,4 +240,16 @@ tasks.matching { it.name == "kspDirectReleaseKotlin" }.configureEach {
 }
 tasks.matching { it.name == "kspPlayReleaseKotlin" }.configureEach {
     tasks.findByName("kspPlayDebugKotlin")?.let { mustRunAfter(it) }
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    allRules = false
+    config.setFrom(files("$rootDir/config/detekt/detekt.yml"))
+    parallel = true
+    ignoreFailures = false
+}
+
+tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
+    jvmTarget = "11"
 }

@@ -453,18 +453,14 @@ fun SettingsListPane(
             val userImageUri by settingsViewModel.preferenceManager.userImageUri.collectAsStateWithLifecycle(initialValue = null)
 
             val displayGreeting = remember(userNameState, userEmail) {
-                val resolvedName = if (!userNameState.isNullOrBlank()) {
-                    userNameState
-                } else if (!userEmail.isNullOrBlank()) {
-                    userEmail!!.substringBefore("@")
-                        .split(".", "_", "-")
-                        .filter { it.isNotBlank() }
-                        .joinToString(" ") { part ->
-                            part.replaceFirstChar { if (it.isLowerCase()) it.uppercase() else it.toString() }
-                        }
-                } else {
-                    null
-                }
+                val cleanUserName = userNameState?.takeIf { it.isNotBlank() }
+                val cleanEmail = userEmail?.takeIf { it.isNotBlank() }
+                val resolvedName = cleanUserName ?: cleanEmail?.substringBefore("@")
+                    ?.split(".", "_", "-")
+                    ?.filter { it.isNotBlank() }
+                    ?.joinToString(" ") { part ->
+                        part.replaceFirstChar { if (it.isLowerCase()) it.uppercase() else it.toString() }
+                    }
                 if (!resolvedName.isNullOrBlank()) "Welcome back, $resolvedName" else "Assistant workspace"
             }
 

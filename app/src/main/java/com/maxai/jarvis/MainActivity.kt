@@ -210,10 +210,11 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
+            val currentLaunchState = launchState
             val appState = when {
-                launchState == null -> "Loading"
-                !launchState!!.first -> "Disclosure"
-                !launchState!!.second -> "Auth"
+                currentLaunchState == null -> "Loading"
+                !currentLaunchState.first -> "Disclosure"
+                !currentLaunchState.second -> "Auth"
                 else -> "Main"
             }
 

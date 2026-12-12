@@ -18,20 +18,44 @@
 -keep public class * extends android.app.backup.BackupAgentHelper
 -keep public class * extends android.preference.Preference
 
-# 4. Accessibility Service Stability (CRITICAL)
+# 4. Accessibility & System Service Stability (CRITICAL across OEMs & R8)
 -keep public class * extends android.accessibilityservice.AccessibilityService {
     public <methods>;
     protected <methods>;
+}
+-keep public class * extends android.service.notification.NotificationListenerService { *; }
+-keep public class * extends android.service.voice.VoiceInteractionService { *; }
+-keep public class * extends android.service.voice.VoiceInteractionSessionService { *; }
+-keep public class * extends android.speech.RecognitionService { *; }
+-keep public class * extends android.service.quicksettings.TileService { *; }
+-keep class * extends androidx.work.CoroutineWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+    *;
+}
+-keep class * extends androidx.work.Worker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+    *;
+}
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
 }
 
 # 5. Native/JNI Security Vault (CRITICAL)
 -keep class com.maxai.jarvis.core.security.SecurityVault { *; }
 
-# 6. Data Integrity (Keep models for serialization/Room)
+# 6. Data Integrity (Keep models/DTOs for serialization/Room/Gemini REST)
 -keep class com.maxai.jarvis.data.model.** { *; }
+-keep class com.maxai.jarvis.data.remote.** { *; }
 -keep class com.maxai.jarvis.util.AiAction { *; }
 -keep class com.maxai.jarvis.util.ConversationTurn { *; }
+-keep class com.maxai.jarvis.util.ContextManager$SessionTurn { *; }
+-keep class com.maxai.jarvis.util.ContextManager$ScreenContextState { *; }
+-keep class com.maxai.jarvis.util.CompatibilityManager$FeatureStatus { *; }
+-keep class com.maxai.jarvis.util.SystemPromptRegistry$EvalMetrics { *; }
+-keep class com.maxai.jarvis.util.VisionEngine$UIElement { *; }
 -keepclassmembers class com.maxai.jarvis.data.model.** { *; }
+-keepclassmembers class com.maxai.jarvis.data.remote.** { *; }
 
 # 7. Jetpack Security / Crypto
 -keep class com.google.crypto.tink.** { *; }
@@ -80,10 +104,11 @@
 }
 -dontwarn okhttp3.**
 
-# 14. MediaPipe, LiteRT, Vosk STT & JNA Native Keep (plus ML Kit ComponentDiscovery)
+# 14. MediaPipe GenAI, Vosk STT & JNA Native Keep (plus ML Kit ComponentDiscovery)
 -keep class com.google.mediapipe.framework.** { *; }
--keep class com.google.mediapipe.tasks.** { *; }
--dontwarn com.google.mediapipe.proto.**
+-keep class com.google.mediapipe.tasks.genai.** { *; }
+-keep class com.google.mediapipe.tasks.core.** { *; }
+-dontwarn com.google.mediapipe.**
 -keep class org.vosk.** { *; }
 -keep class com.sun.jna.** { *; }
 -keepclassmembers class com.sun.jna.** { *; }

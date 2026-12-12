@@ -1,0 +1,8 @@
+# JARVIS Project Context Rules (`com.maxai.assistant` / `com.maxai.jarvis`)
+
+- **Build Toolchain:** AGP `9.3.1`, Gradle `9.5.0`, Kotlin `2.4.10`, Compose BOM `2026.06.01`, KSP `2.3.10`, Hilt `2.60.1`, Room `2.8.4` + SQLCipher `4.21.0`, `compileSdk = 37`, `targetSdk = 37`, `minSdk = 29`. Use Android Studio JBR (`java.exe`).
+- **Workspace Quirks:** `android.uniquePackageNames=false` in `gradle.properties` is required for LiteRT/TFLite namespace coexistence in AGP 9; keep `app/proguard-rules.pro` rules for `SecurityVault`, `MaxAiAccessibilityService`, SQLCipher `net.zetetic.**`, Vosk/JNA, MediaPipe, LiteRT, ML Kit, Room, Navigation 3, and Kotlinx Serialization/Gson.
+- **Native / NDK 16 KB:** `app/src/main/cpp/CMakeLists.txt` (`jarvis_security`) requires `-Wl,-z,max-page-size=16384` and `packaging.jniLibs.useLegacyPackaging = false` with ABI splits (`arm64-v8a`, `armeabi-v7a`, `x86_64`) for API 35+ 16 KB page alignment verified in CI (`zipalign -c -P 16 4`).
+- **Flavors & Security:** Dual product flavors (`direct` with `CAN_SELF_UPDATE=true`, `play` with `CAN_SELF_UPDATE=false`). Keep `RELEASE_KEYSTORE_*`, `local.properties`, `*.jks`, `*.keystore`, and `google-services.json` strictly out of VCS; never leak API keys in release `BuildConfig`.
+- **Legacy Note Preserved (`.agent/plan.md`):** Text-editing commands in `MaxAiAccessibilityService` (`Clear Text`, `Backspace` via `ACTION_SET_TEXT`, `Select All` via `ACTION_SET_SELECTION`) and gesture fallbacks (`Open Notifications`, `Open Recents`) must preserve overlay feedback and node stability.
+- **UI Shader Rule:** Never run JVM layoutlib pixel/screenshot assertions on AGSL `RuntimeShader` (`AuroraEdgeShader.kt`) — isolate shader visuals cleanly from JVM state tests.

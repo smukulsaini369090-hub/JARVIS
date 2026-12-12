@@ -409,14 +409,14 @@ fun AppUpdateDialog(
                     ApkDownloadState.Idle -> Unit
                 }
 
-                if (saveNotice != null) {
+                saveNotice?.let { noticeText ->
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(MaxRadii.control),
                         color = colors.accentSubtle
                     ) {
                         Text(
-                            text = saveNotice!!,
+                            text = noticeText,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onAccentSubtle,
                             modifier = Modifier.padding(MaxSpacing.md)
@@ -424,14 +424,14 @@ fun AppUpdateDialog(
                     }
                 }
 
-                if (installError != null) {
+                installError?.let { errorText ->
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(MaxRadii.control),
                         color = colors.dangerContainer
                     ) {
                         Text(
-                            text = installError!!,
+                            text = errorText,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onDangerContainer,
                             modifier = Modifier.padding(MaxSpacing.md)

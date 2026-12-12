@@ -20,9 +20,19 @@ app/build/
 **/.cxx/
 *.keystore
 *.jks
+*.pem
+*.p12
+*.apk
+*.aab
+google-services.json
 *.env
 .env
 .env.*
+.agent/
+.agents/HANDOFF.md
+.agents/_legacy_archive/
+cache/
+scratch_*
 
 # Next.js web portal (Vercel rootDirectory: web)
 web/node_modules/

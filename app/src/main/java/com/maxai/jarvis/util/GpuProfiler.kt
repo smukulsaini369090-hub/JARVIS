@@ -87,12 +87,9 @@ object GpuProfiler {
             )
             val configs = arrayOfNulls<EGLConfig>(1)
             val numConfigs = IntArray(1)
-            check(
-                EGL14.eglChooseConfig(display, configAttribs, 0, configs, 0, 1, numConfigs, 0) &&
-                    numConfigs[0] > 0 && configs[0] != null
-            ) { "No valid EGLConfig found" }
-
-            val config = configs[0]!!
+            val chooseOk = EGL14.eglChooseConfig(display, configAttribs, 0, configs, 0, 1, numConfigs, 0)
+            val chosenConfig = if (chooseOk && numConfigs[0] > 0) configs[0] else null
+            val config = checkNotNull(chosenConfig) { "No valid EGLConfig found" }
             val contextAttribs = intArrayOf(
                 EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
                 EGL14.EGL_NONE

@@ -21,6 +21,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import timber.log.Timber
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -119,7 +120,7 @@ object ModelDownloader {
                     }
                 }
 
-                if (totalSize <= 0) throw Exception("Could not determine size")
+                if (totalSize <= 0) throw IOException("Could not determine remote model size")
 
                 val destinationFile = getModelFile(context, type)
                 val metaFile = getMetaFile(context, type)

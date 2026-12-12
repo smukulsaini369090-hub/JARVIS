@@ -2,6 +2,7 @@
 timber = "5.0.1"
 hilt = "2.60.1"
 agp = "9.3.1"
+detekt = "2.0.0-alpha.7"
 coreKtx = "1.19.0"
 junit = "4.13.2"
 junitVersion = "1.3.0"
@@ -55,9 +56,7 @@ mediapipeTasksGenai = "0.10.35"
 mlkitTextRecognition = "16.0.1"
 vosk = "0.3.75"
 securityCrypto = "1.1.0-alpha06"
-mediapipeTasksVision = "1.0.0"
 playServicesBase = "18.10.0"
-litert = "1.4.2"
 biometric = "1.2.0-alpha05"
 googleDatatransport = "4.1.1"
 googleDatatransportApi = "4.1.1"
@@ -125,14 +124,9 @@ mlkit-language-id = { group = "com.google.mlkit", name = "language-id", version.
 mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 vosk-android = { group = "com.alphacephei", name = "vosk-android", version.ref = "vosk" }
-mediapipe-tasks-vision = { group = "com.google.mediapipe", name = "tasks-vision", version.ref = "mediapipeTasksVision" }
-mediapipe-tasks-text = { group = "com.google.mediapipe", name = "tasks-text", version.ref = "mediapipeTasksText" }
 mediapipe-tasks-genai = { group = "com.google.mediapipe", name = "tasks-genai", version.ref = "mediapipeTasksGenai" }
 play-services-base = { group = "com.google.android.gms", name = "play-services-base", version.ref = "playServicesBase" }
 gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
-litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
-litert-support = { group = "com.google.ai.edge.litert", name = "litert-support", version.ref = "litert" }
-litert-gpu = { group = "com.google.ai.edge.litert", name = "litert-gpu", version.ref = "litert" }
 androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
 androidx-biometric = { group = "androidx.biometric", name = "biometric-ktx", version.ref = "biometric" }
 gdt-runtime = { group = "com.google.android.datatransport", name = "transport-runtime", version.ref = "googleDatatransport" }
@@ -148,4 +142,6 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 google-devtools-ksp = { id = "com.google.devtools.ksp", version.ref = "googleDevtoolsKsp" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 jetbrains-kotlin-plugin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "jetbrainsKotlinPluginSerialization" }
+detekt = { id = "dev.detekt", version.ref = "detekt" }
+
 

@@ -15,11 +15,16 @@ class MediaTimerManager @Inject constructor(
 ) {
     private val workManager = WorkManager.getInstance(context)
 
+    @Volatile
+    private var expectedEndEpochMs: Long = 0L
+
     fun startSleepTimer(minutes: Int) {
         Timber.d("Sleep timer scheduled for $minutes minutes via WorkManager")
-        
+        val clampedMinutes = minutes.coerceAtLeast(1)
+        expectedEndEpochMs = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(clampedMinutes.toLong())
+
         val inputData = Data.Builder()
-            .putInt("minutes", minutes)
+            .putInt("minutes", clampedMinutes)
             .build()
 
         val workRequest = OneTimeWorkRequestBuilder<SleepTimerWorker>()
@@ -32,17 +37,25 @@ class MediaTimerManager @Inject constructor(
             ExistingWorkPolicy.REPLACE,
             workRequest
         )
-        
-        // Note: onTimerFinished callback is now handled via broadcast to the service
     }
 
     fun cancelTimer() {
+        expectedEndEpochMs = 0L
         workManager.cancelUniqueWork("sleep_timer_work")
         Timber.d("Sleep timer canceled in WorkManager")
     }
 
     fun isTimerRunning(): Boolean {
-        // Checking work status is async, for simplicity we return based on intent to start
-        return false 
+        val activeLocal = expectedEndEpochMs > System.currentTimeMillis()
+        if (!activeLocal) return false
+        return runCatching {
+            workManager.getWorkInfosForUniqueWork("sleep_timer_work")
+                .get(1, TimeUnit.SECONDS)
+                .any {
+                    it.state == WorkInfo.State.ENQUEUED ||
+                        it.state == WorkInfo.State.RUNNING ||
+                        it.state == WorkInfo.State.BLOCKED
+                }
+        }.getOrDefault(activeLocal)
     }
 }

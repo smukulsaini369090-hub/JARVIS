@@ -733,8 +733,9 @@ class VoiceAssistantController @Inject constructor(
             var processedCommand = accessibilityServiceReference?.preprocessSpelling(cleanCommand) ?: cleanCommand
                 
             // Clipboard Substitution
-            if (processedCommand.lowercase().contains("copied text") && lastCopiedText != null) {
-                processedCommand = processedCommand.lowercase().replace("copied text", lastCopiedText!!)
+            val copied = lastCopiedText
+            if (processedCommand.lowercase().contains("copied text") && copied != null) {
+                processedCommand = processedCommand.lowercase().replace("copied text", copied)
             }
 
             if (processedCommand.isEmpty()) {

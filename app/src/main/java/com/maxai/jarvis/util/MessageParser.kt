@@ -568,7 +568,7 @@ object MessageParser {
         return parseSimple(context, lower)
     }
 
-    internal suspend fun parseSimple(context: Context, command: String): AiAction? {
+    internal fun parseSimple(context: Context, command: String): AiAction? {
         val lower = command.trim().lowercase()
         
         // 0. High-Priority System Controls (Flashlight/Battery)

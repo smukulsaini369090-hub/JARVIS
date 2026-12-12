@@ -65,7 +65,7 @@ class ProductivityRepository @Inject constructor(
         fun parse(): Double {
             nextChar()
             val x = parseExpression()
-            if (pos < str.length) throw RuntimeException("Unexpected: " + ch.toChar())
+            require(pos >= str.length) { "Unexpected character: '${ch.toChar()}'" }
             return x
         }
 
@@ -100,7 +100,8 @@ class ProductivityRepository @Inject constructor(
                 while (ch >= '0'.code && ch <= '9'.code || ch == '.'.code) nextChar()
                 x = str.substring(startPos, pos).toDouble()
             } else {
-                throw RuntimeException("Unexpected: " + ch.toChar())
+                require(false) { "Unexpected character: '${ch.toChar()}'" }
+                x = 0.0
             }
             return x
         }

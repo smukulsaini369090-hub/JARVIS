@@ -9,7 +9,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class AccessibilityRepository @Inject constructor() {
+open class AccessibilityRepository @Inject constructor() {
 
     private var serviceRef: WeakReference<AccessibilityService>? = null
 
@@ -25,7 +25,7 @@ class AccessibilityRepository @Inject constructor() {
     /**
      * Helper to safely use the root node and handle recycling.
      */
-    fun <T> useRootNode(block: (AccessibilityNodeInfo?) -> T): T {
+    open fun <T> useRootNode(block: (AccessibilityNodeInfo?) -> T): T {
         val root = getRootNode()
         return try {
             block(root)
@@ -41,7 +41,7 @@ class AccessibilityRepository @Inject constructor() {
      * Searches across all visible windows for a root node. 
      * Useful for overlays like Notification Shade or floating dialogs.
      */
-    fun useAllWindowRoots(block: (List<AccessibilityNodeInfo>) -> Unit) {
+    open fun useAllWindowRoots(block: (List<AccessibilityNodeInfo>) -> Unit) {
         val service = serviceRef?.get() ?: return
         val roots = mutableListOf<AccessibilityNodeInfo>()
         
