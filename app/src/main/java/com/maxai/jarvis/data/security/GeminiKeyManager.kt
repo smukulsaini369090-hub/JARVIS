@@ -1,16 +1,24 @@
 package com.maxai.jarvis.data.security
 
 import android.content.Context
+import android.content.SharedPreferences
+import androidx.annotation.VisibleForTesting
 import com.maxai.jarvis.di.createResilientEncryptedPrefs
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class GeminiKeyManager @Inject constructor(
-    @ApplicationContext context: Context
+class GeminiKeyManager @VisibleForTesting internal constructor(
+    private val sharedPreferences: SharedPreferences
 ) {
-    private val sharedPreferences = createResilientEncryptedPrefs(context, "gemini_secure_prefs")
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(
+        createResilientEncryptedPrefs(context, "gemini_secure_prefs")
+    )
 
     companion object {
         private const val KEY_GEMINI_API = "gemini_api_key"
@@ -31,11 +39,15 @@ class GeminiKeyManager @Inject constructor(
         )
     }
 
+    private val _hasValidKeyFlow = MutableStateFlow(!getApiKey().isNullOrBlank())
+    val hasValidKeyFlow: StateFlow<Boolean> = _hasValidKeyFlow.asStateFlow()
+
     fun saveApiKey(key: String) {
         sharedPreferences.edit()
             .putString(KEY_GEMINI_API, key)
             .remove(KEY_CACHED_MODELS_TS)
             .apply()
+        _hasValidKeyFlow.value = hasValidKey()
     }
 
     fun getApiKey(): String? {
@@ -53,10 +65,12 @@ class GeminiKeyManager @Inject constructor(
             .remove(KEY_CACHED_MODELS)
             .remove(KEY_CACHED_MODELS_TS)
             .apply()
+        _hasValidKeyFlow.value = hasValidKey()
     }
 
     fun clearAll() {
         sharedPreferences.edit().clear().commit()
+        _hasValidKeyFlow.value = false
     }
 
     fun hasValidKey(): Boolean = !getApiKey().isNullOrBlank()

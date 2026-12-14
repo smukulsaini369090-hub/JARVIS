@@ -86,9 +86,80 @@ class VoiceAssistantController @Inject constructor(
     companion object {
         private const val MEDIA_COOLDOWN_MS = 6000L // 6 seconds immunity after playing music
         private const val MAX_TRANSIENT_TIMEOUT_RETRIES = 1
+
+        private val CONVERSATIONAL_QUESTION_PREFIXES = listOf(
+            "what ", "how ", "why ", "when ", "where ", "who ", "explain ",
+            "write ", "create ", "draft ", "summarize ", "list ", "give ", "tell me about "
+        )
+
+        private val EXPLICIT_COMMAND_VERBS = listOf(
+            "turn on ", "turn off ", "switch on ", "switch off ",
+            "enable ", "disable ", "open ", "launch ", "start ",
+            "set ", "check ", "toggle ", "mute ", "unmute ",
+            "scroll ", "swipe ", "tap ", "click ", "go back", "go home",
+            "play ", "pause ", "dial ", "call "
+        )
+
+        internal fun isExplicitDeviceCommand(rawPrompt: String): Boolean {
+            val clean = rawPrompt.trim()
+                .replace(Regex("^max ai\\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^max\\s+", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .lowercase()
+            if (clean.isEmpty() || clean.endsWith("?")) return false
+            if (CONVERSATIONAL_QUESTION_PREFIXES.any { clean.startsWith(it) }) return false
+            if (clean.split(Regex("\\s+")).size > 12) return false
+            return EXPLICIT_COMMAND_VERBS.any { clean.startsWith(it) } ||
+                clean == "back" || clean == "home"
+        }
     }
 
     fun hasAttachedAccessibilityService(): Boolean = accessibilityServiceReference != null
+
+    /**
+     * Executes explicit offline/device commands submitted from Chat or Command Library directly
+     * without failing when a cloud Gemini API key is unconfigured or burning cloud chat tokens.
+     * Returns null for general conversational questions so normal streaming Q&A proceeds untouched.
+     */
+    suspend fun executeDirectCommandFromChat(rawCommand: String): String? {
+        if (!isExplicitDeviceCommand(rawCommand)) return null
+        val cleanCommand = rawCommand.trim()
+            .replace(Regex("^max ai\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^max\\s+", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (cleanCommand.isEmpty()) return null
+
+        val action = MessageParser.parse(cleanCommand)
+            ?: MessageParser.parseSimple(context, cleanCommand)
+            ?: return null
+        if (action.type == "CHAT") return null
+
+        val ruleHandled = accessibilityServiceReference?.executeRuleBasedCommand(cleanCommand) ?: false
+        if (ruleHandled) {
+            return "Executed **$cleanCommand**."
+        }
+
+        return when (executeActionOutcome(action)) {
+            com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.EXECUTED -> {
+                val targetLabel = listOfNotNull(action.target, action.value)
+                    .firstOrNull { it.isNotBlank() }
+                if (targetLabel != null) {
+                    "Executed **$cleanCommand** (`${action.type}: $targetLabel`)."
+                } else {
+                    "Executed **$cleanCommand** (`${action.type}`)."
+                }
+            }
+            com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.CANCELLED_BY_USER ->
+                "Cancelled **$cleanCommand**."
+            com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.FAILED -> {
+                if (isAccessibilityRequiredForVoiceAction(action) && accessibilityServiceReference == null) {
+                    "Screen automation for **$cleanCommand** requires the optional Accessibility Service. Tap **Enable Accessibility** below or enable it in Readiness Checklist."
+                } else {
+                    "Could not execute **$cleanCommand** right now on this device."
+                }
+            }
+        }
+    }
 
     init {
         setupSpeechObservers()

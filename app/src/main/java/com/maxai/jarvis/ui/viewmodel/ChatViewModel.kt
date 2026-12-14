@@ -381,6 +381,12 @@ class ChatViewModel private constructor(
     )
 
     init {
+        runCatching { geminiKeyManager.hasValidKeyFlow }.getOrNull()
+            ?.onEach { hasKey ->
+                _readiness.update { it.copy(hasGeminiKey = hasKey) }
+            }
+            ?.launchIn(viewModelScope)
+
         MaxWakeWordService.isRunning
             .drop(1)
             .onEach { running ->
@@ -904,6 +910,32 @@ class ChatViewModel private constructor(
         }
 
         try {
+            val directCommandResult = runCatching {
+                voiceAssistantController.executeDirectCommandFromChat(prompt)
+            }.getOrNull()
+            if (!directCommandResult.isNullOrBlank()) {
+                completedOrErrored = true
+                if (activeStreamingKey == assistantKey) {
+                    activeStreamingKey = null
+                    activeStreamBuffer = null
+                    activeStreamJob = null
+                    _isGenerating.value = false
+                }
+                val directItem = ChatMessageItem(
+                    stableKey = assistantKey,
+                    role = ChatRole.ASSISTANT,
+                    content = directCommandResult,
+                    timestamp = assistantTimestamp,
+                    modelUsed = "device-command",
+                    isStreaming = false,
+                    isError = false
+                )
+                _pendingMessages.update { it + (assistantKey to directItem) }
+                persistMessage(sessionId = sessionId, item = directItem)
+                touchSessionQuietly(sessionId, System.currentTimeMillis())
+                return
+            }
+
             coroutineScope {
                 aiRepository.streamChatFlow(
                     prompt = prompt,

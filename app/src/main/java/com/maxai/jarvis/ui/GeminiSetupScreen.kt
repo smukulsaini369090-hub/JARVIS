@@ -118,7 +118,8 @@ internal fun validateGeminiApiKeyInput(rawKey: String): String? {
 fun GeminiSetupScreen(
     keyManager: GeminiKeyManager,
     onBack: () -> Unit,
-    onNavigateToEval: () -> Unit = {}
+    onNavigateToEval: () -> Unit = {},
+    verifyPipeline: suspend (String, List<String>) -> GeminiPingResult = ::pingGeminiPipeline
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -173,7 +174,7 @@ fun GeminiSetupScreen(
         verifyJob = coroutineScope.launch {
             try {
                 val pipeline = withContext(Dispatchers.IO) { keyManager.getOrderedModelPipeline() }
-                val result = pingGeminiPipeline(candidate, pipeline)
+                val result = verifyPipeline(candidate, pipeline)
                 isVerifying = false
                 pingResult = result
                 if (result is GeminiPingResult.Verified) {

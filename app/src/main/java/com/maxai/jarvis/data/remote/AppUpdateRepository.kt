@@ -169,9 +169,10 @@ class AppUpdateRepository private constructor(
             var release = parseReleaseJson(payload, isDebugBuild, supportedAbis)
                 ?: return@withContext UpdateCheckResult.UpToDate(installedVersionName)
 
-            if (!isValidSha256Hex(release.expectedSha256) && !release.sha256SumsUrl.isNullOrBlank()) {
+            val sumsUrl = release.sha256SumsUrl
+            if (!isValidSha256Hex(release.expectedSha256) && !sumsUrl.isNullOrBlank()) {
                 val resolvedSha = runCatching {
-                    fetchSha256FromSums(release.sha256SumsUrl!!, release.apkAssetName)
+                    fetchSha256FromSums(sumsUrl, release.apkAssetName)
                 }.getOrNull()
                 if (isValidSha256Hex(resolvedSha)) {
                     release = release.copy(expectedSha256 = resolvedSha)

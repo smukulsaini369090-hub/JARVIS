@@ -179,6 +179,9 @@ fun AdaptiveSettingsScreen(
     val saveableStateHolder = rememberSaveableStateHolder()
     val parentViewModelStoreOwner = LocalViewModelStoreOwner.current
     val paneViewModelStores = remember { mutableMapOf<String, ViewModelStore>() }
+    val reactiveHasGeminiKey by (
+        geminiKeyManager?.hasValidKeyFlow ?: kotlinx.coroutines.flow.MutableStateFlow(false)
+    ).collectAsStateWithLifecycle()
 
     DisposableEffect(Unit) {
         onDispose {
@@ -220,7 +223,7 @@ fun AdaptiveSettingsScreen(
                 SettingsListPane(
                     status = status,
                     settingsViewModel = viewModel,
-                    hasGeminiKey = geminiKeyManager?.hasValidKey() == true,
+                    hasGeminiKey = reactiveHasGeminiKey || (geminiKeyManager?.hasValidKey() == true),
                     selectedDetailKey = if (isDualPane) navigator.currentDestination?.contentKey else null,
                     onNavigateToChat = onNavigateToChat,
                     onNavigateToLibrary = { openDetailOrNavigate("library", onNavigateToLibrary) },
