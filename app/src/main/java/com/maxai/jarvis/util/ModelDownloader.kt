@@ -79,6 +79,11 @@ object ModelDownloader {
         expectedSha256: String? = null,
         onComplete: (Boolean) -> Unit
     ) {
+        if (!isValidSha256Hex(expectedSha256)) {
+            Timber.e("Model download blocked: valid 64-char SHA-256 checksum is required")
+            onComplete(false)
+            return
+        }
         if (_isDownloading.value) return
         currentJob = scope.launch {
             downloadModelInternal(context, type, expectedSha256, onComplete)
@@ -177,12 +182,23 @@ object ModelDownloader {
         }
     }
 
+    internal fun isValidSha256Hex(raw: String?): Boolean {
+        val trimmed = raw?.trim() ?: return false
+        return trimmed.length == 64 && trimmed.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    }
+
     internal fun verifySha256(file: File, expectedSha256: String?, metaFile: File? = null): String {
-        val actual = computeSha256(file)
-        if (!expectedSha256.isNullOrBlank() && !actual.equals(expectedSha256.trim(), ignoreCase = true)) {
+        if (!isValidSha256Hex(expectedSha256)) {
             runCatching { file.delete() }
             runCatching { metaFile?.delete() }
-            throw SecurityException("Model SHA-256 checksum mismatch: expected $expectedSha256, got $actual")
+            throw SecurityException("Model SHA-256 checksum is required for verification")
+        }
+        val expected = expectedSha256!!.trim()
+        val actual = computeSha256(file)
+        if (!actual.equals(expected, ignoreCase = true)) {
+            runCatching { file.delete() }
+            runCatching { metaFile?.delete() }
+            throw SecurityException("Model SHA-256 checksum mismatch: expected $expected, got $actual")
         }
         return actual
     }

@@ -18,7 +18,7 @@ object ContactManager {
 
     fun findContactMatches(context: Context, contactName: String): List<ContactMatch> {
         val matches = mutableListOf<ContactMatch>()
-        Timber.d("Searching for contact matches: $contactName")
+        Timber.d("Searching for contact matches (queryLen=${contactName.length})")
         
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.NUMBER,
@@ -128,7 +128,7 @@ object ContactManager {
     }
 
     fun addContact(context: Context, name: String, number: String): Boolean {
-        Timber.d("Adding contact: $name, $number")
+        Timber.d("Adding contact (nameLen=${name.length})")
         val ops = ArrayList<ContentProviderOperation>()
 
         ops.add(ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
@@ -160,7 +160,7 @@ object ContactManager {
     }
 
     fun deleteContact(context: Context, name: String): Boolean {
-        Timber.d("Deleting contact: $name")
+        Timber.d("Deleting contact (nameLen=${name.length})")
         val contactUri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_FILTER_URI, Uri.encode(name))
         val cursor = context.contentResolver.query(contactUri, arrayOf(ContactsContract.Contacts.LOOKUP_KEY), null, null, null)
         

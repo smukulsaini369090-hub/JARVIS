@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,6 +47,14 @@ class PreferenceManager @Inject constructor(
         private const val KEY_USER_ADDRESS = "secure_user_address"
         private const val KEY_USER_PASSWORD = "secure_user_password"
         private const val KEY_USER_IMAGE_URI = "secure_user_image_uri"
+        private const val KEY_AUTH_ATTEMPTS_PREFIX = "secure_auth_attempts_"
+        private const val KEY_AUTH_LAST_MS_PREFIX = "secure_auth_last_ms_"
+
+        private fun hashIdentifier(value: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(value.toByteArray(Charsets.UTF_8))
+            return digest.take(12).joinToString("") { "%02x".format(it) }
+        }
     }
 
     val isWakeWordEnabled: Flow<Boolean> = context.dataStore.data
@@ -236,6 +245,36 @@ class PreferenceManager @Inject constructor(
         context.dataStore.edit { preferences ->
             preferences[USER_EMAIL] = email
             preferences[IS_LOGGED_IN] = true
+        }
+    }
+
+    fun getAuthFailedAttempts(normalizedEmail: String): Int {
+        val key = "$KEY_AUTH_ATTEMPTS_PREFIX${hashIdentifier(normalizedEmail)}"
+        return runCatching { securePrefs.getInt(key, 0) }.getOrDefault(0)
+    }
+
+    fun getAuthLastAttemptMs(normalizedEmail: String): Long {
+        val key = "$KEY_AUTH_LAST_MS_PREFIX${hashIdentifier(normalizedEmail)}"
+        return runCatching { securePrefs.getLong(key, 0L) }.getOrDefault(0L)
+    }
+
+    fun recordAuthFailure(normalizedEmail: String, attempts: Int, timestampMs: Long) {
+        val id = hashIdentifier(normalizedEmail)
+        runCatching {
+            securePrefs.edit()
+                .putInt("$KEY_AUTH_ATTEMPTS_PREFIX$id", attempts)
+                .putLong("$KEY_AUTH_LAST_MS_PREFIX$id", timestampMs)
+                .commit()
+        }
+    }
+
+    fun clearAuthFailures(normalizedEmail: String) {
+        val id = hashIdentifier(normalizedEmail)
+        runCatching {
+            securePrefs.edit()
+                .remove("$KEY_AUTH_ATTEMPTS_PREFIX$id")
+                .remove("$KEY_AUTH_LAST_MS_PREFIX$id")
+                .commit()
         }
     }
 

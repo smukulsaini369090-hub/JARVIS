@@ -56,7 +56,8 @@ data class AppReleaseInfo(
     val apkAssetName: String,
     val apkDownloadUrl: String,
     val apkSizeBytes: Long,
-    val expectedSha256: String?
+    val expectedSha256: String?,
+    val sha256SumsUrl: String? = null
 )
 
 sealed interface UpdateCheckResult {
@@ -165,8 +166,17 @@ class AppUpdateRepository private constructor(
             val payload = fetchLatestReleaseJson(cachedEtag)
                 ?: return@withContext UpdateCheckResult.Failed("No release metadata available.")
 
-            val release = parseReleaseJson(payload, isDebugBuild, supportedAbis)
+            var release = parseReleaseJson(payload, isDebugBuild, supportedAbis)
                 ?: return@withContext UpdateCheckResult.UpToDate(installedVersionName)
+
+            if (!isValidSha256Hex(release.expectedSha256) && !release.sha256SumsUrl.isNullOrBlank()) {
+                val resolvedSha = runCatching {
+                    fetchSha256FromSums(release.sha256SumsUrl!!, release.apkAssetName)
+                }.getOrNull()
+                if (isValidSha256Hex(resolvedSha)) {
+                    release = release.copy(expectedSha256 = resolvedSha)
+                }
+            }
 
             if (compareVersions(release.tagName, installedVersionName) <= 0) {
                 return@withContext UpdateCheckResult.UpToDate(installedVersionName)
@@ -203,6 +213,7 @@ class AppUpdateRepository private constructor(
             return@withContext err
         }
 
+        val expectedSha256 = release.expectedSha256?.trim()
         activeJob = currentCoroutineContext()[Job]
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         pruneOldDownloads(updatesDir)
@@ -211,9 +222,19 @@ class AppUpdateRepository private constructor(
         val targetFile = File(updatesDir, safeName)
         val tempFile = File(updatesDir, "$safeName.part")
 
-        if (targetFile.exists() && !release.expectedSha256.isNullOrBlank()) {
+        if (!isValidSha256Hex(expectedSha256)) {
+            targetFile.delete()
+            tempFile.delete()
+            val err = ApkDownloadState.Error(
+                "Security checksum unavailable for ${release.apkAssetName}. Direct download blocked."
+            )
+            _downloadState.value = err
+            return@withContext err
+        }
+
+        if (targetFile.exists()) {
             val existingHash = runCatching { computeFileSha256(targetFile) }.getOrNull()
-            if (existingHash.equals(release.expectedSha256, ignoreCase = true)) {
+            if (existingHash.equals(expectedSha256, ignoreCase = true)) {
                 val compat = inspectApkInstallCompatibility(targetFile)
                 val ready = ApkDownloadState.ReadyToInstall(targetFile, release.tagName, compat)
                 _downloadState.value = ready
@@ -235,6 +256,9 @@ class AppUpdateRepository private constructor(
             activeCall = call
 
             call.awaitResponse().use { response ->
+                if (!hasOnlyTrustedGitHubHops(response)) {
+                    throw IOException("Blocked redirect to untrusted download host")
+                }
                 if (!response.isSuccessful) {
                     throw IOException("HTTP ${response.code} downloading update")
                 }
@@ -268,8 +292,7 @@ class AppUpdateRepository private constructor(
 
                 _downloadState.value = ApkDownloadState.Verifying(tempFile)
                 val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-                val expected = release.expectedSha256
-                if (!expected.isNullOrBlank() && !actualSha256.equals(expected, ignoreCase = true)) {
+                if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
                     tempFile.delete()
                     val err = ApkDownloadState.Error("Security checksum verification failed. Please retry download.")
                     _downloadState.value = err
@@ -384,7 +407,11 @@ class AppUpdateRepository private constructor(
                     "Cannot overwrite installed version (${compat.installedVersionCode}) with older build (${compat.archiveVersionCode})."
                 )
             }
-            ApkInstallCompatibility.SignatureMismatch,
+            ApkInstallCompatibility.SignatureMismatch -> {
+                return InstallLaunchResult.Failed(
+                    "Signing certificate mismatch with installed build. Direct install is blocked; save APK and uninstall manually only if switching build keys."
+                )
+            }
             ApkInstallCompatibility.Compatible -> Unit
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
@@ -415,6 +442,21 @@ class AppUpdateRepository private constructor(
 
     fun canInstallPackages(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+    }
+
+    private suspend fun fetchSha256FromSums(sumsUrl: String, assetName: String): String? {
+        if (!isTrustedGitHubUrl(sumsUrl)) return null
+        val request = Request.Builder()
+            .url(sumsUrl)
+            .header("Accept", "text/plain")
+            .get()
+            .build()
+        return httpClient.newCall(request).awaitResponse().use { response ->
+            if (!hasOnlyTrustedGitHubHops(response) || !response.isSuccessful) {
+                return@use null
+            }
+            parseSha256Sums(response.body.string(), assetName)
+        }
     }
 
     private suspend fun fetchLatestReleaseJson(cachedEtag: String?): String? {
@@ -484,6 +526,39 @@ class AppUpdateRepository private constructor(
             })
         }
 
+        internal fun isValidSha256Hex(raw: String?): Boolean {
+            val trimmed = raw?.trim() ?: return false
+            return trimmed.length == 64 && trimmed.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        }
+
+        internal fun hasOnlyTrustedGitHubHops(response: Response): Boolean {
+            var current: Response? = response
+            while (current != null) {
+                if (!isTrustedGitHubUrl(current.request.url.toString())) {
+                    return false
+                }
+                current = current.priorResponse
+            }
+            return true
+        }
+
+        internal fun parseSha256Sums(rawSumsText: String, assetName: String): String? {
+            if (rawSumsText.isBlank() || assetName.isBlank()) return null
+            val targetName = assetName.substringAfterLast('/')
+            for (line in rawSumsText.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+                val parts = trimmed.split(Regex("\\s+"), limit = 2)
+                if (parts.size < 2) continue
+                val hash = parts[0].removePrefix("sha256:").trim()
+                val fileToken = parts[1].trim().removePrefix("*").substringAfterLast('/')
+                if (fileToken.equals(targetName, ignoreCase = true) && isValidSha256Hex(hash)) {
+                    return hash.lowercase(Locale.US)
+                }
+            }
+            return null
+        }
+
         internal fun parseReleaseJson(
             rawJson: String,
             isDebugBuild: Boolean,
@@ -506,11 +581,21 @@ class AppUpdateRepository private constructor(
 
             val assetsArr = root.get("assets")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
             val apkAssets = mutableListOf<JsonObject>()
+            var sha256SumsUrl: String? = null
             for (el in assetsArr) {
                 val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
                 val name = obj.optString("name").orEmpty()
                 val state = obj.optString("state").orEmpty()
-                if (name.endsWith(".apk", ignoreCase = true) && (state.isEmpty() || state.equals("uploaded", ignoreCase = true))) {
+                if (name.equals("SHA256SUMS.txt", ignoreCase = true) &&
+                    (state.isEmpty() || state.equals("uploaded", ignoreCase = true))
+                ) {
+                    val candidateUrl = obj.optString("browser_download_url").orEmpty()
+                    if (isTrustedGitHubUrl(candidateUrl)) {
+                        sha256SumsUrl = candidateUrl
+                    }
+                } else if (name.endsWith(".apk", ignoreCase = true) &&
+                    (state.isEmpty() || state.equals("uploaded", ignoreCase = true))
+                ) {
                     apkAssets.add(obj)
                 }
             }
@@ -524,7 +609,7 @@ class AppUpdateRepository private constructor(
             val sizeBytes = chosen.optLong("size") ?: 0L
             val rawDigest = chosen.optString("digest").orEmpty()
             val expectedSha256 = rawDigest.removePrefix("sha256:").trim()
-                .takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F' } }
+                .takeIf(::isValidSha256Hex)
 
             return AppReleaseInfo(
                 tagName = tagName,
@@ -535,7 +620,8 @@ class AppUpdateRepository private constructor(
                 apkAssetName = assetName,
                 apkDownloadUrl = downloadUrl,
                 apkSizeBytes = sizeBytes,
-                expectedSha256 = expectedSha256
+                expectedSha256 = expectedSha256,
+                sha256SumsUrl = sha256SumsUrl
             )
         }
 

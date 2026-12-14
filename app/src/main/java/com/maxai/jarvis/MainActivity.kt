@@ -98,6 +98,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.security.MessageDigest
+import java.security.SecureRandom
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -105,6 +107,35 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         const val ACTION_OPEN_CHAT = "com.maxai.jarvis.ACTION_OPEN_CHAT"
+        const val ACTION_START_SCREEN_RECORDING = "com.maxai.jarvis.START_SCREEN_RECORDING"
+        internal const val EXTRA_SCREEN_RECORDING_TOKEN = "com.maxai.jarvis.extra.SCREEN_RECORDING_TOKEN"
+
+        private val screenRecordingToken: String by lazy {
+            val bytes = ByteArray(32)
+            SecureRandom().nextBytes(bytes)
+            bytes.joinToString("") { "%02x".format(it) }
+        }
+
+        internal fun createScreenRecordingIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                action = ACTION_START_SCREEN_RECORDING
+                setPackage(context.packageName)
+                putExtra(EXTRA_SCREEN_RECORDING_TOKEN, screenRecordingToken)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+
+        internal fun isAuthorizedScreenRecordingIntent(
+            intent: Intent?,
+            expectedToken: String = screenRecordingToken
+        ): Boolean {
+            if (intent?.action != ACTION_START_SCREEN_RECORDING) return false
+            val provided = intent.getStringExtra(EXTRA_SCREEN_RECORDING_TOKEN) ?: return false
+            if (provided.isEmpty() || expectedToken.isEmpty()) return false
+            return MessageDigest.isEqual(
+                provided.toByteArray(Charsets.UTF_8),
+                expectedToken.toByteArray(Charsets.UTF_8)
+            )
+        }
     }
 
     @Inject lateinit var preferenceManager: PreferenceManager
@@ -160,8 +191,18 @@ class MainActivity : FragmentActivity() {
         }
 
         val openedForChat = savedInstanceState == null && intent?.action == ACTION_OPEN_CHAT
-        if (intent?.action == "com.maxai.jarvis.START_SCREEN_RECORDING") {
+        if (savedInstanceState == null && isAuthorizedScreenRecordingIntent(intent)) {
+            setIntent(Intent(intent).apply {
+                action = null
+                removeExtra(EXTRA_SCREEN_RECORDING_TOKEN)
+            })
             requestScreenCapture()
+        } else if (intent?.action == ACTION_START_SCREEN_RECORDING) {
+            Timber.w("Rejected unauthenticated START_SCREEN_RECORDING intent")
+            setIntent(Intent(intent).apply {
+                action = null
+                removeExtra(EXTRA_SCREEN_RECORDING_TOKEN)
+            })
         } else if (openedForChat) {
             openChatSignal++
             setIntent(Intent(intent).apply { action = null })
@@ -308,9 +349,18 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == "com.maxai.jarvis.START_SCREEN_RECORDING") {
-            setIntent(intent)
+        if (isAuthorizedScreenRecordingIntent(intent)) {
+            setIntent(Intent(intent).apply {
+                action = null
+                removeExtra(EXTRA_SCREEN_RECORDING_TOKEN)
+            })
             requestScreenCapture()
+        } else if (intent.action == ACTION_START_SCREEN_RECORDING) {
+            Timber.w("Rejected unauthenticated START_SCREEN_RECORDING intent")
+            setIntent(Intent(intent).apply {
+                action = null
+                removeExtra(EXTRA_SCREEN_RECORDING_TOKEN)
+            })
         } else if (intent.action == ACTION_OPEN_CHAT) {
             openChatSignal++
             setIntent(Intent(intent).apply { action = null })

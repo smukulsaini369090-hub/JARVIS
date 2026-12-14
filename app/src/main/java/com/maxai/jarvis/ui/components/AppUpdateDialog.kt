@@ -516,17 +516,6 @@ fun AppUpdateDialog(
                                         Text("App Info", color = colors.textPrimary)
                                     }
                                 }
-                                TextButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        triggerInstall(state.apkFile)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                                ) {
-                                    Text("Try Install Anyway", color = colors.textMuted)
-                                }
                             } else if (needsPermIntent != null && !canInstallNow) {
                                 Button(
                                     onClick = {

@@ -54,6 +54,6 @@ object ServiceUtils {
     fun verifySystemLiveliness(context: Context) {
         val intent = Intent("com.maxai.jarvis.HEARTBEAT")
         intent.setPackage(context.packageName)
-        context.sendBroadcast(intent)
+        context.sendBroadcast(intent, INTERNAL_COMMAND_PERMISSION)
     }
 }

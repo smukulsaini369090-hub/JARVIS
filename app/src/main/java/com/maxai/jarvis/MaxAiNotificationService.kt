@@ -11,6 +11,7 @@ import com.maxai.jarvis.data.model.NotificationCategory
 import com.maxai.jarvis.data.repository.AiRepository
 import com.maxai.jarvis.util.PiiMaskingEngine
 import com.maxai.jarvis.util.PreferenceManager
+import com.maxai.jarvis.util.ServiceUtils
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -145,13 +146,11 @@ class MaxAiNotificationService : NotificationListenerService() {
             speak("Sir, $title from $appName is saying: $text")
         } else {
             // Screen is on, maybe just a brief alert or standard broadcast
-            val intent = Intent("com.maxai.jarvis.NEW_MESSAGE").apply {
-                setPackage(packageName)
+            sendInternalBroadcast("com.maxai.jarvis.NEW_MESSAGE") {
                 putExtra("sender", title)
                 putExtra("message", text)
                 putExtra("package", sbn.packageName)
             }
-            sendBroadcast(intent)
         }
     }
 
@@ -177,9 +176,17 @@ class MaxAiNotificationService : NotificationListenerService() {
     }
 
     private fun autoRespond(sbn: StatusBarNotification) {
-        val sender = sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "Someone"
+        val extras = sbn.notification.extras
+        val rawSender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+        val rawText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        if (PiiMaskingEngine.isSensitivePackage(sbn.packageName) ||
+            isSensitiveNotificationContent(rawSender, rawText)
+        ) {
+            Timber.i("Auto-reply skipped for sensitive notification in Driving Mode")
+            return
+        }
         val response = "Sir is currently driving and will get back to you shortly. - Auto-reply via MAX AI"
-        Timber.i("Auto-responding to $sender in Driving Mode")
+        Timber.i("Auto-responding in Driving Mode for %s", sbn.packageName)
         
         // Small delay to make it feel natural
         serviceScope.launch {
@@ -209,12 +216,18 @@ class MaxAiNotificationService : NotificationListenerService() {
         }
     }
 
-    private fun speak(text: String) {
-        val intent = Intent("com.maxai.jarvis.SPEAK").apply {
+    private fun sendInternalBroadcast(action: String, configure: Intent.() -> Unit = {}) {
+        val intent = Intent(action).apply {
             setPackage(packageName)
+            configure()
+        }
+        sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
+    }
+
+    private fun speak(text: String) {
+        sendInternalBroadcast("com.maxai.jarvis.SPEAK") {
             putExtra("text", text)
         }
-        sendBroadcast(intent)
     }
 
     private fun isMessagingApp(packageName: String): Boolean {
@@ -245,12 +258,7 @@ class MaxAiNotificationService : NotificationListenerService() {
     }
 
     private fun handleIncomingCall(callerName: String) {
-        // Broadcast to Accessibility Service or UI
-        val intent = Intent("com.maxai.jarvis.SPEAK").apply {
-            setPackage(packageName)
-            putExtra("text", "Sir, you have an incoming call from $callerName")
-        }
-        sendBroadcast(intent)
+        speak("Sir, you have an incoming call from $callerName")
     }
 
     private fun handleIncomingMessage(sender: String, message: String, sbn: StatusBarNotification) {
@@ -263,13 +271,11 @@ class MaxAiNotificationService : NotificationListenerService() {
         recordCachedNotification(CachedNotification(sender, message, sbn.packageName, System.currentTimeMillis()))
 
         // Broadcast to Accessibility Service or UI to read aloud or show overlay
-        val intent = Intent("com.maxai.jarvis.NEW_MESSAGE").apply {
-            setPackage(packageName)
+        sendInternalBroadcast("com.maxai.jarvis.NEW_MESSAGE") {
             putExtra("sender", sender)
             putExtra("message", message)
             putExtra("package", sbn.packageName)
         }
-        sendBroadcast(intent)
     }
 
     private fun sendReply(replyText: String) {
@@ -291,7 +297,7 @@ class MaxAiNotificationService : NotificationListenerService() {
                 
                 try {
                     action.actionIntent.send(this, 0, intent)
-                    Timber.d("Reply sent successfully to ${sbn.packageName}: $replyText")
+                    Timber.d("Reply sent successfully to %s (len=%d)", sbn.packageName, replyText.length)
                     return
                 } catch (e: Exception) {
                     Timber.e(e, "Failed to send reply")
@@ -307,31 +313,21 @@ class MaxAiNotificationService : NotificationListenerService() {
     private fun readLastNotification() {
         val last = synchronized(cacheLock) { notificationCache.firstOrNull() }
         if (last != null) {
-            val intent = Intent("com.maxai.jarvis.NEW_MESSAGE").apply {
-                setPackage(packageName)
+            sendInternalBroadcast("com.maxai.jarvis.NEW_MESSAGE") {
                 putExtra("sender", last.sender)
                 putExtra("message", last.message)
                 putExtra("package", last.packageName)
                 putExtra("isHistory", true)
             }
-            sendBroadcast(intent)
         } else {
-            val intent = Intent("com.maxai.jarvis.SPEAK").apply {
-                setPackage(packageName)
-                putExtra("text", "Sir, you have no recent messages.")
-            }
-            sendBroadcast(intent)
+            speak("Sir, you have no recent messages.")
         }
     }
 
     private fun summarizeNotifications() {
         val snapshot = synchronized(cacheLock) { notificationCache.toList() }
         if (snapshot.isEmpty()) {
-            val intent = Intent("com.maxai.jarvis.SPEAK").apply {
-                setPackage(packageName)
-                putExtra("text", "Sir, there are no new notifications to summarize.")
-            }
-            sendBroadcast(intent)
+            speak("Sir, there are no new notifications to summarize.")
             return
         }
 
@@ -364,11 +360,7 @@ class MaxAiNotificationService : NotificationListenerService() {
         }
         summary.append(".")
 
-        val intent = Intent("com.maxai.jarvis.SPEAK").apply {
-            setPackage(packageName)
-            putExtra("text", summary.toString())
-        }
-        sendBroadcast(intent)
+        speak(summary.toString())
     }
 
     private fun getFriendlyAppName(pkg: String): String {

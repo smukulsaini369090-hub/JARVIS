@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.maxai.jarvis.R
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.ServiceUtils
@@ -77,10 +78,14 @@ class MaxWakeWordService : Service() {
             addAction("com.maxai.jarvis.MIC_OCCUPIED")
             addAction("com.maxai.jarvis.MIC_RELEASED")
         }
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            RECEIVER_NOT_EXPORTED
-        } else 0
-        registerReceiver(micStateReceiver, filter, flags)
+        ContextCompat.registerReceiver(
+            this,
+            micStateReceiver,
+            filter,
+            ServiceUtils.INTERNAL_COMMAND_PERMISSION,
+            null,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         
         wakeWordManager = WakeWordManager(
             context = this,

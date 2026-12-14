@@ -74,8 +74,14 @@ class AuthRepository @Inject constructor(
     suspend fun login(email: String, pass: String): AuthResult = withContext(Dispatchers.IO) {
         val normalizedEmail = normalizeEmail(email)
         val currentTime = System.currentTimeMillis()
-        val attempts = loginAttempts[normalizedEmail] ?: 0
-        val lastTime = lastAttemptTime[normalizedEmail] ?: 0L
+        val attempts = maxOf(
+            loginAttempts[normalizedEmail] ?: 0,
+            preferenceManager.getAuthFailedAttempts(normalizedEmail)
+        )
+        val lastTime = maxOf(
+            lastAttemptTime[normalizedEmail] ?: 0L,
+            preferenceManager.getAuthLastAttemptMs(normalizedEmail)
+        )
 
         if (attempts >= MAX_ATTEMPTS && (currentTime - lastTime) < COOLDOWN_PERIOD) {
             val remaining = ((COOLDOWN_PERIOD - (currentTime - lastTime)) / 1000).coerceAtLeast(1)
@@ -91,11 +97,14 @@ class AuthRepository @Inject constructor(
             if (MessageDigest.isEqual(computedBytes, expectedBytes)) {
                 loginAttempts.remove(normalizedEmail)
                 lastAttemptTime.remove(normalizedEmail)
+                preferenceManager.clearAuthFailures(normalizedEmail)
                 preferenceManager.setActiveUser(normalizedEmail, user.name)
                 AuthResult.Success
             } else {
-                loginAttempts[normalizedEmail] = attempts + 1
+                val updatedAttempts = attempts + 1
+                loginAttempts[normalizedEmail] = updatedAttempts
                 lastAttemptTime[normalizedEmail] = currentTime
+                preferenceManager.recordAuthFailure(normalizedEmail, updatedAttempts, currentTime)
                 AuthResult.Error("Invalid password")
             }
         } catch (e: Exception) {
@@ -112,6 +121,9 @@ class AuthRepository @Inject constructor(
             val email = preferenceManager.userEmail.first()?.let(::normalizeEmail)
             if (!email.isNullOrBlank()) {
                 userDao.deleteUser(email)
+                loginAttempts.remove(email)
+                lastAttemptTime.remove(email)
+                preferenceManager.clearAuthFailures(email)
             }
             preferenceManager.setLoggedIn(false)
             preferenceManager.setActiveUser("", "")

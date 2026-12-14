@@ -212,7 +212,7 @@ class ScreenRecordingService : Service() {
                 val intent = Intent("com.maxai.jarvis.RECORDING_STOPPED").apply {
                     setPackage(packageName)
                 }
-                sendBroadcast(intent)
+                sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
             }
         }
     }

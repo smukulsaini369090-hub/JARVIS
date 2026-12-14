@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.maxai.jarvis.util.ServiceUtils
 import kotlinx.coroutines.delay
 import timber.log.Timber
 
@@ -23,7 +24,7 @@ class SleepTimerWorker(
             setPackage(applicationContext.packageName)
             putExtra("command", "stop")
         }
-        applicationContext.sendBroadcast(stopIntent)
+        applicationContext.sendBroadcast(stopIntent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
         
         return Result.success()
     }

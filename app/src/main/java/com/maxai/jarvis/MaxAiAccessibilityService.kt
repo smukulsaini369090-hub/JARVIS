@@ -117,12 +117,21 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 "com.maxai.jarvis.NEW_MESSAGE" -> {
-                    val sender = intent.getStringExtra("sender") ?: "Someone"
-                    val message = intent.getStringExtra("message") ?: ""
+                    val sender = com.maxai.jarvis.util.PiiMaskingEngine.sanitize(
+                        intent.getStringExtra("sender")
+                    ).ifBlank { "Someone" }.take(64)
+                    val message = com.maxai.jarvis.util.PiiMaskingEngine.sanitize(
+                        intent.getStringExtra("message")
+                    ).take(300)
                     val app = intent.getStringExtra("package")
                     val isHistory = intent.getBooleanExtra("isHistory", false)
                     
-                    Timber.d("NEW_MESSAGE broadcast received: from $sender, msg: $message")
+                    Timber.d(
+                        "NEW_MESSAGE broadcast received (app=%s, isHistory=%b, msgLen=%d)",
+                        app ?: "unknown",
+                        isHistory,
+                        message.length
+                    )
                     
                     lastRepliableApp = app
                     val speakPrefix = if (isHistory) "Last message from $sender: " else "New message from $sender: "
@@ -144,7 +153,9 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                     voiceAssistantController.activateFromWakeWord()
                 }
                 "com.maxai.jarvis.NEW_CALL" -> {
-                    val number = intent.getStringExtra("phoneNumber") ?: "Unknown"
+                    val number = com.maxai.jarvis.util.CallReceiver.sanitizeCallerNumber(
+                        intent.getStringExtra("phoneNumber")
+                    )
                     handleIncomingCall(number)
                 }
                 "com.maxai.jarvis.START_TEACHING" -> {

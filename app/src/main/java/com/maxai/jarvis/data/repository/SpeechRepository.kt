@@ -9,6 +9,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.maxai.jarvis.util.PreferenceManager
+import com.maxai.jarvis.util.ServiceUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import kotlinx.coroutines.*
@@ -388,7 +389,7 @@ class SpeechRepository @Inject constructor(
         val intent = Intent(action).apply {
             setPackage(context.packageName)
         }
-        context.sendBroadcast(intent)
+        context.sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
     }
 
     fun shutdown() {

@@ -39,7 +39,8 @@ class ModelDownloadService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         )
 
-        ModelDownloader.startDownload(this) {
+        val expectedSha256 = intent?.getStringExtra(EXTRA_EXPECTED_SHA256)
+        ModelDownloader.startDownload(this, expectedSha256 = expectedSha256) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
         }
@@ -61,5 +62,6 @@ class ModelDownloadService : Service() {
 
     companion object {
         private const val NOTIFICATION_ID = 1002
+        const val EXTRA_EXPECTED_SHA256 = "expected_sha256"
     }
 }
