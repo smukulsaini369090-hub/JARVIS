@@ -1,0 +1,52 @@
+# JARVIS
+
+> Privacy-first Android 10+ autonomous Accessibility RPA assistant (MAX AI) engineered in 100% Kotlin with Jetpack Compose, Dagger Hilt, encrypted SQLCipher Room DB, C++ NDK/Vosk offline speech, and a companion Next.js 16 APK release portal. Enforces zero-latency regex PII redaction, banking app no-go zones, and suspended coroutine HITL overlays before dispatching screen gestures.
+
+## Core Architecture & Logic
+- **On-Device RPA & Privacy Pipeline:** `MaxAiAccessibilityService` observes live Android window node trees via `NodeTreeParser`; `PiiMaskingEngine` immediately blocks sensitive banking packages (`isSensitivePackage()`) and scrubs credentials/cards/phones/emails (`sanitize()`, `sanitizeNodeText()`) before prompts ever reach `GeminiRestClient` (`verifyAndDiscoverModel()`, `generateContent()`, `streamGenerateContentFlow()`).
+- **HITL Safety & Execution:** Parsed intents pass through `HitlSafetyInterceptor.requiresConfirmation()`; sensitive actions pause coroutine dispatch behind a confirmation overlay before `GestureExecutor` (`clickAt()`, `performSwipe()`, `performGlobalAction()`) acts on the screen.
+- **Native Security & Offline Voice:** `CMakeLists.txt` compiles `native-lib.cpp` into 16KB page-aligned `jarvis_security` alongside `RaspManager`, `SecurityVault`, `GeminiKeyManager`, Room v5 + SQLCipher (`4.21.0`), and bundled `vosk-model-small-en-in` for offline voice fallback via `VoiceAssistantController`.
+- **Web Release Portal (`web/`):** Next.js `16.5.1` + React `19.3.1` app serving ABI guidance (`arm64-v8a`, `armeabi-v7a`, `x86_64`), QR phone transfer, and GitHub Releases checksums at `jarvis-maxai.vercel.app`.
+
+## Key Files Index
+- [app/build.gradle.kts](app/build.gradle.kts): Android Gradle config (`compileSdk 37`, `minSdk 29`, `direct`/`play` flavors, per-ABI splits, R8 release shrinking, zero baked-in Release Gemini key).
+- [gradle/libs.versions.toml](gradle/libs.versions.toml): Version catalog (`Kotlin 2.4.10`, `AGP 9.3.1`, `Compose BOM 2026.06.01`, `Hilt 2.60.1`, `Room 2.8.4`, `SQLCipher 4.21.0`, `Vosk 0.3.75`).
+- [app/src/main/cpp/CMakeLists.txt](app/src/main/cpp/CMakeLists.txt): Native shared library build (`jarvis_security`) with 16KB ELF max-page-size alignment (`-Wl,-z,max-page-size=16384`).
+- [app/src/main/java/com/maxai/jarvis/MaxAiAccessibilityService.kt](app/src/main/java/com/maxai/jarvis/MaxAiAccessibilityService.kt): Accessibility service entry handling live UI events and `handleDictation()`.
+- [app/src/main/java/com/maxai/jarvis/util/PiiMaskingEngine.kt](app/src/main/java/com/maxai/jarvis/util/PiiMaskingEngine.kt): Compiled-regex PII sanitizer (`sanitize()`, `sanitizeNodeText()`) and financial app circuit breaker (`isSensitivePackage()`).
+- [app/src/main/java/com/maxai/jarvis/util/HitlSafetyInterceptor.kt](app/src/main/java/com/maxai/jarvis/util/HitlSafetyInterceptor.kt): Action sensitivity gate (`requiresConfirmation()`, `buildActionDescription()`) triggering HITL approval UI.
+- [app/src/main/java/com/maxai/jarvis/util/NodeTreeParser.kt](app/src/main/java/com/maxai/jarvis/util/NodeTreeParser.kt): Accessibility tree traversal and self-healing UI node resolution (`findNodeByStep()`, `findNodesByTextRecursive()`).
+- [app/src/main/java/com/maxai/jarvis/util/GestureExecutor.kt](app/src/main/java/com/maxai/jarvis/util/GestureExecutor.kt): Coordinate and node-based touch dispatcher (`clickAt()`, `attemptClickOnNodeOrParent()`, `performSwipe()`).
+- [app/src/main/java/com/maxai/jarvis/data/remote/GeminiRestClient.kt](app/src/main/java/com/maxai/jarvis/data/remote/GeminiRestClient.kt): Multi-model failover REST + SSE client (`verifyAndDiscoverModel()`, `streamGenerateContentFlow()`).
+- [app/src/main/java/com/maxai/jarvis/data/security/GeminiKeyManager.kt](app/src/main/java/com/maxai/jarvis/data/security/GeminiKeyManager.kt): Encrypted BYOK API key vault (`saveApiKey()`, `getApiKey()`, `hasValidKey()`, `getMaskedApiKey()`).
+- [app/src/main/java/com/maxai/jarvis/util/VoiceAssistantController.kt](app/src/main/java/com/maxai/jarvis/util/VoiceAssistantController.kt): Voice lifecycle coordinator (`executeDirectCommandFromChat()`, `speakText()`, `stopSpeaking()`).
+- [app/src/main/java/com/maxai/jarvis/ui/viewmodel/ChatViewModel.kt](app/src/main/java/com/maxai/jarvis/ui/viewmodel/ChatViewModel.kt): Compose chat state orchestrator (`sendMessage()`, `retryMessage()`, `regenerateMessage()`).
+- [web/package.json](web/package.json): Next.js 16 release showcase and APK portal (`jarvis-maxai.vercel.app`).
+
+## Exact Setup & Execution Commands
+```powershell
+# Windows (PowerShell — Android Studio / CLI build + unit tests)
+git clone https://github.com/smukulsaini369090-hub/JARVIS.git
+cd JARVIS
+Set-Content -Path local.properties -Value "sdk.dir=C:\\Users\\$env:USERNAME\\AppData\\Local\\Android\\Sdk"
+.\gradlew.bat :app:testDirectDebugUnitTest :app:testPlayDebugUnitTest :app:assembleDirectDebug
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+```bash
+# Linux / macOS (Bash / Zsh)
+git clone https://github.com/smukulsaini369090-hub/JARVIS.git
+cd JARVIS
+echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # macOS: $HOME/Library/Android/sdk
+chmod +x ./gradlew
+./gradlew :app:testDirectDebugUnitTest :app:testPlayDebugUnitTest :app:assembleDirectDebug
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+```bash
+# Android Device Install (via ADB)
+adb devices
+adb install -r JARVIS-v1.0.6-arm64-v8a-release.apk
+```

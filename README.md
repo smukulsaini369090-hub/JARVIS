@@ -149,7 +149,122 @@ graph TD
 * **Dependency Injection**: Dagger Hilt
 * **UI**: Jetpack Compose (Material Design 3 & Glassmorphism)
 * **AI Provider**: Google Generative AI (Gemini Flash/Pro Series)
-* **Web Distribution Portal**: Next.js 16 (App Router) + Tailwind CSS v4 on Vercel (`web/`, live at [jarvis-maxai.vercel.app](https://jarvis-maxai.vercel.app))
+* **Web Distribution Portal**: Next.js 16 (`16.5.1`) + React 19 + Tailwind CSS v4 on Vercel (`web/`, live at [jarvis-maxai.vercel.app](https://jarvis-maxai.vercel.app))
+
+---
+
+## Architecture & Directory Tree
+
+See [`llms.txt`](llms.txt) for the structured `llmstxt.org` AI-crawler specification and symbol index.
+
+```text
+JARVIS/
+├── app/
+│   ├── build.gradle.kts                  # AGP 9.3.1, Kotlin 2.4.10, SDK 37, CMake 3.22.1, `direct` & `play` flavors, ABI splits
+│   └── src/main/
+│       ├── AndroidManifest.xml           # Accessibility, NotificationListener, VoiceInteraction, Foreground & Tile services
+│       ├── cpp/
+│       │   ├── CMakeLists.txt            # Native `jarvis_security` shared library with 16KB page-size alignment
+│       │   └── native-lib.cpp            # Native JNI RASP / security helper implementation
+│       ├── assets/
+│       │   ├── command_catalog.json      # Built-in voice/automation command catalog
+│       │   └── vosk-model-small-en-in/   # Offline Indian-English Vosk speech recognition acoustic/graph model
+│       └── java/com/maxai/jarvis/
+│           ├── MaxAiAccessibilityService.kt  # Live UI tree observer, banking/PII short-circuit & gesture execution entry
+│           ├── core/security/            # RaspManager, SecurityVault & AES-GCM SecureStorage
+│           ├── data/{db,model,remote,repository,security}/ # Room v5 + SQLCipher DB, GeminiRestClient, AppUpdateRepository & GeminiKeyManager
+│           ├── di/                       # Hilt AppModule, DatabaseModule & DistributionPolicy (`direct` vs `play`)
+│           ├── service/                  # MaxWakeWordService, MaxVoiceInteractionService, MaxTileService, MaxRecognitionService
+│           ├── ui/                       # Compose Material 3 screens, AuroraEdgeShader, EvalDashboard, GeminiSetup & ViewModels
+│           └── util/                     # PiiMaskingEngine, HitlSafetyInterceptor, NodeTreeParser, GestureExecutor, VoiceAssistantController
+├── web/                                  # Next.js 16 APK download & SHA-256/QR verification portal (jarvis-maxai.vercel.app)
+├── config/                               # Detekt static analysis configuration
+├── gradle/libs.versions.toml             # Centralized dependency version catalog
+├── .github/workflows/                    # `release.yml` (APK + AAB build/signing) & `web-ci.yml`
+├── README.md                             # Project overview, download links, OS setup & troubleshooting
+├── llms.txt                              # llmstxt.org summary and key-file index
+└── .gitignore                            # Excludes local.properties, keystores, .env secrets, builds & caches
+```
+
+---
+
+## Prerequisites (Building from Source)
+
+- **Android App (`app/`):**
+  - **JDK `21`** (`JAVA_HOME` configured)
+  - **Android SDK Platform `37`** (`compileSdk 37`, `targetSdk 37`, `minSdk 29` / Android 10+)
+  - **Android Build Tools `36.0.0`**, **CMake `3.22.1`**, and **NDK `28.2.13676358`**
+  - Physical Android 10+ device with **USB Debugging** (for Accessibility + Overlay testing) or Android Emulator (`x86_64` / `arm64-v8a`)
+- **Web Download Portal (`web/`):**
+  - **Node.js `22+`** and `npm`
+- **API Keys:** **None required at compile time** (`DEFAULT_GEMINI_KEY=""` in Release builds). Users paste their own Gemini API key inside **Settings / Onboarding** (BYOK), or optionally supply `GEMINI_API_KEY` in Gradle properties for local debug builds only.
+
+---
+
+## Step-by-Step OS Setup Guide
+
+### 1. Android End-User / ADB Setup (No Build Required)
+```powershell
+# Verify device connection via Android Platform Tools (ADB)
+adb devices
+
+# Install matched release APK from GitHub Releases v1.0.6
+adb install -r JARVIS-v1.0.6-arm64-v8a-release.apk
+```
+On Android 13+ after sideloading an APK, if **Accessibility** shows *"Restricted setting"*: open **Settings -> Apps -> MAX AI Assistant -> `⋮` (top-right menu) -> Allow restricted settings**, then enable Accessibility and Display Over Other Apps.
+
+### 2. Windows (PowerShell — Build Android App & Web Portal)
+```powershell
+git clone https://github.com/smukulsaini369090-hub/JARVIS.git
+cd JARVIS
+
+# Point Gradle to your Android SDK (never commit local.properties)
+Set-Content -Path local.properties -Value "sdk.dir=C:\\Users\\$env:USERNAME\\AppData\\Local\\Android\\Sdk"
+
+# Run unit tests (Direct + Play flavors) and build per-ABI APKs
+.\gradlew.bat :app:testDirectDebugUnitTest :app:testPlayDebugUnitTest :app:assembleDirectDebug
+
+# Optional: Run Next.js Web Release Portal locally
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+### 3. Linux / macOS (Bash / Zsh — Build Android App & Web Portal)
+```bash
+git clone https://github.com/smukulsaini369090-hub/JARVIS.git
+cd JARVIS
+
+# Point Gradle to your Android SDK
+# Linux default:  echo "sdk.dir=$HOME/Android/Sdk" > local.properties
+# macOS default:  echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
+echo "sdk.dir=$HOME/Android/Sdk" > local.properties
+
+chmod +x ./gradlew
+./gradlew :app:testDirectDebugUnitTest :app:testPlayDebugUnitTest :app:assembleDirectDebug
+
+# Optional: Run Next.js Web Release Portal locally
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+---
+
+## Configuration & Usage
+
+- **Product Flavors (`direct` vs `play`):**
+  - `direct` (`CAN_SELF_UPDATE=true`): Enables in-app GitHub Release OTA update checks via `AppUpdateRepository` with SHA-256 verification.
+  - `play` (`CAN_SELF_UPDATE=false`): Play Store compliant flavor disabling external APK self-updates.
+- **API Key Security (`GeminiKeyManager`):** Keys entered by the user in `GeminiSetupScreen` are encrypted via hardware-backed `EncryptedSharedPreferences` / AES-256 GCM. Local `DEFAULT_GEMINI_KEY` injection in `app/build.gradle.kts` applies only to `debug` builds; `release` always compiles `DEFAULT_GEMINI_KEY=""`.
+- **Database Encryption (`DatabaseModule` + `DatabaseKeyProvider`):** Room v5 database is encrypted at rest using SQLCipher (`4.21.0`).
+
+---
+
+## Troubleshooting
+
+- **"App not installed as package appears to be invalid / conflicts with existing package":** Releases `v1.0.0–v1.0.3` used ephemeral keys; uninstall the old app once, then install `v1.0.4+` cleanly.
+- **Gradle NDK / CMake failure (`CMake '3.22.1' was not found`):** Open Android Studio **SDK Manager -> SDK Tools** and install **CMake 3.22.1**, **NDK 28.2.13676358**, and **Android SDK Platform 37**.
+- **Accessibility permission toggles off or restricted on Android 13+:** Open System Settings -> Apps -> MAX AI Assistant -> `⋮` -> **Allow restricted settings**, then re-enable **Accessibility Service**.
+- **R8 crash on specific OEM ROMs:** Install `JARVIS-v1.0.6-arm64-v8a-debug.apk` (`isDebuggable=true`, un-shrunk) which shares the same permanent release signing compatibility behavior across updates.
 
 ---
 

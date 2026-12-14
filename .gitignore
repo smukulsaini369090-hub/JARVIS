@@ -20,6 +20,7 @@ app/build/
 **/.cxx/
 *.keystore
 *.jks
+*.key
 *.pem
 *.p12
 *.apk
