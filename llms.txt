@@ -48,5 +48,5 @@ npm --prefix web run dev
 ```bash
 # Android Device Install (via ADB)
 adb devices
-adb install -r JARVIS-v1.0.6-arm64-v8a-release.apk
+adb install -r JARVIS-v1.0.7-arm64-v8a-release.apk
 ```
