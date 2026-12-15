@@ -73,6 +73,20 @@ object ModelDownloader {
         }
     }
 
+    fun getDownloadedModelSizeMb(context: Context, type: ModelType = ModelType.GEMMA): Long {
+        val file = getModelFile(context, type)
+        if (!file.exists()) return 0L
+        return file.length() / (1024L * 1024L)
+    }
+
+    fun deleteDownloadedModel(context: Context, type: ModelType = ModelType.GEMMA): Boolean {
+        stopDownload()
+        val deletedMain = runCatching { getModelFile(context, type).takeIf { it.exists() }?.delete() ?: true }.getOrDefault(false)
+        runCatching { getMetaFile(context, type).takeIf { it.exists() }?.delete() }
+        _downloadProgress.value = 0f
+        return deletedMain
+    }
+
     fun startDownload(
         context: Context,
         type: ModelType = ModelType.GEMMA,

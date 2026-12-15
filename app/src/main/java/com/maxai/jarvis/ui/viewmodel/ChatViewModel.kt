@@ -13,10 +13,12 @@ import com.maxai.jarvis.data.repository.AiRepository
 import com.maxai.jarvis.data.repository.ChatStreamEvent
 import com.maxai.jarvis.data.repository.SystemRepository
 import com.maxai.jarvis.data.security.GeminiKeyManager
+import com.maxai.jarvis.data.security.SessionRollingSummaryStore
 import com.maxai.jarvis.di.DefaultDirectDistributionPolicy
 import com.maxai.jarvis.di.DistributionPolicy
 import com.maxai.jarvis.overlay.MaxAiStatus
 import com.maxai.jarvis.service.MaxWakeWordService
+import com.maxai.jarvis.util.ConversationBudgeter
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.RestrictedSettingsHelper
 import com.maxai.jarvis.util.ServiceUtils
@@ -246,6 +248,11 @@ class ChatViewModel private constructor(
 
     @Volatile
     private var hasSessionLock = false
+
+    private val summaryStore: SessionRollingSummaryStore? by lazy {
+        val appContext = context.applicationContext ?: return@lazy null
+        runCatching { SessionRollingSummaryStore.get(appContext) }.getOrNull()
+    }
 
     @Volatile
     private var isWakeStopPending = false
@@ -628,6 +635,7 @@ class ChatViewModel private constructor(
             }
             _isGenerating.value = true
             activeStreamingKey = assistantKey
+            summaryStore?.clearSession(sessionId)
 
             activeStreamJob = viewModelScope.launch {
                 val now = System.currentTimeMillis()
@@ -719,6 +727,7 @@ class ChatViewModel private constructor(
             stopGeneration(persistPartial = false)
             _pendingMessages.value = emptyMap()
         }
+        summaryStore?.clearSession(sessionId)
         viewModelScope.launch {
             withContext(NonCancellable) {
                 dbMutex.withLock {
@@ -936,10 +945,12 @@ class ChatViewModel private constructor(
                 return
             }
 
+            val historyForRepo = prepareBudgetedHistoryForSession(sessionId, historySnapshot)
+
             coroutineScope {
                 aiRepository.streamChatFlow(
                     prompt = prompt,
-                    conversationHistory = historySnapshot
+                    conversationHistory = historyForRepo
                 ).collect { event ->
                     when (event) {
                         is ChatStreamEvent.Started -> {
@@ -1160,6 +1171,30 @@ class ChatViewModel private constructor(
                 touchSessionQuietly(sessionId, System.currentTimeMillis())
             }
         }
+    }
+
+    private fun prepareBudgetedHistoryForSession(
+        sessionId: String,
+        historySnapshot: List<Pair<String, String>>
+    ): List<Pair<String, String>> {
+        if (historySnapshot.isEmpty()) return emptyList()
+        val store = summaryStore
+        val prior = store?.getSummary(sessionId)
+        val budgeted = ConversationBudgeter.budgetConversation(
+            allTurns = historySnapshot,
+            priorSummary = prior?.summary.orEmpty(),
+            priorCompactedCount = prior?.compactedTurnCount ?: 0
+        )
+        if (store != null && budgeted.rollingSummary.isNotBlank() &&
+            (budgeted.rollingSummary != prior?.summary || budgeted.compactedTurnCount != prior.compactedTurnCount)
+        ) {
+            store.saveSummary(
+                sessionId = sessionId,
+                summary = budgeted.rollingSummary,
+                compactedTurnCount = budgeted.compactedTurnCount
+            )
+        }
+        return budgeted.turnsForRepository
     }
 
     override fun onCleared() {

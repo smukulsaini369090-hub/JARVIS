@@ -59,6 +59,7 @@ class LocalDataWiper @Inject constructor(
             runCatching { preferenceManager.clearAllData() }.onFailure { Timber.w(it, "clearAllData failed") }
             runCatching { MemoryManager.clear(context) }.onFailure { Timber.w(it, "MemoryManager clear failed") }
             runCatching { geminiKeyManager.clearAll() }.onFailure { Timber.w(it, "GeminiKeyManager clearAll failed") }
+            runCatching { com.maxai.jarvis.data.security.SessionRollingSummaryStore.clear(context) }.onFailure { Timber.w(it, "SessionRollingSummaryStore clear failed") }
             runCatching { ConversationManager.clear(context) }.onFailure { Timber.w(it, "ConversationManager clear failed") }
             runCatching { contextManager.clearShortTermMemory() }.onFailure { Timber.w(it, "ContextManager clear failed") }
             runCatching { com.maxai.jarvis.util.LastActionRegistry.clear() }.onFailure { Timber.w(it, "LastActionRegistry clear failed") }

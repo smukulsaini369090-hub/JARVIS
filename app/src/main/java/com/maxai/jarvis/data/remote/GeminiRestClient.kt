@@ -90,6 +90,16 @@ sealed interface GeminiStreamEvent {
     data class Completed(val fullText: String, val modelName: String) : GeminiStreamEvent
 }
 
+data class GeminiContentTurn(
+    val role: String,
+    val text: String
+)
+
+internal data class SseChunkData(
+    val text: String,
+    val finishReason: String? = null
+)
+
 private enum class ModelHealthReason {
     UNAVAILABLE_404,
     QUOTA_429,
@@ -108,8 +118,8 @@ private data class ModelCooldown(
  * 1. Missing/optional Google error fields (like `GRpcError.details`) never crash parsing.
  * 2. Live `GET /v1beta/models` discovery tracks active models (e.g. `gemini-3.5-flash-lite`)
  *    across future Google deprecations automatically without shipping an app update.
- * 3. Per-model 404 quarantine + 429 cooldown + automatic live refresh heals mid-request
- *    without surfacing recoverable errors to the user.
+ * 3. Per-model 404 quarantine + per-key 429 cooldown + `Retry-After <= 8s` backoff +
+ *    25s deadline + 2-hop `MAX_TOKENS` auto-continue with overlap deduplication.
  */
 @Singleton
 class GeminiRestClient private constructor(
@@ -117,16 +127,18 @@ class GeminiRestClient private constructor(
     private val streamClient: OkHttpClient,
     private val baseUrl: String,
     private val clockMs: () -> Long,
-    private val retryBackoffMs: Long
+    private val retryBackoffMs: Long,
+    private val delayFn: suspend (Long) -> Unit
 ) {
 
     @Inject
     constructor() : this(
-        httpClient = defaultOkHttpClient(readTimeoutSec = 35L),
-        streamClient = defaultOkHttpClient(readTimeoutSec = 60L),
+        httpClient = defaultOkHttpClient(readTimeoutSec = 25L),
+        streamClient = defaultOkHttpClient(readTimeoutSec = 30L),
         baseUrl = DEFAULT_BASE_URL,
         clockMs = System::currentTimeMillis,
-        retryBackoffMs = 350L
+        retryBackoffMs = 350L,
+        delayFn = { ms -> delay(ms) }
     )
 
     @VisibleForTesting
@@ -140,7 +152,24 @@ class GeminiRestClient private constructor(
         streamClient = client,
         baseUrl = baseUrl.trimEnd('/'),
         clockMs = clockMs,
-        retryBackoffMs = retryBackoffMs
+        retryBackoffMs = retryBackoffMs,
+        delayFn = { ms -> if (ms > 0L) delay(ms) }
+    )
+
+    @VisibleForTesting
+    internal constructor(
+        client: OkHttpClient,
+        baseUrl: String = DEFAULT_BASE_URL,
+        clockMs: () -> Long = System::currentTimeMillis,
+        retryBackoffMs: Long = 0L,
+        delayFn: suspend (Long) -> Unit
+    ) : this(
+        httpClient = client,
+        streamClient = client,
+        baseUrl = baseUrl.trimEnd('/'),
+        clockMs = clockMs,
+        retryBackoffMs = retryBackoffMs,
+        delayFn = delayFn
     )
 
     private val modelHealth = ConcurrentHashMap<String, ModelCooldown>()
@@ -182,7 +211,7 @@ class GeminiRestClient private constructor(
                     prompt = "Reply strictly with OK."
                 )
                 if (reply.isNotBlank()) {
-                    clearModelCooldown(modelName)
+                    clearModelCooldown(modelName, cleanKey)
                     val catalog = if (discovered.isNotEmpty()) {
                         (listOf(modelName) + discovered).distinct()
                     } else {
@@ -201,7 +230,7 @@ class GeminiRestClient private constructor(
                 markUnavailable(modelName, e, keyManager = null)
                 if (firstFailure == null) firstFailure = e
             } catch (e: GeminiQuotaExceededException) {
-                markRateLimited(modelName, e.retryAfterMs)
+                markRateLimited(modelName, cleanKey, e.retryAfterMs)
                 if (firstFailure == null) firstFailure = e
             } catch (e: Exception) {
                 if (firstFailure == null) firstFailure = e
@@ -213,8 +242,9 @@ class GeminiRestClient private constructor(
     }
 
     /**
-     * Generates a complete text response with automatic 404/429/5xx model failover
-     * and self-healing live `/v1beta/models` refresh.
+     * Generates a complete text response with automatic 404/429/5xx model failover,
+     * multi-key rotation, bounded `Retry-After <= 8s` wait, 25s total deadline, and
+     * self-healing live `/v1beta/models` refresh.
      */
     suspend fun generateContent(
         apiKey: String,
@@ -223,72 +253,154 @@ class GeminiRestClient private constructor(
         temperature: Float? = null,
         maxOutputTokens: Int? = null
     ): GeminiGenerationResult = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isBlank()) {
+        val candidateKeys = resolveCandidateKeys(apiKey, keyManager)
+        generateContentResilient(
+            apiKeys = candidateKeys,
+            prompt = prompt,
+            keyManager = keyManager,
+            temperature = temperature,
+            maxOutputTokens = maxOutputTokens,
+            totalDeadlineMs = DEFAULT_TOTAL_DEADLINE_MS
+        )
+    }
+
+    suspend fun generateContentResilient(
+        apiKeys: List<String>,
+        prompt: String,
+        keyManager: GeminiKeyManager? = null,
+        systemInstruction: String? = null,
+        turns: List<GeminiContentTurn>? = null,
+        temperature: Float? = null,
+        maxOutputTokens: Int? = null,
+        totalDeadlineMs: Long = DEFAULT_TOTAL_DEADLINE_MS
+    ): GeminiGenerationResult = withContext(Dispatchers.IO) {
+        val keys = apiKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (keys.isEmpty()) {
             throw GeminiInvalidApiKeyException("Gemini API key is empty.")
         }
 
-        val queue = buildCandidateQueue(cleanKey, keyManager)
-        var didRefreshCatalog = false
+        val deadlineAtMs = clockMs() + totalDeadlineMs.coerceAtLeast(1_000L)
         var lastError: Throwable? = null
+        var invalidKeyError: GeminiInvalidApiKeyException? = null
+        var validKeyCount = 0
+        var didInlineQuotaWait = false
+        var keepTrying = true
 
-        var idx = 0
-        while (idx < queue.size) {
-            val modelName = queue[idx++]
-            if (isModelCoolingDown(modelName)) continue
+        while (keepTrying) {
+            keepTrying = false
+            var shortestRetryMs: Long? = null
+            var hitQuotaThisPass = false
+            validKeyCount = 0
 
-            try {
-                val text = executeWithTransientRetry {
-                    requestGenerateContent(
-                        apiKey = cleanKey,
-                        modelName = modelName,
-                        prompt = prompt,
-                        temperature = temperature,
-                        maxOutputTokens = maxOutputTokens
-                    )
+            for (cleanKey in keys) {
+                if (clockMs() >= deadlineAtMs) break
+                val queue = buildCandidateQueue(cleanKey, keyManager)
+                var didRefreshCatalog = false
+                var keyInvalid = false
+                var idx = 0
+
+                while (idx < queue.size && clockMs() < deadlineAtMs) {
+                    val modelName = queue[idx++]
+                    if (isModelCoolingDown(modelName, cleanKey)) continue
+
+                    try {
+                        val text = executeWithTransientRetry {
+                            requestGenerateContent(
+                                apiKey = cleanKey,
+                                modelName = modelName,
+                                prompt = prompt,
+                                temperature = temperature,
+                                maxOutputTokens = maxOutputTokens,
+                                systemInstruction = systemInstruction,
+                                turns = turns
+                            )
+                        }
+                        if (text.isNotBlank()) {
+                            clearModelCooldown(modelName, cleanKey)
+                            keyManager?.clearKeyCooldown(cleanKey)
+                            runCatching { keyManager?.saveWorkingModel(modelName) }
+                            return@withContext GeminiGenerationResult(text = text, modelName = modelName)
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (invalid: GeminiInvalidApiKeyException) {
+                        invalidKeyError = invalid
+                        keyInvalid = true
+                        break
+                    } catch (unavailable: GeminiModelUnavailableException) {
+                        lastError = unavailable
+                        markUnavailable(modelName, unavailable, keyManager)
+                        if (!didRefreshCatalog) {
+                            didRefreshCatalog = true
+                            appendLiveDiscoveredModels(cleanKey, keyManager, queue, cleanKey)
+                        }
+                    } catch (quota: GeminiQuotaExceededException) {
+                        lastError = quota
+                        hitQuotaThisPass = true
+                        val holdMs = (quota.retryAfterMs ?: DEFAULT_QUOTA_COOLDOWN_MS).coerceIn(5_000L, 180_000L)
+                        markRateLimited(modelName, cleanKey, holdMs)
+                        keyManager?.markKeyRateLimited(cleanKey, holdMs, clockMs())
+                        val r = quota.retryAfterMs
+                        if (r != null && (shortestRetryMs == null || r < shortestRetryMs)) {
+                            shortestRetryMs = r
+                        }
+                    } catch (e: Exception) {
+                        lastError = e
+                        markTransientFailure(modelName, cleanKey)
+                        Timber.w("Gemini generateContent failed on '$modelName': ${e.message}")
+                    }
                 }
-                if (text.isNotBlank()) {
-                    clearModelCooldown(modelName)
-                    runCatching { keyManager?.saveWorkingModel(modelName) }
-                    return@withContext GeminiGenerationResult(text = text, modelName = modelName)
-                }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (invalid: GeminiInvalidApiKeyException) {
-                throw invalid
-            } catch (unavailable: GeminiModelUnavailableException) {
-                lastError = unavailable
-                markUnavailable(modelName, unavailable, keyManager)
-                if (!didRefreshCatalog) {
-                    didRefreshCatalog = true
-                    appendLiveDiscoveredModels(cleanKey, keyManager, queue)
-                }
-            } catch (quota: GeminiQuotaExceededException) {
-                lastError = quota
-                markRateLimited(modelName, quota.retryAfterMs)
-            } catch (e: Exception) {
-                lastError = e
-                markTransientFailure(modelName)
-                Timber.w("Gemini generateContent failed on '$modelName': ${e.message}")
+                if (!keyInvalid) validKeyCount++
+            }
+
+            if (validKeyCount == 0 && invalidKeyError != null) {
+                throw invalidKeyError
+            }
+
+            val remainingMs = deadlineAtMs - clockMs()
+            val retryWait = shortestRetryMs
+            if (!didInlineQuotaWait &&
+                hitQuotaThisPass &&
+                retryWait != null &&
+                retryWait <= MAX_INLINE_RETRY_AFTER_MS &&
+                remainingMs > retryWait + 500L
+            ) {
+                didInlineQuotaWait = true
+                delayFn(retryWait)
+                clearQuotaCooldownsForKeys(keys)
+                keepTrying = true
             }
         }
 
-        // Last-ditch bypass of cooldowns once if everything was in cooldown from an earlier transient blip
-        if (lastError == null) {
-            for (modelName in GeminiKeyManager.GEMINI_MODEL_PIPELINE) {
-                try {
-                    val text = requestGenerateContent(cleanKey, modelName, prompt, temperature, maxOutputTokens)
-                    if (text.isNotBlank()) {
-                        clearModelCooldown(modelName)
-                        runCatching { keyManager?.saveWorkingModel(modelName) }
-                        return@withContext GeminiGenerationResult(text = text, modelName = modelName)
+        // Last-ditch bypass of cooldowns once if everything was pre-cooled from an earlier transient blip
+        if (lastError == null && clockMs() < deadlineAtMs) {
+            for (cleanKey in keys) {
+                for (modelName in GeminiKeyManager.GEMINI_MODEL_PIPELINE) {
+                    if (clockMs() >= deadlineAtMs) break
+                    try {
+                        val text = requestGenerateContent(
+                            apiKey = cleanKey,
+                            modelName = modelName,
+                            prompt = prompt,
+                            temperature = temperature,
+                            maxOutputTokens = maxOutputTokens,
+                            systemInstruction = systemInstruction,
+                            turns = turns
+                        )
+                        if (text.isNotBlank()) {
+                            clearModelCooldown(modelName, cleanKey)
+                            keyManager?.clearKeyCooldown(cleanKey)
+                            runCatching { keyManager?.saveWorkingModel(modelName) }
+                            return@withContext GeminiGenerationResult(text = text, modelName = modelName)
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (invalid: GeminiInvalidApiKeyException) {
+                        lastError = invalid
+                        break
+                    } catch (e: Exception) {
+                        lastError = e
                     }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (invalid: GeminiInvalidApiKeyException) {
-                    throw invalid
-                } catch (e: Exception) {
-                    lastError = e
                 }
             }
         }
@@ -298,72 +410,233 @@ class GeminiRestClient private constructor(
 
     /**
      * Cold [Flow] streaming SSE chunks (`:streamGenerateContent?alt=sse`) token-by-token on IO.
-     * Automatically heals `404`/`429`/`5xx` before the first token is emitted and emits inside the
-     * collecting Flow context cleanly.
+     * Supports multi-key 429 rotation, `Retry-After <= 8s` wait, 25s request deadline,
+     * and up to 2 automatic `MAX_TOKENS` continuations with overlap deduplication.
      */
     fun streamGenerateContentFlow(
         apiKey: String,
         prompt: String,
         keyManager: GeminiKeyManager? = null
+    ): Flow<GeminiStreamEvent> = streamGenerateContentResilientFlow(
+        apiKeys = resolveCandidateKeys(apiKey, keyManager),
+        prompt = prompt,
+        keyManager = keyManager
+    )
+
+    fun streamGenerateContentResilientFlow(
+        apiKeys: List<String>,
+        prompt: String,
+        keyManager: GeminiKeyManager? = null,
+        systemInstruction: String? = null,
+        turns: List<GeminiContentTurn>? = null,
+        maxOutputTokens: Int? = null,
+        totalDeadlineMs: Long = DEFAULT_TOTAL_DEADLINE_MS
     ): Flow<GeminiStreamEvent> = flow {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isBlank()) {
+        val keys = apiKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (keys.isEmpty()) {
             throw GeminiInvalidApiKeyException("Gemini API key is empty.")
         }
 
-        val queue = buildCandidateQueue(cleanKey, keyManager)
-        var didRefreshCatalog = false
-        var lastError: Throwable? = null
+        val deadlineAtMs = clockMs() + totalDeadlineMs.coerceAtLeast(1_000L)
+        val accumulated = StringBuilder()
+        var emittedStart = false
+        var activeModel = ""
 
-        var idx = 0
-        while (idx < queue.size) {
-            val modelName = queue[idx++]
-            if (isModelCoolingDown(modelName)) continue
+        for (hop in 0..MAX_CONTINUATION_HOPS) {
+            if (hop > 0 && clockMs() >= deadlineAtMs) {
+                break
+            }
+            val hopPrompt = if (hop == 0) {
+                prompt
+            } else {
+                buildContinuationPrompt(accumulated.toString())
+            }
+            val hopSystem = if (hop == 0) systemInstruction else systemInstruction
+            val hopTurns = if (hop == 0) turns else null
 
-            val buffer = StringBuilder()
-            var emittedStart = false
-            try {
-                streamSseRequest(cleanKey, modelName, prompt) { chunk ->
-                    if (chunk.isNotEmpty()) {
-                        if (!emittedStart) {
-                            emittedStart = true
-                            emit(GeminiStreamEvent.Started(modelName))
+            var hopCompleted = false
+            var hopFinishReason: String? = null
+            var didInlineQuotaWait = false
+            var lastError: Throwable? = null
+
+            while (!hopCompleted) {
+                var shortestRetryMs: Long? = null
+                var hitQuotaThisPass = false
+                var invalidKeyError: GeminiInvalidApiKeyException? = null
+                var validKeyCount = 0
+
+                keyLoop@ for (cleanKey in keys) {
+                    if (clockMs() >= deadlineAtMs) break@keyLoop
+                    val queue = buildCandidateQueue(cleanKey, keyManager)
+                    var didRefreshCatalog = false
+                    var keyInvalid = false
+                    var idx = 0
+
+                    while (idx < queue.size && clockMs() < deadlineAtMs) {
+                        val modelName = queue[idx++]
+                        if (isModelCoolingDown(modelName, cleanKey)) continue
+
+                        val hopBuffer = StringBuilder()
+                        val pendingOverlapBuffer = StringBuilder()
+                        var hopEmittedToAccumulated = false
+                        var needOverlapFlush = hop > 0
+
+                        suspend fun flushOverlapPrefixIfReady(force: Boolean) {
+                            if (!needOverlapFlush) return
+                            if (!force && pendingOverlapBuffer.length < CONTINUATION_OVERLAP_BUFFER_CHARS) return
+                            val delta = computeNonOverlappingContinuationSuffix(
+                                accumulated = accumulated.toString(),
+                                continuation = pendingOverlapBuffer.toString()
+                            )
+                            needOverlapFlush = false
+                            pendingOverlapBuffer.setLength(0)
+                            if (delta.isNotEmpty()) {
+                                if (!emittedStart) {
+                                    emittedStart = true
+                                    activeModel = modelName
+                                    emit(GeminiStreamEvent.Started(modelName))
+                                }
+                                accumulated.append(delta)
+                                hopBuffer.append(delta)
+                                hopEmittedToAccumulated = true
+                                emit(GeminiStreamEvent.Chunk(delta))
+                            }
                         }
-                        buffer.append(chunk)
-                        emit(GeminiStreamEvent.Chunk(chunk))
+
+                        try {
+                            val finishReason = streamSseRequest(
+                                apiKey = cleanKey,
+                                modelName = modelName,
+                                prompt = hopPrompt,
+                                maxOutputTokens = maxOutputTokens,
+                                systemInstruction = hopSystem,
+                                turns = hopTurns
+                            ) { chunk ->
+                                if (chunk.isNotEmpty()) {
+                                    if (needOverlapFlush) {
+                                        pendingOverlapBuffer.append(chunk)
+                                        flushOverlapPrefixIfReady(force = false)
+                                    } else {
+                                        if (!emittedStart) {
+                                            emittedStart = true
+                                            activeModel = modelName
+                                            emit(GeminiStreamEvent.Started(modelName))
+                                        }
+                                        accumulated.append(chunk)
+                                        hopBuffer.append(chunk)
+                                        hopEmittedToAccumulated = true
+                                        emit(GeminiStreamEvent.Chunk(chunk))
+                                    }
+                                }
+                            }
+                            flushOverlapPrefixIfReady(force = true)
+
+                            if (hopEmittedToAccumulated || accumulated.isNotEmpty()) {
+                                clearModelCooldown(modelName, cleanKey)
+                                keyManager?.clearKeyCooldown(cleanKey)
+                                activeModel = modelName
+                                runCatching { keyManager?.saveWorkingModel(modelName) }
+                                hopFinishReason = finishReason
+                                hopCompleted = true
+                                break@keyLoop
+                            }
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (invalid: GeminiInvalidApiKeyException) {
+                            invalidKeyError = invalid
+                            keyInvalid = true
+                            if (emittedStart) {
+                                throw StreamAwareException(invalid, true)
+                            }
+                            break
+                        } catch (unavailable: GeminiModelUnavailableException) {
+                            lastError = unavailable
+                            markUnavailable(modelName, unavailable, keyManager)
+                            if (emittedStart) {
+                                throw StreamAwareException(unavailable, true)
+                            }
+                            if (!didRefreshCatalog) {
+                                didRefreshCatalog = true
+                                appendLiveDiscoveredModels(cleanKey, keyManager, queue, cleanKey)
+                            }
+                        } catch (quota: GeminiQuotaExceededException) {
+                            lastError = quota
+                            hitQuotaThisPass = true
+                            val holdMs = (quota.retryAfterMs ?: DEFAULT_QUOTA_COOLDOWN_MS).coerceIn(5_000L, 180_000L)
+                            markRateLimited(modelName, cleanKey, holdMs)
+                            keyManager?.markKeyRateLimited(cleanKey, holdMs, clockMs())
+                            val r = quota.retryAfterMs
+                            if (r != null && (shortestRetryMs == null || r < shortestRetryMs)) {
+                                shortestRetryMs = r
+                            }
+                            if (emittedStart && hopEmittedToAccumulated) {
+                                // Mid-stream interruption after partial output: finish hop so continuation/UI stays intact
+                                if (accumulated.isNotEmpty()) {
+                                    throw StreamAwareException(quota, true)
+                                }
+                            }
+                            if (emittedStart) {
+                                throw StreamAwareException(quota, true)
+                            }
+                        } catch (e: Exception) {
+                            lastError = e
+                            markTransientFailure(modelName, cleanKey)
+                            Timber.w("Gemini stream '$modelName' failed (emitted=$emittedStart): ${e.message}")
+                            if (emittedStart) {
+                                throw StreamAwareException(e, true)
+                            }
+                        }
                     }
+                    if (!keyInvalid) validKeyCount++
                 }
-                if (emittedStart && buffer.isNotEmpty()) {
-                    clearModelCooldown(modelName)
-                    runCatching { keyManager?.saveWorkingModel(modelName) }
-                    emit(GeminiStreamEvent.Completed(buffer.toString(), modelName))
-                    return@flow
+
+                if (hopCompleted) break
+
+                if (validKeyCount == 0 && invalidKeyError != null && !emittedStart) {
+                    throw invalidKeyError
                 }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (invalid: GeminiInvalidApiKeyException) {
-                throw StreamAwareException(invalid, emittedStart)
-            } catch (unavailable: GeminiModelUnavailableException) {
-                lastError = unavailable
-                markUnavailable(modelName, unavailable, keyManager)
-                if (emittedStart) throw StreamAwareException(unavailable, true)
-                if (!didRefreshCatalog) {
-                    didRefreshCatalog = true
-                    appendLiveDiscoveredModels(cleanKey, keyManager, queue)
+
+                val remainingMs = deadlineAtMs - clockMs()
+                val retryWait = shortestRetryMs
+                if (!emittedStart &&
+                    !didInlineQuotaWait &&
+                    hitQuotaThisPass &&
+                    retryWait != null &&
+                    retryWait <= MAX_INLINE_RETRY_AFTER_MS &&
+                    remainingMs > retryWait + 500L
+                ) {
+                    didInlineQuotaWait = true
+                    delayFn(retryWait)
+                    clearQuotaCooldownsForKeys(keys)
+                    continue
                 }
-            } catch (quota: GeminiQuotaExceededException) {
-                lastError = quota
-                markRateLimited(modelName, quota.retryAfterMs)
-                if (emittedStart) throw StreamAwareException(quota, true)
-            } catch (e: Exception) {
-                lastError = e
-                markTransientFailure(modelName)
-                Timber.w("Gemini stream '$modelName' failed (emitted=$emittedStart): ${e.message}")
-                if (emittedStart) throw StreamAwareException(e, true)
+
+                if (emittedStart && hop > 0 && accumulated.isNotEmpty()) {
+                    // Best-effort continuation failed gracefully; finalize existing full text cleanly
+                    hopCompleted = true
+                    hopFinishReason = "STOP"
+                    break
+                }
+
+                throw (lastError ?: GeminiTransientException("Unable to reach Gemini right now."))
+            }
+
+            val shouldAutoContinue =
+                hopFinishReason.equals("MAX_TOKENS", ignoreCase = true) &&
+                    hop < MAX_CONTINUATION_HOPS &&
+                    accumulated.isNotEmpty() &&
+                    clockMs() < deadlineAtMs - 1_500L
+
+            if (!shouldAutoContinue) {
+                break
             }
         }
 
-        throw (lastError ?: GeminiTransientException("Unable to reach Gemini right now."))
+        if (emittedStart && accumulated.isNotEmpty()) {
+            emit(GeminiStreamEvent.Completed(accumulated.toString(), activeModel))
+        } else {
+            throw GeminiTransientException("Unable to reach Gemini right now.")
+        }
     }.flowOn(Dispatchers.IO)
 
     suspend fun streamGenerateContent(
@@ -489,7 +762,8 @@ class GeminiRestClient private constructor(
     private suspend fun appendLiveDiscoveredModels(
         apiKey: String,
         keyManager: GeminiKeyManager?,
-        queue: MutableList<String>
+        queue: MutableList<String>,
+        cooldownKey: String = apiKey
     ) {
         val discovered = runCatching {
             discoverModels(apiKey, keyManager, forceRefresh = true)
@@ -499,7 +773,7 @@ class GeminiRestClient private constructor(
         }.getOrDefault(emptyList())
 
         for (candidate in discovered) {
-            if (candidate !in queue && !isModelCoolingDown(candidate)) {
+            if (candidate !in queue && !isModelCoolingDown(candidate, cooldownKey)) {
                 queue.add(candidate)
             }
         }
@@ -509,7 +783,7 @@ class GeminiRestClient private constructor(
         return try {
             block()
         } catch (transient: GeminiTransientException) {
-            if (retryBackoffMs > 0L) delay(retryBackoffMs)
+            if (retryBackoffMs > 0L) delayFn(retryBackoffMs)
             block()
         }
     }
@@ -519,9 +793,17 @@ class GeminiRestClient private constructor(
         modelName: String,
         prompt: String,
         temperature: Float? = null,
-        maxOutputTokens: Int? = null
+        maxOutputTokens: Int? = null,
+        systemInstruction: String? = null,
+        turns: List<GeminiContentTurn>? = null
     ): String {
-        val bodyJson = buildGenerateRequestJson(prompt, temperature, maxOutputTokens)
+        val bodyJson = buildGenerateRequestJson(
+            prompt = prompt,
+            temperature = temperature,
+            maxOutputTokens = maxOutputTokens,
+            systemInstruction = systemInstruction,
+            turns = turns
+        )
         val encodedModel = encodeModelPathSegment(modelName)
         val request = Request.Builder()
             .url("$baseUrl/models/$encodedModel:generateContent")
@@ -543,9 +825,17 @@ class GeminiRestClient private constructor(
         apiKey: String,
         modelName: String,
         prompt: String,
+        maxOutputTokens: Int? = null,
+        systemInstruction: String? = null,
+        turns: List<GeminiContentTurn>? = null,
         onChunk: suspend (String) -> Unit
-    ) {
-        val bodyJson = buildGenerateRequestJson(prompt)
+    ): String? {
+        val bodyJson = buildGenerateRequestJson(
+            prompt = prompt,
+            maxOutputTokens = maxOutputTokens,
+            systemInstruction = systemInstruction,
+            turns = turns
+        )
         val encodedModel = encodeModelPathSegment(modelName)
         val request = Request.Builder()
             .url("$baseUrl/models/$encodedModel:streamGenerateContent?alt=sse")
@@ -555,6 +845,7 @@ class GeminiRestClient private constructor(
             .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
+        var lastFinishReason: String? = null
         streamClient.newCall(request).awaitResponse().use { response ->
             if (!response.isSuccessful) {
                 val rawErr = response.body.string()
@@ -571,8 +862,11 @@ class GeminiRestClient private constructor(
                             val payload = eventData.toString().trim()
                             eventData.setLength(0)
                             if (payload.isNotEmpty() && payload != "[DONE]") {
-                                val text = extractTextFromResponseJson(payload)
-                                if (text.isNotEmpty()) onChunk(text)
+                                val chunkData = extractChunkDataFromResponseJson(payload)
+                                if (!chunkData.finishReason.isNullOrBlank()) {
+                                    lastFinishReason = chunkData.finishReason
+                                }
+                                if (chunkData.text.isNotEmpty()) onChunk(chunkData.text)
                             }
                         }
                     }
@@ -586,24 +880,65 @@ class GeminiRestClient private constructor(
             if (eventData.isNotEmpty()) {
                 val payload = eventData.toString().trim()
                 if (payload.isNotEmpty() && payload != "[DONE]") {
-                    val text = extractTextFromResponseJson(payload)
-                    if (text.isNotEmpty()) onChunk(text)
+                    val chunkData = extractChunkDataFromResponseJson(payload)
+                    if (!chunkData.finishReason.isNullOrBlank()) {
+                        lastFinishReason = chunkData.finishReason
+                    }
+                    if (chunkData.text.isNotEmpty()) onChunk(chunkData.text)
                 }
             }
         }
+        return lastFinishReason
     }
 
-    private fun isModelCoolingDown(modelName: String): Boolean {
-        val entry = modelHealth[modelName] ?: return false
-        if (clockMs() >= entry.expiresAtMs) {
-            modelHealth.remove(modelName, entry)
-            return false
+    private fun resolveCandidateKeys(apiKey: String, keyManager: GeminiKeyManager?): List<String> {
+        val extras = runCatching { keyManager?.getAllApiKeys(clockMs()) }.getOrNull().orEmpty()
+        return (listOf(apiKey.trim()) + extras).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    private fun quotaHealthKey(modelName: String, apiKey: String): String =
+        "${keyHealthTag(apiKey)}:$modelName"
+
+    private fun isModelCoolingDown(modelName: String, apiKey: String? = null): Boolean {
+        val now = clockMs()
+        val unavailableEntry = modelHealth[modelName]
+        if (unavailableEntry != null) {
+            if (now >= unavailableEntry.expiresAtMs) {
+                modelHealth.remove(modelName, unavailableEntry)
+            } else {
+                return true
+            }
         }
-        return true
+        if (!apiKey.isNullOrBlank()) {
+            val scopedKey = quotaHealthKey(modelName, apiKey)
+            val scopedEntry = modelHealth[scopedKey]
+            if (scopedEntry != null) {
+                if (now >= scopedEntry.expiresAtMs) {
+                    modelHealth.remove(scopedKey, scopedEntry)
+                } else {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
-    private fun clearModelCooldown(modelName: String) {
+    private fun clearModelCooldown(modelName: String, apiKey: String? = null) {
         modelHealth.remove(modelName)
+        if (!apiKey.isNullOrBlank()) {
+            modelHealth.remove(quotaHealthKey(modelName, apiKey))
+        }
+    }
+
+    private fun clearQuotaCooldownsForKeys(keys: List<String>) {
+        val tags = keys.map { "${keyHealthTag(it)}:" }
+        val iterator = modelHealth.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.reason == ModelHealthReason.QUOTA_429 && tags.any { entry.key.startsWith(it) }) {
+                iterator.remove()
+            }
+        }
     }
 
     private fun markUnavailable(
@@ -619,17 +954,17 @@ class GeminiRestClient private constructor(
         runCatching { keyManager?.invalidateModel(modelName) }
     }
 
-    private fun markRateLimited(modelName: String, retryAfterMs: Long?) {
-        val delayMs = (retryAfterMs ?: DEFAULT_QUOTA_COOLDOWN_MS).coerceIn(10_000L, 180_000L)
+    private fun markRateLimited(modelName: String, apiKey: String, retryAfterMs: Long?) {
+        val delayMs = (retryAfterMs ?: DEFAULT_QUOTA_COOLDOWN_MS).coerceIn(5_000L, 180_000L)
         Timber.w("Rate-limited Gemini model '$modelName', cooling down for ${delayMs}ms")
-        modelHealth[modelName] = ModelCooldown(
+        modelHealth[quotaHealthKey(modelName, apiKey)] = ModelCooldown(
             expiresAtMs = clockMs() + delayMs,
             reason = ModelHealthReason.QUOTA_429
         )
     }
 
-    private fun markTransientFailure(modelName: String) {
-        modelHealth[modelName] = ModelCooldown(
+    private fun markTransientFailure(modelName: String, apiKey: String) {
+        modelHealth[quotaHealthKey(modelName, apiKey)] = ModelCooldown(
             expiresAtMs = clockMs() + TRANSIENT_COOLDOWN_MS,
             reason = ModelHealthReason.TRANSIENT_5XX
         )
@@ -651,6 +986,10 @@ class GeminiRestClient private constructor(
         private const val UNAVAILABLE_COOLDOWN_MS = 24L * 60L * 60L * 1000L
         private const val DEFAULT_QUOTA_COOLDOWN_MS = 60_000L
         private const val TRANSIENT_COOLDOWN_MS = 15_000L
+        internal const val DEFAULT_TOTAL_DEADLINE_MS = 25_000L
+        internal const val MAX_INLINE_RETRY_AFTER_MS = 8_000L
+        internal const val MAX_CONTINUATION_HOPS = 2
+        private const val CONTINUATION_OVERLAP_BUFFER_CHARS = 180
 
         private val EXCLUDED_MODEL_TOKENS = listOf(
             "embedding",
@@ -702,16 +1041,39 @@ class GeminiRestClient private constructor(
         internal fun buildGenerateRequestJson(
             prompt: String,
             temperature: Float? = null,
-            maxOutputTokens: Int? = null
+            maxOutputTokens: Int? = null,
+            systemInstruction: String? = null,
+            turns: List<GeminiContentTurn>? = null
         ): String {
+            val contents = JsonArray()
+            if (!turns.isNullOrEmpty()) {
+                for (turn in turns) {
+                    if (turn.text.isBlank()) continue
+                    val role = if (turn.role.equals("model", ignoreCase = true) || turn.role.equals("assistant", ignoreCase = true)) {
+                        "model"
+                    } else {
+                        "user"
+                    }
+                    contents.add(JsonObject().apply {
+                        addProperty("role", role)
+                        add("parts", JsonArray().apply { add(JsonObject().apply { addProperty("text", turn.text) }) })
+                    })
+                }
+            }
             val part = JsonObject().apply { addProperty("text", prompt) }
             val parts = JsonArray().apply { add(part) }
             val content = JsonObject().apply {
                 addProperty("role", "user")
                 add("parts", parts)
             }
-            val contents = JsonArray().apply { add(content) }
+            contents.add(content)
+
             val root = JsonObject().apply {
+                if (!systemInstruction.isNullOrBlank()) {
+                    add("system_instruction", JsonObject().apply {
+                        add("parts", JsonArray().apply { add(JsonObject().apply { addProperty("text", systemInstruction.trim()) }) })
+                    })
+                }
                 add("contents", contents)
                 if (temperature != null || maxOutputTokens != null) {
                     val genCfg = JsonObject()
@@ -723,13 +1085,71 @@ class GeminiRestClient private constructor(
             return root.toString()
         }
 
-        internal fun extractTextFromResponseJson(rawJson: String): String {
-            val root = parseJsonObject(rawJson) ?: return ""
-            val candidates = root.optArray("candidates") ?: return ""
-            if (candidates.size() == 0) return ""
-            val firstCandidate = candidates[0].takeIf { it.isJsonObject }?.asJsonObject ?: return ""
-            val content = firstCandidate.optObject("content") ?: return ""
-            val parts = content.optArray("parts") ?: return ""
+        internal fun buildContinuationPrompt(accumulatedText: String): String {
+            val tail = accumulatedText.takeLast(320).trimStart()
+            return "Continue seamlessly from exact cutoff without repeating any prior text. " +
+                "Previous ending:\n\"\"\"$tail\"\"\"\nContinue immediately:"
+        }
+
+        /**
+         * Returns the suffix of [continuation] that does not overlap the tail of [accumulated].
+         * Strips duplicated boundary phrases created by `MAX_TOKENS` auto-continuation hops.
+         */
+        internal fun computeNonOverlappingContinuationSuffix(
+            accumulated: String,
+            continuation: String
+        ): String {
+            if (accumulated.isEmpty() || continuation.isEmpty()) return continuation
+            val accLower = accumulated
+            val maxOverlap = minOf(accLower.length, continuation.length, 240)
+            for (len in maxOverlap downTo 4) {
+                val suffix = accLower.substring(accLower.length - len)
+                if (continuation.startsWith(suffix)) {
+                    val idxBefore = accLower.length - len - 1
+                    val startsOnBoundary = len >= 8 || idxBefore < 0 || !accLower[idxBefore].isLetterOrDigit()
+                    if (startsOnBoundary) {
+                        return continuation.substring(len)
+                    }
+                }
+            }
+            // Handle leading whitespace difference when continuation restarts on trimmed suffix
+            val trimmedCont = continuation.trimStart()
+            if (trimmedCont.length != continuation.length && trimmedCont.isNotEmpty()) {
+                val maxTrimOverlap = minOf(accLower.length, trimmedCont.length, 240)
+                for (len in maxTrimOverlap downTo 4) {
+                    val suffix = accLower.substring(accLower.length - len)
+                    if (trimmedCont.startsWith(suffix)) {
+                        val idxBefore = accLower.length - len - 1
+                        val startsOnBoundary = len >= 8 || idxBefore < 0 || !accLower[idxBefore].isLetterOrDigit()
+                        if (startsOnBoundary) {
+                            return trimmedCont.substring(len)
+                        }
+                    }
+                }
+            }
+            return continuation
+        }
+
+        internal fun mergeContinuationWithOverlapDedupe(accumulated: String, continuation: String): String =
+            accumulated + computeNonOverlappingContinuationSuffix(accumulated, continuation)
+
+        private fun keyHealthTag(apiKey: String): String {
+            val bytes = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(apiKey.toByteArray(StandardCharsets.UTF_8))
+            return bytes.take(6).joinToString("") { "%02x".format(it) }
+        }
+
+        internal fun extractTextFromResponseJson(rawJson: String): String =
+            extractChunkDataFromResponseJson(rawJson).text
+
+        internal fun extractChunkDataFromResponseJson(rawJson: String): SseChunkData {
+            val root = parseJsonObject(rawJson) ?: return SseChunkData("")
+            val candidates = root.optArray("candidates") ?: return SseChunkData("")
+            if (candidates.size() == 0) return SseChunkData("")
+            val firstCandidate = candidates[0].takeIf { it.isJsonObject }?.asJsonObject ?: return SseChunkData("")
+            val finishReason = firstCandidate.optString("finishReason")
+            val content = firstCandidate.optObject("content") ?: return SseChunkData("", finishReason)
+            val parts = content.optArray("parts") ?: return SseChunkData("", finishReason)
 
             val answerText = StringBuilder()
             for (partEl in parts) {
@@ -738,7 +1158,7 @@ class GeminiRestClient private constructor(
                 val text = partObj.optString("text") ?: continue
                 answerText.append(text)
             }
-            return answerText.toString()
+            return SseChunkData(text = answerText.toString(), finishReason = finishReason)
         }
 
         /**

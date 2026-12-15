@@ -230,9 +230,19 @@ object MessageParser {
 
         val injectedCommand = command // Keep it separate
 
-        // 2. Cloud LLM (Gemini)
+        // 2. Cloud LLM (Gemini with multi-key rotation & token-budgeted context)
         try {
-            val memory = MemoryManager.getAllFactsSummary(context)
+            val memory = ConversationBudgeter.capMemorySummary(MemoryManager.getAllFactsSummary(context))
+            val cappedHistory = if (history.isBlank() || history == "None") {
+                "None"
+            } else {
+                ConversationBudgeter.capToTokenBudget(history, ConversationBudgeter.MAX_ROLLING_SUMMARY_TOKENS)
+            }
+            val cappedEntityContext = if (entityContext.isBlank() || entityContext == "{}") {
+                "{}"
+            } else {
+                ConversationBudgeter.capToTokenBudget(entityContext, ConversationBudgeter.MAX_TURN_TOKENS)
+            }
             val isJarvisActive = preferenceManager.isJarvisVoiceEnabled.first()
             
             val personaPrompt = if (isJarvisActive) {
@@ -242,7 +252,7 @@ object MessageParser {
             }
 
             // Using prompt registry directly, completely stripping duplicate prompt code
-            val prompt = promptRegistry?.buildPrompt(personaPrompt, memory, history, entityContext, injectedCommand) ?: """
+            val prompt = promptRegistry?.buildPrompt(personaPrompt, memory, cappedHistory, cappedEntityContext, injectedCommand) ?: """
                 $personaPrompt
                 Respond in JSON when executing actions, or plain text / JSON CHAT for general conversation.
 
@@ -251,10 +261,10 @@ object MessageParser {
                 $memory
 
                 HISTORY:
-                $history
+                $cappedHistory
 
                 ENTITY CONTEXT:
-                $entityContext
+                $cappedEntityContext
 
                 SCHEMA (Output ONLY JSON for actions):
                 - MESSAGING: {"type": "MESSAGING", "recipient": "Name", "platform": "WhatsApp|Telegram", "message": "Content"}
@@ -531,14 +541,19 @@ object MessageParser {
                     withTimeoutOrNull(15.seconds) { llm.generateResponse(prompt) }
                 }
                 
-                response?.let {
-                    val jsonStart = it.indexOf("{")
-                    val jsonEnd = it.lastIndexOf("}")
-                    if ((jsonStart != -1) && (jsonEnd != -1)) {
-                        val action = parseAiActionJson(it.substring(jsonStart, jsonEnd + 1))
+                response?.let { rawLocalReply ->
+                    val jsonStart = rawLocalReply.indexOf("{")
+                    val jsonEnd = rawLocalReply.lastIndexOf("}")
+                    if ((jsonStart != -1) && (jsonEnd > jsonStart)) {
+                        val action = parseAiActionJson(rawLocalReply.substring(jsonStart, jsonEnd + 1))
                         if (action != null) {
                             return ContextLeakageSanitizer.validateAndSanitize(action)
                         }
+                    }
+                    if (rawLocalReply.isNotBlank()) {
+                        return ContextLeakageSanitizer.validateAndSanitize(
+                            AiAction(type = "CHAT", response = rawLocalReply.trim())
+                        )
                     }
                 }
             }
