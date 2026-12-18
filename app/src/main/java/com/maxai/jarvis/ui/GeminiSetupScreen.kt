@@ -1,7 +1,7 @@
 package com.maxai.jarvis.ui
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -86,8 +86,7 @@ import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
 import com.maxai.jarvis.data.remote.GeminiRestClient
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.data.security.SecondaryProviderPreset
-import com.maxai.jarvis.util.CompatibilityManager
-import com.maxai.jarvis.util.ModelDownloader
+import com.maxai.jarvis.ui.components.LocalModelCatalogCard
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
@@ -157,10 +156,6 @@ fun GeminiSetupScreen(
     var isFallbackConfigured by rememberSaveable { mutableStateOf(false) }
     var fallbackSummaryText by rememberSaveable { mutableStateOf("") }
 
-    var localModelDownloaded by rememberSaveable { mutableStateOf(false) }
-    var localModelSizeMb by rememberSaveable { mutableStateOf(0L) }
-    val localLlmSupported = remember(context) { CompatibilityManager.isLlmSupported(context) }
-
     val cardShape = RoundedCornerShape(MaxRadii.card)
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = colors.accent,
@@ -185,11 +180,7 @@ fun GeminiSetupScreen(
             } else {
                 ""
             }
-            val modelReady = runCatching {
-                ModelDownloader.isModelDownloaded(context, ModelDownloader.ModelType.GEMMA)
-            }.getOrDefault(false)
-            val modelMb = runCatching { ModelDownloader.getDownloadedModelSizeMb(context) }.getOrDefault(0L)
-            listOf(primaryOk, workingModel, masked, encInfo, backups, fallbackCfg, fallbackMasked, modelReady, modelMb)
+            listOf(primaryOk, workingModel, masked, encInfo, backups, fallbackCfg, fallbackMasked)
         }
         hasCustomKey = status[0] as Boolean
         activeModelName = status[1] as String
@@ -205,8 +196,6 @@ fun GeminiSetupScreen(
             fallbackBaseUrl = fallbackCfg.baseUrl
             fallbackModelInput = fallbackCfg.modelName
         }
-        localModelDownloaded = status[7] as Boolean
-        localModelSizeMb = status[8] as Long
     }
 
     LaunchedEffect(keyManager) {
@@ -555,7 +544,7 @@ fun GeminiSetupScreen(
                                     val opened = runCatching {
                                         val intent = Intent(
                                             Intent.ACTION_VIEW,
-                                            Uri.parse("https://aistudio.google.com/app/apikey")
+                                            "https://aistudio.google.com/app/apikey".toUri()
                                         )
                                         context.startActivity(intent)
                                     }.isSuccess
@@ -825,49 +814,12 @@ fun GeminiSetupScreen(
                         }
                     }
 
-                    // On-Device Local Brain Status (+0 MB APK Bloat)
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .adaptiveGlass(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(MaxSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                        ) {
-                            Text(
-                                text = "On-Device Local Brain (Zero APK Bloat)",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = when {
-                                    localModelDownloaded -> "Downloaded on device (${localModelSizeMb} MB) — automatic offline & quota fallback active."
-                                    localLlmSupported -> "Supported on this device (gemma_2b_instruct.bin downloaded on demand only, keeping base APK compact)."
-                                    else -> "Requires Android 11+ (R) and 6GB+ RAM; deterministic offline commands still run with zero model download."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (localModelDownloaded) colors.success else colors.textSecondary
-                            )
-                            if (localModelDownloaded) {
-                                OutlinedButton(
-                                    onClick = {
-                                        coroutineScope.launch {
-                                            withContext(Dispatchers.IO) { ModelDownloader.deleteDownloadedModel(context) }
-                                            refreshKeyStatus()
-                                            snackbarHostState.showSnackbar("Removed local model file")
-                                        }
-                                    },
-                                    modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                                    shape = RoundedCornerShape(MaxRadii.control)
-                                ) {
-                                    Text("Remove Local Model", color = colors.dangerText)
-                                }
-                            }
+                    // On-Device Local Model Catalog (+0 MB APK Bloat, Wi-Fi-aware, SHA-256 verified)
+                    LocalModelCatalogCard(
+                        onStatusMessage = { msg ->
+                            coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                         }
-                    }
+                    )
 
                     // Eval Dashboard & Encryption Info
                     Surface(

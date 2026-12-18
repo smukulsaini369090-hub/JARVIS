@@ -41,6 +41,7 @@ object MessageParser {
 
     @Suppress("DEPRECATION")
     private var llmInference: LlmInference? = null
+    private var loadedModelId: String? = null
     private val llmMutex = Mutex()
     private var idleReleaseJob: Job? = null
     private val parserScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -105,32 +106,43 @@ object MessageParser {
     }
 
     private suspend fun ensureLlmInitialized(context: Context) {
-        if (llmInference != null) {
-            resetIdleTimer()
-            return
-        }
-        
         if (!CompatibilityManager.isLlmSupported(context)) return
+
+        val readyModel = ModelDownloader.resolveReadyModel(context) ?: return
+        val (entry, modelFile) = readyModel
 
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memInfo)
-        if ((memInfo.availMem / (1024 * 1024)) < 400) return
+        val availMb = memInfo.availMem / (1024L * 1024L)
+        if (availMb < maxOf(LocalModelCatalog.MIN_RUNTIME_AVAILABLE_RAM_MB.toLong(), entry.minAvailableRamMb.toLong())) {
+            return
+        }
+
+        if (llmInference != null && loadedModelId == entry.id) {
+            resetIdleTimer()
+            return
+        }
 
         llmMutex.withLock {
-            if (llmInference != null) return@withLock
+            if (llmInference != null && loadedModelId == entry.id) return@withLock
             withContext(Dispatchers.IO) {
-                val modelFile = ModelDownloader.getModelFile(context)
-                if ((modelFile.exists()) && (modelFile.length() > (1000 * 1024 * 1024))) {
+                if (llmInference != null && loadedModelId != entry.id) {
+                    runCatching { llmInference?.close() }
+                    llmInference = null
+                    loadedModelId = null
+                }
+                if (modelFile.exists() && modelFile.length() == entry.sizeBytes) {
                     try {
                         val options = LlmInference.LlmInferenceOptions.builder()
                             .setModelPath(modelFile.absolutePath)
                             .setMaxTokens(512)
                             .build()
                         llmInference = LlmInference.createFromOptions(context, options)
+                        loadedModelId = entry.id
                         resetIdleTimer()
                     } catch (e: Exception) {
-                        Timber.e(e, "LLM Init Error")
+                        Timber.e(e, "LLM Init Error for ${entry.id}")
                     }
                 }
             }
@@ -152,6 +164,7 @@ object MessageParser {
                     Timber.i("System Resource Release: Unloading LLM Model")
                     llmInference?.close()
                     llmInference = null
+                    loadedModelId = null
                 }
             }
         }

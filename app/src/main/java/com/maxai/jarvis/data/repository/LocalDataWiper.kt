@@ -41,6 +41,10 @@ class LocalDataWiper @Inject constructor(
     private val contextManager: ContextManager
 ) {
     suspend fun wipeAll() {
+        wipeAll(includeDownloadedModels = false)
+    }
+
+    suspend fun wipeAll(includeDownloadedModels: Boolean) {
         runCatching {
             context.stopService(Intent(context, MaxWakeWordService::class.java))
         }.onFailure { e ->
@@ -63,6 +67,14 @@ class LocalDataWiper @Inject constructor(
             runCatching { ConversationManager.clear(context) }.onFailure { Timber.w(it, "ConversationManager clear failed") }
             runCatching { contextManager.clearShortTermMemory() }.onFailure { Timber.w(it, "ContextManager clear failed") }
             runCatching { com.maxai.jarvis.util.LastActionRegistry.clear() }.onFailure { Timber.w(it, "LastActionRegistry clear failed") }
+
+            runCatching {
+                com.maxai.jarvis.util.ModelDownloader.clearPartialDownloads(context)
+                if (includeDownloadedModels) {
+                    com.maxai.jarvis.util.MessageParser.forceUnload()
+                    com.maxai.jarvis.util.ModelDownloader.deleteAllModels(context)
+                }
+            }.onFailure { Timber.w(it, "Local model artifact cleanup failed") }
 
             runCatching {
                 File(context.cacheDir, "reports/report_voice_note.m4a").takeIf { it.exists() }?.delete()
