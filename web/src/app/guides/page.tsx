@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, BatteryCharging, ShieldAlert, Smartphone } from "lucide-react";
+import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import { OEM_GUIDES, RESTRICTED_SETTINGS_GUIDE } from "@/lib/catalog";
 import { fetchReleasesFeed } from "@/lib/releases";
@@ -17,10 +18,10 @@ export default async function GuidesPage() {
   const feed = await fetchReleasesFeed();
 
   return (
-    <div id="top" className="min-h-screen overflow-x-clip">
+    <div id="top" className="flex min-h-screen flex-col overflow-x-clip">
       <SiteHeader latestTag={feed.latest.tagName} currentPath="/guides" />
 
-      <main className="mx-auto max-w-6xl space-y-12 px-4 py-10 sm:px-6 sm:py-14">
+      <main className="mx-auto w-full max-w-6xl flex-1 space-y-12 px-4 py-10 sm:px-6 sm:py-14">
         <div className="flex flex-col justify-between gap-4 border-b border-[var(--border-subtle)] pb-8 md:flex-row md:items-end">
           <div className="max-w-2xl">
             <p className="font-mono text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
@@ -158,6 +159,11 @@ export default async function GuidesPage() {
           </div>
         </section>
       </main>
+
+      <SiteFooter
+        latestTag={feed.latest.tagName}
+        latestHtmlUrl={feed.latest.htmlUrl}
+      />
     </div>
   );
 }

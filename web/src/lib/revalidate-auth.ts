@@ -1,6 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 
-export const PORTAL_REVALIDATE_PATHS = ["/", "/commands", "/guides"] as const;
+export const PORTAL_REVALIDATE_PATHS = [
+  "/",
+  "/commands",
+  "/guides",
+  "/llms.txt",
+] as const;
 
 /**
  * Verifies an HTTP Bearer token against an expected secret using SHA-256 + constant-time comparison.

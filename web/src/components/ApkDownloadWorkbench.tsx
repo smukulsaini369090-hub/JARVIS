@@ -115,13 +115,32 @@ export function ApkDownloadWorkbench({
         aria-live="polite"
         className="mt-3.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]"
       >
-        <span className="font-mono font-medium text-[var(--accent-link)]">
-          {deviceGuidance?.badge ?? "Android 10+ APK Guide"}:
-        </span>
-        <span className="text-[var(--text-muted)]">
-          {deviceGuidance?.detail ??
-            "Select 64-bit ARM Release for most Android phones, or open the phone QR below on desktop."}
-        </span>
+        {deviceGuidance?.kind === "desktop" ? (
+          <>
+            <span className="font-mono font-medium text-[var(--accent-link)] sm:hidden">
+              Android 10+ APK Guide:
+            </span>
+            <span className="text-[var(--text-muted)] sm:hidden">
+              Select arm64-v8a Release for most Android 10+ phones, or open the phone QR below.
+            </span>
+            <span className="hidden font-mono font-medium text-[var(--accent-link)] sm:inline">
+              {deviceGuidance.badge}:
+            </span>
+            <span className="hidden text-[var(--text-muted)] sm:inline">
+              {deviceGuidance.detail}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="font-mono font-medium text-[var(--accent-link)]">
+              {deviceGuidance?.badge ?? "Android 10+ APK Guide"}:
+            </span>
+            <span className="text-[var(--text-muted)]">
+              {deviceGuidance?.detail ??
+                "Select 64-bit ARM Release for most Android phones, or open the phone QR below on desktop."}
+            </span>
+          </>
+        )}
       </p>
 
       <div

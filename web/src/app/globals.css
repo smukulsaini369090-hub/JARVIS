@@ -25,7 +25,7 @@
   --bg-canvas: var(--obsidian-950);
   --bg-surface: var(--obsidian-900);
   --bg-elevated: var(--obsidian-850);
-  --bg-glass: rgba(5, 7, 11, 0.94);
+  --bg-glass: rgba(5, 7, 11, 0.98);
   --bg-glass-fallback: var(--obsidian-900);
   --bg-tint-accent: rgba(79, 139, 255, 0.14);
   --bg-tint-verified: rgba(52, 211, 153, 0.12);
@@ -80,7 +80,14 @@ html {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   scroll-behavior: smooth;
+  scroll-padding-top: 7.75rem;
   color-scheme: dark;
+}
+
+@media (min-width: 768px) {
+  html {
+    scroll-padding-top: 5.5rem;
+  }
 }
 
 body {

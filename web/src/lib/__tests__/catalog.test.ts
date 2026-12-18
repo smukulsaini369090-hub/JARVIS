@@ -47,6 +47,14 @@ test("filterPortalCommands filters by chip label and search query cleanly", () =
   assert.equal(screenOnly.length, 1);
   assert.equal(screenOnly[0]?.category, "Navigation & Screen");
   assert.ok(screenOnly[0]?.commands.every((cmd) => cmd.requiresAccessibility));
+
+  const wifiUnhyphenated = filterPortalCommands("wifi", "All");
+  const wifiHyphenated = filterPortalCommands("wi-fi", "All");
+  assert.equal(wifiUnhyphenated.length, 1);
+  assert.equal(wifiHyphenated.length, 1);
+  assert.equal(wifiUnhyphenated[0]?.commands.length, 1);
+  assert.equal(filterPortalCommands("@#$%^&*()", "All").length, 0);
+  assert.equal(filterPortalCommands("<script>alert(1)</script>", "All").length, 0);
 });
 
 test("web portal-catalog.json stays in exact 1:1 parity with Android command_catalog.json", () => {
