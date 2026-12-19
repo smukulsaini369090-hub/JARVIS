@@ -349,6 +349,19 @@ class AppUpdateRepositoryTest {
             )
         )
 
+        // Empty archive signer digest must fail closed when installed certificate is known
+        assertEquals(
+            ApkInstallCompatibility.SignatureMismatch,
+            AppUpdateRepository.resolveApkInstallCompatibility(
+                installedPackageName = "com.maxai.assistant",
+                installedVersionCode = 10002L,
+                installedCertSha256s = certA,
+                archivePackageName = "com.maxai.assistant",
+                archiveVersionCode = 10003L,
+                archiveCertSha256s = emptySet()
+            )
+        )
+
         // Key-rotation / multi-signer overlap should resolve as Compatible when at least one signer matches
         assertEquals(
             ApkInstallCompatibility.Compatible,

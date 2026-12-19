@@ -1,0 +1,13 @@
+title = "JARVIS Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Android Studio PlanningModeManager boolean approvalState UUIDs (no secrets)"
+paths = [
+  '''^\.idea/planningMode\.xml$''',
+]
+regexes = [
+  '''<entry key="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" value="(?:true|false)"\s*/>''',
+]

@@ -253,10 +253,7 @@ class AppUpdateRepository private constructor(
                 .get()
                 .build()
 
-            val call = downloadClient.newCall(request)
-            activeCall = call
-
-            call.awaitResponse().use { response ->
+            executeWithTrustedRedirects(downloadClient, request).use { response ->
                 if (!hasOnlyTrustedGitHubHops(response)) {
                     throw IOException("Blocked redirect to untrusted download host")
                 }
@@ -452,12 +449,47 @@ class AppUpdateRepository private constructor(
             .header("Accept", "text/plain")
             .get()
             .build()
-        return httpClient.newCall(request).awaitResponse().use { response ->
+        return executeWithTrustedRedirects(httpClient, request).use { response ->
             if (!hasOnlyTrustedGitHubHops(response) || !response.isSuccessful) {
                 return@use null
             }
             parseSha256Sums(response.body.string(), assetName)
         }
+    }
+
+    private suspend fun executeWithTrustedRedirects(
+        client: OkHttpClient,
+        initialRequest: Request,
+        maxHops: Int = MAX_REDIRECT_HOPS
+    ): Response {
+        var currentUrl = initialRequest.url
+        if (!isTrustedGitHubUrl(currentUrl.toString())) {
+            throw IOException("Blocked untrusted download host: ${currentUrl.host}")
+        }
+        var currentRequest = initialRequest
+        repeat(maxHops + 1) { hop ->
+            val call = client.newCall(currentRequest)
+            activeCall = call
+            val response = call.awaitResponse()
+            val code = response.code
+            val isRedirect = code == 301 || code == 302 || code == 303 || code == 307 || code == 308
+            if (!isRedirect) {
+                return response
+            }
+            val location = response.header("Location")?.trim()
+            response.close()
+            if (location.isNullOrEmpty() || hop >= maxHops) {
+                throw IOException("Invalid or excessive redirect chain while downloading update")
+            }
+            val nextUrl = currentUrl.resolve(location)
+                ?: throw IOException("Malformed redirect URL while downloading update")
+            if (!isTrustedGitHubUrl(nextUrl.toString())) {
+                throw IOException("Blocked redirect to untrusted host: ${nextUrl.host}")
+            }
+            currentUrl = nextUrl
+            currentRequest = initialRequest.newBuilder().url(nextUrl).build()
+        }
+        throw IOException("Exceeded maximum redirect hops ($maxHops)")
     }
 
     private suspend fun fetchLatestReleaseJson(cachedEtag: String?): String? {
@@ -504,12 +536,14 @@ class AppUpdateRepository private constructor(
         private const val DEFAULT_LATEST_RELEASE_URL =
             "https://api.github.com/repos/smukulsaini369090-hub/JARVIS/releases/latest"
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+        private const val MAX_REDIRECT_HOPS = 5
 
         private fun defaultClient(readTimeoutSec: Long): OkHttpClient {
             return OkHttpClient.Builder()
                 .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
-                .followRedirects(true)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .retryOnConnectionFailure(true)
                 .build()
         }
@@ -741,8 +775,7 @@ class AppUpdateRepository private constructor(
                 )
             }
             if (installedCertSha256s.isNotEmpty() &&
-                archiveCertSha256s.isNotEmpty() &&
-                installedCertSha256s.intersect(archiveCertSha256s).isEmpty()
+                (archiveCertSha256s.isEmpty() || installedCertSha256s.intersect(archiveCertSha256s).isEmpty())
             ) {
                 return ApkInstallCompatibility.SignatureMismatch
             }

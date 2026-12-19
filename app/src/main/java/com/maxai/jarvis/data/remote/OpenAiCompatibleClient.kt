@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -154,15 +155,22 @@ class OpenAiCompatibleClient @VisibleForTesting internal constructor(
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(25, TimeUnit.SECONDS)
                 .writeTimeout(10, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .retryOnConnectionFailure(true)
                 .build()
         }
 
         internal fun validateEndpointBaseUrl(rawUrl: String): String {
             val clean = rawUrl.trim().trimEnd('/')
-            val lower = clean.lowercase(Locale.US)
-            val isLocalTest = lower.startsWith("http://localhost") || lower.startsWith("http://127.0.0.1")
-            if (!lower.startsWith("https://") && !isLocalTest) {
+            val parsed = clean.toHttpUrlOrNull()
+                ?: throw FallbackProviderException("Secondary provider URL is invalid.")
+            if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) {
+                throw FallbackProviderException("Secondary provider URL must not embed credentials.")
+            }
+            val host = parsed.host.lowercase(Locale.US)
+            val isExactLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
+            if (!parsed.isHttps && !isExactLoopback) {
                 throw FallbackProviderException("Secondary provider URL must use HTTPS.")
             }
             return clean

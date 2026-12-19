@@ -14,6 +14,7 @@ test("vercel.json enforces strict Content-Security-Policy and baseline security 
 
   const byKey = new Map(globalRule.headers.map((h) => [h.key, h.value]));
   assert.equal(byKey.get("X-Content-Type-Options"), "nosniff");
+  assert.equal(byKey.get("Strict-Transport-Security"), "max-age=31536000; includeSubDomains");
   assert.equal(byKey.get("X-Frame-Options"), "DENY");
   assert.equal(byKey.get("Referrer-Policy"), "strict-origin-when-cross-origin");
   assert.equal(byKey.get("Permissions-Policy"), "camera=(), microphone=(), geolocation=()");
