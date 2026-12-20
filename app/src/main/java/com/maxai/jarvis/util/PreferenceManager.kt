@@ -41,6 +41,7 @@ class PreferenceManager @Inject constructor(
         private val LAST_RELEASE_ETAG = stringPreferencesKey("last_release_etag")
         private val CACHED_RELEASE_JSON = stringPreferencesKey("cached_latest_release_json")
         private val READINESS_CHECKLIST_DISMISSED = booleanPreferencesKey("readiness_checklist_dismissed")
+        private val LAST_SEEN_EXIT_TIMESTAMP_MS = androidx.datastore.preferences.core.longPreferencesKey("last_seen_exit_timestamp_ms")
         
         // Keys for EncryptedSharedPreferences
         private const val KEY_USER_NAME = "secure_user_name"
@@ -275,6 +276,16 @@ class PreferenceManager @Inject constructor(
                 .remove("$KEY_AUTH_ATTEMPTS_PREFIX$id")
                 .remove("$KEY_AUTH_LAST_MS_PREFIX$id")
                 .commit()
+        }
+    }
+
+    val lastSeenExitTimestampMs: Flow<Long> = context.dataStore.data.map { preferences ->
+        preferences[LAST_SEEN_EXIT_TIMESTAMP_MS] ?: 0L
+    }
+
+    suspend fun setLastSeenExitTimestampMs(timestampMs: Long) {
+        context.dataStore.edit { preferences ->
+            preferences[LAST_SEEN_EXIT_TIMESTAMP_MS] = timestampMs
         }
     }
 

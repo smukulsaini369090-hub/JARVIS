@@ -5,10 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.StrictMode
 import androidx.core.content.ContextCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
-import com.maxai.jarvis.data.repository.AiRepository
 import com.maxai.jarvis.util.*
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -21,7 +21,6 @@ import javax.inject.Inject
 @HiltAndroidApp
 class MaxAiApp : Application() {
 
-    @Inject lateinit var aiRepository: AiRepository
     @Inject lateinit var voiceAssistantController: VoiceAssistantController
     private val appInitScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -52,6 +51,21 @@ class MaxAiApp : Application() {
 
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy.Builder()
+                    .detectDiskReads()
+                    .detectDiskWrites()
+                    .detectNetwork()
+                    .penaltyLog()
+                    .build()
+            )
+            StrictMode.setVmPolicy(
+                StrictMode.VmPolicy.Builder()
+                    .detectLeakedClosableObjects()
+                    .detectActivityLeaks()
+                    .penaltyLog()
+                    .build()
+            )
         }
         
         CpuProfiler.init()
@@ -81,16 +95,40 @@ class MaxAiApp : Application() {
         super.onTrimMemory(level)
         MemoryOptimizer.handleTrimMemory(level) {
             Timber.w("Proactive Memory Defense: Releasing AI resources (Level: $level)")
-            aiRepository.forceUnload()
+            MessageParser.forceUnload()
         }
     }
 
     private fun setupGlobalExceptionHandler() {
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            InstitutionalLogger.error("CRITICAL CRASH in $thread", throwable)
-            InstitutionalLogger.dumpLogsToFile(cacheDir)
+            if (!isOutOfMemoryCauseChain(throwable)) {
+                InstitutionalLogger.error("CRITICAL CRASH in ${thread.name}", throwable)
+                InstitutionalLogger.dumpLogsToFile(cacheDir)
+            }
             defaultHandler?.uncaughtException(thread, throwable)
+        }
+    }
+
+    companion object {
+        private const val MAX_CAUSE_CHAIN_DEPTH = 8
+
+        /**
+         * Cycle-safe walk up to [MAX_CAUSE_CHAIN_DEPTH] causes to avoid heap allocation
+         * or disk writes when handling direct or wrapped [OutOfMemoryError] crashes.
+         */
+        internal fun isOutOfMemoryCauseChain(throwable: Throwable?): Boolean {
+            var current = throwable
+            val visited = mutableListOf<Throwable>()
+            var depth = 0
+            while (current != null && depth < MAX_CAUSE_CHAIN_DEPTH) {
+                if (current is OutOfMemoryError) return true
+                if (visited.any { it === current }) return false
+                visited.add(current)
+                current = current.cause
+                depth++
+            }
+            return false
         }
     }
 }

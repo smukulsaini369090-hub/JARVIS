@@ -221,9 +221,19 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
             
             Timber.d("MaxAI: Accessibility Service connected and Receiver registered")
             
-            // Clipboard Monitoring Setup
+            // Clipboard Monitoring Setup (API 33+ EXTRA_IS_SENSITIVE skipped before ingestion)
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             clipboardListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
+                val clipDesc = cm.primaryClipDescription
+                val isSensitiveClip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    clipDesc?.extras?.getBoolean(
+                        android.content.ClipDescription.EXTRA_IS_SENSITIVE,
+                        false
+                    ) == true
+                if (isSensitiveClip) {
+                    Timber.d("MaxAI: Skipping sensitive clipboard entry (EXTRA_IS_SENSITIVE)")
+                    return@OnPrimaryClipChangedListener
+                }
                 val clip = cm.primaryClip
                 if (clip != null && clip.itemCount > 0) {
                     val text = clip.getItemAt(0).text?.toString()
@@ -627,6 +637,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
         }
         if (sensitivePkg != null) {
             Timber.w("MaxAI: Halted payload extraction on sensitive financial app ($sensitivePkg)")
+            speak(PiiMaskingEngine.FINANCIAL_HALT_SIGNAL)
             return false
         }
         
@@ -1559,7 +1570,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
         val pkg = node.packageName?.toString()
         if (PiiMaskingEngine.isSensitivePackage(pkg)) {
             Timber.w("MaxAI: Skipping macro step capture inside sensitive financial app ($pkg)")
-            speak("Cannot record steps inside sensitive banking or payment apps.")
+            speak(PiiMaskingEngine.FINANCIAL_HALT_SIGNAL)
             return
         }
         val bounds = Rect()

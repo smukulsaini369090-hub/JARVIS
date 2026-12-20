@@ -8,6 +8,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.maxai.jarvis.service.MaxWakeWordService
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.ServiceUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.milliseconds
@@ -55,11 +57,17 @@ class SpeechRepository @Inject constructor(
     private val _isMicActive = MutableStateFlow(false)
     val isMicActive = _isMicActive.asStateFlow()
 
+    private val _ttsStatusNotice = MutableStateFlow<String?>(null)
+    val ttsStatusNotice = _ttsStatusNotice.asStateFlow()
+
     private var isTtsReady = false
     private val micMutex = Mutex()
+    private val micGeneration = AtomicLong(0L)
+    @Volatile
+    private var activeMicGeneration: Long = 0L
 
     init {
-        initializeTts()
+        // Lazy TTS: avoid blocking cold startup by deferring TextToSpeech binding until first speak().
         observeSettings()
     }
 
@@ -115,21 +123,31 @@ class SpeechRepository @Inject constructor(
     fun speak(text: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
         if (text.isBlank()) return
         _isSpeaking.value = true
-        
+        _ttsStatusNotice.value = null
+
         repositoryScope.launch {
+            withContext(Dispatchers.Main) {
+                if (tts == null) {
+                    _ttsStatusNotice.value = "Starting voice engine..."
+                    initializeTts()
+                }
+            }
+
             // Wait up to 3 seconds for TTS to be ready if it's currently initializing
             var retry = 0
             while (!isTtsReady && retry < 30) {
                 delay(100.milliseconds)
                 retry++
             }
-            
+
             if (!isTtsReady) {
                 Timber.e("SpeechRepository: TTS not ready after waiting, re-initializing")
+                _ttsStatusNotice.value = "Voice engine is still starting — reply shown in text."
                 _isSpeaking.value = false
                 withContext(Dispatchers.Main) { initializeTts() }
                 return@launch
             }
+            _ttsStatusNotice.value = null
 
             withContext(Dispatchers.Main) {
                 val result = tts?.speak(text, queueMode, null, "MaxAiTTS_${System.currentTimeMillis()}")
@@ -243,16 +261,21 @@ class SpeechRepository @Inject constructor(
                     } else {
                         Timber.e("SpeechRecognizer Error: $error")
                     }
-                    resetState()
-                    _recognitionError.value = error
-                    
-                    // Force recreation for critical errors
-                    if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || 
+                    val needsDestroy = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                         error == SpeechRecognizer.ERROR_CLIENT ||
                         error == SpeechRecognizer.ERROR_SERVER ||
-                        error == 10) { // TOO_MANY_REQUESTS
+                        error == 10 // TOO_MANY_REQUESTS
+                    resetState(emitMicReleased = !needsDestroy)
+                    _recognitionError.value = error
+
+                    if (needsDestroy) {
                         Timber.w("Critical SpeechRecognizer error ($error), destroying instance...")
-                        destroyRecognizer()
+                        repositoryScope.launch(Dispatchers.Main) {
+                            micMutex.withLock {
+                                destroyRecognizer()
+                                broadcastMicState(false)
+                            }
+                        }
                     }
                 }
                 
@@ -300,6 +323,7 @@ class SpeechRepository @Inject constructor(
             }
 
             // PRE-EMPTIVE MIC RELEASE BROADCAST: Signal Vosk/WakeWordService to yield mic before Android SpeechRecognizer starts
+            activeMicGeneration = micGeneration.incrementAndGet()
             broadcastMicState(true)
 
             val recognizer = getOrInitializeRecognizer()
@@ -325,13 +349,15 @@ class SpeechRepository @Inject constructor(
             }
 
             startWatchdog()
-            
+
             try {
                 recognizer.startListening(intent)
                 Timber.d("SpeechRepository: startListening() called successfully")
             } catch (e: Exception) {
                 Timber.e(e, "SpeechRepository: Runtime error in startListening")
-                resetState()
+                resetState(emitMicReleased = false)
+                destroyRecognizer()
+                broadcastMicState(false)
                 _recognitionError.value = SpeechRecognizer.ERROR_CLIENT
             }
         }
@@ -341,11 +367,14 @@ class SpeechRepository @Inject constructor(
         watchdogJob?.cancel()
         watchdogJob = repositoryScope.launch {
             delay(5.seconds)
-            if (isCurrentlyListening && !_isMicActive.value) {
-                Timber.w("SpeechRepository: Watchdog triggered - Recognizer timed out during initialization")
-                resetState()
-                _recognitionError.value = SpeechRecognizer.ERROR_NETWORK_TIMEOUT
-                destroyRecognizer()
+            micMutex.withLock {
+                if (isCurrentlyListening && !_isMicActive.value) {
+                    Timber.w("SpeechRepository: Watchdog triggered - Recognizer timed out during initialization")
+                    resetState(emitMicReleased = false)
+                    destroyRecognizer()
+                    broadcastMicState(false)
+                    _recognitionError.value = SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+                }
             }
         }
     }
@@ -355,14 +384,16 @@ class SpeechRepository @Inject constructor(
         watchdogJob = null
     }
 
-    private fun resetState() {
+    private fun resetState(emitMicReleased: Boolean = true) {
         stopWatchdog()
         isCurrentlyListening = false
         _isMicActive.value = false
         _rms.value = 0f
         _partialResults.value = null
         _recognitionError.value = null
-        broadcastMicState(false)
+        if (emitMicReleased) {
+            broadcastMicState(false)
+        }
     }
 
     private fun destroyRecognizer() {
@@ -378,16 +409,25 @@ class SpeechRepository @Inject constructor(
     fun cancelListening() {
         repositoryScope.launch(Dispatchers.Main) {
             micMutex.withLock {
-                speechRecognizer?.cancel()
-                resetState()
+                runCatching { speechRecognizer?.cancel() }
+                resetState(emitMicReleased = true)
             }
         }
+    }
+
+    fun sendMicHeartbeat() {
+        val intent = Intent(MaxWakeWordService.ACTION_MIC_HEARTBEAT).apply {
+            setPackage(context.packageName)
+            putExtra(MaxWakeWordService.EXTRA_SESSION_GENERATION, activeMicGeneration)
+        }
+        context.sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
     }
 
     private fun broadcastMicState(isOccupied: Boolean) {
         val action = if (isOccupied) "com.maxai.jarvis.MIC_OCCUPIED" else "com.maxai.jarvis.MIC_RELEASED"
         val intent = Intent(action).apply {
             setPackage(context.packageName)
+            putExtra(MaxWakeWordService.EXTRA_SESSION_GENERATION, activeMicGeneration)
         }
         context.sendBroadcast(intent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
     }

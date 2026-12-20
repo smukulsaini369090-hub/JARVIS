@@ -96,8 +96,8 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                             body = "MAX AI stores your chat messages, learned commands, profile details, and knowledge base inside an encrypted local SQLCipher Room database and Android KeyStore-backed EncryptedSharedPreferences. We do not operate proprietary cloud accounts or sell telemetry."
                         )
                         LegalSectionCard(
-                            title = "2. Accessibility & Screen Context Usage",
-                            body = "When you grant Android Accessibility access, MAX AI inspects visible UI hierarchies strictly during active user-initiated commands (or explicit automation chains) to locate buttons, scroll lists, or compose messages you asked to send."
+                            title = "2. Accessibility, Screen & Clipboard Usage",
+                            body = "When you grant Android Accessibility access, MAX AI inspects visible UI hierarchies strictly during active user-initiated commands (or explicit automation chains) and pauses inside banking/payment apps. During an active voice session, copied text can surface masked quick-action pills (\"Text copied\") and provide sanitized context to your next command; Android 13+ skips clips marked sensitive, whereas Android 10–12 cannot auto-detect sensitive copies."
                         )
                         LegalSectionCard(
                             title = "3. Gemini API Transmission",
@@ -105,7 +105,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                         )
                         LegalSectionCard(
                             title = "4. Complete Local Wipe & User Control",
-                            body = "Using \"Wipe all local memory\" in Settings or \"Wipe Account & Local Memory\" in Profile deletes all local chat transcripts, memory/knowledge tables, custom actions, cached profile credentials, and stored Gemini API keys immediately."
+                            body = "Using \"Wipe local data\" in Settings or Profile deletes local chat transcripts, memory/knowledge tables, custom actions, cached profile credentials, diagnostic logs, transient clipboard text, and stored Gemini API keys immediately. Offline downloaded models are kept on this device."
                         )
                     }
                 }

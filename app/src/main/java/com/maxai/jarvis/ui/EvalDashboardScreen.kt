@@ -1,8 +1,11 @@
 package com.maxai.jarvis.ui
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -176,8 +179,8 @@ fun EvalDashboardScreen(
                                 val versions = PromptVersion.entries
                                 versions.forEachIndexed { index, version ->
                                     val label = when (version) {
-                                        PromptVersion.VERSION_A_VERBOSE -> "Verbose CoT"
-                                        PromptVersion.VERSION_B_CONCISE -> "Token-Optimized"
+                                        PromptVersion.VERSION_A_VERBOSE -> "Detailed"
+                                        PromptVersion.VERSION_B_CONCISE -> "Shorter & faster"
                                     }
                                     SegmentedButton(
                                         selected = activeVersion == version,
@@ -203,9 +206,9 @@ fun EvalDashboardScreen(
                             Text(
                                 text = when (activeVersion) {
                                     PromptVersion.VERSION_A_VERBOSE ->
-                                        "Includes full multi-step Chain-of-Thought decomposition examples for highest automation reliability."
+                                        "Gives the AI more step-by-step guidance for tricky multi-step screen tasks."
                                     PromptVersion.VERSION_B_CONCISE ->
-                                        "Compresses system boilerplate cleanly to minimize latency and Gemini input token usage."
+                                        "Shorter system instructions for faster replies and lower API token usage."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary
@@ -254,7 +257,7 @@ fun EvalDashboardScreen(
                                 Spacer(Modifier.width(MaxSpacing.sm))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Active Variant Preview",
+                                        text = "Example preview (sample data, not your history)",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = colors.textPrimary
                                     )
@@ -267,9 +270,20 @@ fun EvalDashboardScreen(
                                 IconButton(
                                     onClick = {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        clipboard?.setPrimaryClip(ClipData.newPlainText("Prompt Preview", previewPrompt))
+                                        val clip = ClipData.newPlainText("Sample Prompt Preview", previewPrompt)
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            clip.description.extras = PersistableBundle().apply {
+                                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                            }
+                                        }
+                                        clipboard?.setPrimaryClip(clip)
                                         coroutineScope.launch {
-                                            snackbarHostState.showSnackbar("Prompt template copied")
+                                            val msg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                "Sample template copied (hidden in clipboard preview)"
+                                            } else {
+                                                "Sample template copied"
+                                            }
+                                            snackbarHostState.showSnackbar(msg)
                                         }
                                     },
                                     modifier = Modifier.size(MaxSpacing.touchTargetMin)

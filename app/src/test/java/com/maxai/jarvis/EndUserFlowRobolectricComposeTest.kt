@@ -420,7 +420,7 @@ class EndUserFlowRobolectricComposeTest {
         composeRule.onNodeWithContentDescription("Send message").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Executed Turn on Flashlight", substring = true)
+            composeRule.onAllNodesWithText("Done — Turn on Flashlight", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
         verify(systemRepo).toggleFlashlight(true)

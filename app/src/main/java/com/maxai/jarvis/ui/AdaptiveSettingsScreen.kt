@@ -354,6 +354,20 @@ fun SettingsListPane(
     val layoutDirection = LocalLayoutDirection.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var isWiping by remember { mutableStateOf(false) }
+    var exitNotice by remember { mutableStateOf<com.maxai.jarvis.util.ProcessExitNotice?>(null) }
+    val lastSeenExitTs by preferenceManager.lastSeenExitTimestampMs.collectAsStateWithLifecycle(initialValue = 0L)
+
+    androidx.compose.runtime.LaunchedEffect(lastSeenExitTs, status.isWakeWordEnabled) {
+        val detected = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.maxai.jarvis.util.DiagnosticsEngine.readLatestProcessExitNotice(context, lastSeenExitTs)
+        }
+        exitNotice = if (detected != null && (detected.timestampMs > 0L || status.isWakeWordEnabled)) {
+            detected
+        } else {
+            null
+        }
+    }
     var showCompatibilityDetails by remember { mutableStateOf(false) }
     var showReadinessSheet by remember { mutableStateOf(false) }
     val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
@@ -574,7 +588,51 @@ fun SettingsListPane(
                 }
 
                 item(key = "optimization_card", contentType = "status") {
-                    OEMOptimizationCard(status.isIgnoringBatteryOptimizations)
+                    Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                        val activeExit = exitNotice
+                        if (activeExit != null) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(MaxRadii.card),
+                                color = colors.warningContainer.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, colors.warningText.copy(alpha = 0.3f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(MaxSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                                ) {
+                                    Text(
+                                        text = activeExit.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onWarningContainer
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                                        if (activeExit.isOemOrMemoryKill && OEMManager.isHeavySkin()) {
+                                            TextButton(
+                                                onClick = { OEMManager.openAutostartSettings(context) }
+                                            ) {
+                                                Text("Battery settings", color = colors.warningText)
+                                            }
+                                        }
+                                        if (activeExit.timestampMs > 0L) {
+                                            TextButton(
+                                                onClick = {
+                                                    val ts = activeExit.timestampMs
+                                                    exitNotice = null
+                                                    coroutineScope.launch {
+                                                        preferenceManager.setLastSeenExitTimestampMs(ts)
+                                                    }
+                                                }
+                                            ) {
+                                                Text("Dismiss", color = colors.onWarningContainer)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        OEMOptimizationCard(status.isIgnoringBatteryOptimizations)
+                    }
                 }
 
                 item(key = "accessibility_status", contentType = "status") {
@@ -904,7 +962,7 @@ fun SettingsListPane(
                     ) {
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(MaxSpacing.sm))
-                        Text("Wipe all local memory", style = MaterialTheme.typography.labelLarge)
+                        Text("Wipe local data", style = MaterialTheme.typography.labelLarge)
                     }
                     Spacer(modifier = Modifier.height(MaxSpacing.lg))
                 }
@@ -977,24 +1035,32 @@ fun SettingsListPane(
 
     if (showDeleteDialog) {
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
+            onDismissRequest = { if (!isWiping) showDeleteDialog = false },
             containerColor = colors.surfaceElevated,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
             shape = RoundedCornerShape(MaxRadii.card),
             confirmButton = {
-                TextButton(onClick = {
-                    settingsViewModel.wipeAllLocalMemory {
-                        showDeleteDialog = false
+                TextButton(
+                    enabled = !isWiping,
+                    onClick = {
+                        isWiping = true
+                        settingsViewModel.wipeAllLocalMemory {
+                            isWiping = false
+                            showDeleteDialog = false
+                        }
                     }
-                }) { Text("Confirm", color = colors.dangerText) }
+                ) { Text(if (isWiping) "Clearing..." else "Wipe local data", color = colors.dangerText) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel", color = colors.textSecondary) }
+                TextButton(
+                    enabled = !isWiping,
+                    onClick = { showDeleteDialog = false }
+                ) { Text("Cancel", color = colors.textSecondary) }
             },
-            title = { Text("Wipe all data?") },
+            title = { Text("Wipe local data?") },
             text = {
-                Text("This permanently erases your local account, chat history, knowledge base, notes, custom commands, saved preferences, and API keys.")
+                Text("This permanently erases your local account, chat history, knowledge base, notes, custom commands, diagnostic logs, saved preferences, and API keys. Offline downloaded models are kept on this device.")
             }
         )
     }
@@ -1181,13 +1247,31 @@ fun CompatibilityReportCard(onClick: () -> Unit) {
 fun OEMOptimizationCard(isIgnoringBattery: Boolean) {
     val context = LocalContext.current
     val brand = remember { OEMManager.getDeviceBrand() }
+    val isHeavyOem = remember { OEMManager.isHeavySkin() }
     val haptic = LocalHapticFeedback.current
     val colors = MaxTheme.colors
 
-    val accentTint = if (isIgnoringBattery) colors.success else colors.dangerText
-    val surfaceColor = if (isIgnoringBattery) colors.surfaceRaised else colors.dangerContainer
-    val headingColor = if (isIgnoringBattery) colors.textPrimary else colors.onDangerContainer
-    val bodyColor = if (isIgnoringBattery) colors.textSecondary else colors.onDangerContainer.copy(alpha = 0.88f)
+    // Keep OEM battery tips calm (amber/neutral, never alarmist red on Pixels)
+    val accentTint = when {
+        isIgnoringBattery -> colors.success
+        isHeavyOem -> colors.warningText
+        else -> colors.accentText
+    }
+    val surfaceColor = when {
+        isIgnoringBattery -> colors.surfaceRaised
+        isHeavyOem -> colors.warningContainer.copy(alpha = 0.72f)
+        else -> colors.surfaceRaised
+    }
+    val headingColor = when {
+        isIgnoringBattery -> colors.textPrimary
+        isHeavyOem -> colors.onWarningContainer
+        else -> colors.textPrimary
+    }
+    val bodyColor = when {
+        isIgnoringBattery -> colors.textSecondary
+        isHeavyOem -> colors.onWarningContainer.copy(alpha = 0.9f)
+        else -> colors.textSecondary
+    }
 
     Surface(
         onClick = {
@@ -1204,14 +1288,20 @@ fun OEMOptimizationCard(isIgnoringBattery: Boolean) {
         Column(Modifier.padding(MaxSpacing.lg)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = if (isIgnoringBattery) Icons.Rounded.AutoFixHigh else Icons.Rounded.Warning,
+                    imageVector = Icons.Rounded.AutoFixHigh,
                     contentDescription = null,
                     tint = accentTint,
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(Modifier.width(MaxSpacing.md))
                 Text(
-                    text = if (isIgnoringBattery) "Background optimization for $brand" else "Fix background restrictions",
+                    text = if (isIgnoringBattery) {
+                        "Background settings for $brand"
+                    } else if (isHeavyOem) {
+                        "Optional battery tip ($brand)"
+                    } else {
+                        "Background battery settings"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = headingColor
@@ -1221,8 +1311,10 @@ fun OEMOptimizationCard(isIgnoringBattery: Boolean) {
             Text(
                 text = if (isIgnoringBattery) {
                     OEMManager.getOptimizationGuidance()
+                } else if (isHeavyOem) {
+                    "If 'Hey Max' stops listening after screen lock, allow background activity in $brand settings. ${OEMManager.getOptimizationGuidance()}"
                 } else {
-                    "System battery rules may stop background voice detection. Enable unrestricted battery access."
+                    "Only needed if you use background 'Hey Max' wake-word listening and it pauses overnight."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = bodyColor

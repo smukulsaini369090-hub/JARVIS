@@ -96,6 +96,7 @@ fun ProfileScreen(
     val colors = MaxTheme.colors
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var isWiping by remember { mutableStateOf(false) }
     var showLogoutConfirm by rememberSaveable { mutableStateOf(false) }
     var imageLoadFailed by remember(profile.imageUri) { mutableStateOf(false) }
 
@@ -413,7 +414,7 @@ fun ProfileScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(MaxSpacing.sm))
-                            Text("Wipe Account & Local Memory", fontWeight = FontWeight.SemiBold)
+                            Text("Wipe local data", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -462,34 +463,41 @@ fun ProfileScreen(
 
     if (showDeleteConfirm) {
         AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
+            onDismissRequest = { if (!isWiping) showDeleteConfirm = false },
             containerColor = colors.surfaceElevated,
             titleContentColor = colors.dangerText,
             textContentColor = colors.textSecondary,
             shape = RoundedCornerShape(MaxRadii.card),
-            title = { Text("Wipe account and local data?", fontWeight = FontWeight.SemiBold) },
+            title = { Text("Wipe local data?", fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
-                    "This permanently removes local credentials, chat transcripts, knowledge vault entries, learned commands, and stored API keys from this device.",
+                    "This permanently erases your local account, chat history, knowledge base, notes, custom commands, diagnostic logs, saved preferences, and API keys. Offline downloaded models are kept on this device.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
                 Button(
+                    enabled = !isWiping,
                     onClick = {
-                        showDeleteConfirm = false
-                        viewModel.deleteAccount()
+                        isWiping = true
+                        viewModel.deleteAccount {
+                            isWiping = false
+                            showDeleteConfirm = false
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.danger,
                         contentColor = colors.onDanger
                     )
                 ) {
-                    Text("Wipe All")
+                    Text(if (isWiping) "Clearing..." else "Wipe local data")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
+                TextButton(
+                    enabled = !isWiping,
+                    onClick = { showDeleteConfirm = false }
+                ) {
                     Text("Cancel", color = colors.accentText)
                 }
             }

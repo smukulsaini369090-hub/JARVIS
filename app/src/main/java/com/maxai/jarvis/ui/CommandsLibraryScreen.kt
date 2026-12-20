@@ -294,6 +294,13 @@ fun CommandsLibraryScreen(
                             leadingIcon = {
                                 Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textSecondary)
                             },
+                            supportingText = {
+                                Text(
+                                    text = "Offline quick commands cover core device and top Hindi/English actions. Broader Hindi/Hinglish requests use your BYOK Gemini key.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textMuted
+                                )
+                            },
                             trailingIcon = {
                                 if (searchQuery.isNotEmpty()) {
                                     IconButton(

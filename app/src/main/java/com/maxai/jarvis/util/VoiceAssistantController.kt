@@ -82,10 +82,33 @@ class VoiceAssistantController @Inject constructor(
     private var accessibilityServiceReference: com.maxai.jarvis.MaxAiAccessibilityService? = null
     private var isSessionActive = false
     private var transientTimeoutRetries = 0
+    private var consecutiveSpeechErrors = 0
+    private var busyRetryUsed = false
+    private var cachedCanDrawOverlays: Boolean = false
+    private var lastEdgeGlowSemanticClass: Class<*>? = null
+    private var heartbeatJob: Job? = null
 
     companion object {
         private const val MEDIA_COOLDOWN_MS = 6000L // 6 seconds immunity after playing music
         private const val MAX_TRANSIENT_TIMEOUT_RETRIES = 1
+        internal const val MAX_CONSECUTIVE_SPEECH_ERRORS = 5
+        private const val MIC_HEARTBEAT_INTERVAL_MS = 15_000L
+
+        internal fun mapSpeechErrorToUserMessage(error: Int): String = when (error) {
+            android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                "Microphone permission needed"
+            android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                "Microphone is busy — try again"
+            android.speech.SpeechRecognizer.ERROR_NETWORK,
+            android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                "Connection timed out — try again or type"
+            android.speech.SpeechRecognizer.ERROR_CLIENT ->
+                "Voice input interrupted — tap to retry"
+            android.speech.SpeechRecognizer.ERROR_SERVER ->
+                "Speech service unavailable — try again or type"
+            10 -> "Too many voice requests — wait a moment"
+            else -> "Couldn't hear clearly — tap to retry"
+        }
 
         private val CONVERSATIONAL_QUESTION_PREFIXES = listOf(
             "what ", "how ", "why ", "when ", "where ", "who ", "explain ",
@@ -141,13 +164,7 @@ class VoiceAssistantController @Inject constructor(
 
         return when (executeActionOutcome(action)) {
             com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.EXECUTED -> {
-                val targetLabel = listOfNotNull(action.target, action.value)
-                    .firstOrNull { it.isNotBlank() }
-                if (targetLabel != null) {
-                    "Executed **$cleanCommand** (`${action.type}: $targetLabel`)."
-                } else {
-                    "Executed **$cleanCommand** (`${action.type}`)."
-                }
+                "Done — **$cleanCommand**."
             }
             com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.CANCELLED_BY_USER ->
                 "Cancelled **$cleanCommand**."
@@ -188,6 +205,8 @@ class VoiceAssistantController @Inject constructor(
             speechRepository.recognitionResults.collect { result ->
                 result?.let { command ->
                     transientTimeoutRetries = 0
+                    consecutiveSpeechErrors = 0
+                    busyRetryUsed = false
                     if (isDictationMode) {
                         accessibilityServiceReference?.handleDictation(command)
                         startListening()
@@ -218,34 +237,37 @@ class VoiceAssistantController @Inject constructor(
         }
 
         serviceScope.launch {
-            var errorCount = 0
             speechRepository.recognitionError.collect { error ->
                 if (error != null) {
-                    val isTimeout = error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || 
-                                   error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                    
+                    val isTimeout = error == android.speech.SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+
                     if (isTimeout) {
                         Timber.d("VoiceAssistantController: Speech Timeout/No-Match")
                         _status.value = MaxAiStatus.Idle
                     } else {
-                        errorCount++
-                        Timber.e("VoiceAssistantController: Speech Error ($errorCount): $error")
-                        
-                        val errorMessage = when (error) {
-                            android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Permission Denied"
-                            android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Mic Busy"
-                            android.speech.SpeechRecognizer.ERROR_NETWORK, android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network Error"
-                            android.speech.SpeechRecognizer.ERROR_CLIENT -> "Client Error"
-                            android.speech.SpeechRecognizer.ERROR_SERVER -> "Server Error"
-                            10 -> "Too Many Requests (Rate Limit)"
-                            else -> "Speech Error ($error)"
+                        // Single bounded retry on ERROR_RECOGNIZER_BUSY (e.g. Vosk finishing HAL release)
+                        if (error == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY && !busyRetryUsed && isSessionActive) {
+                            busyRetryUsed = true
+                            retryListeningJob?.cancel()
+                            retryListeningJob = serviceScope.launch {
+                                delay(220.milliseconds)
+                                if (isSessionActive && !speechRepository.isSpeaking.value) {
+                                    startListening(force = true)
+                                }
+                            }
+                            return@collect
                         }
+                        consecutiveSpeechErrors++
+                        Timber.e("VoiceAssistantController: Speech Error ($consecutiveSpeechErrors): $error")
+                        val errorMessage = mapSpeechErrorToUserMessage(error)
                         _status.value = MaxAiStatus.Error(errorMessage)
                     }
-                    
+
                     if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         retryListeningJob?.cancel()
                         retryListeningJob = null
+                        speechRepository.cancelListening()
                         return@collect
                     }
 
@@ -254,6 +276,7 @@ class VoiceAssistantController @Inject constructor(
                         Timber.w("VoiceAssistantController: Error during media playback. Aborting auto-retry loop.")
                         retryListeningJob?.cancel()
                         retryListeningJob = null
+                        speechRepository.cancelListening()
                         _status.value = MaxAiStatus.Idle
                         return@collect
                     }
@@ -283,22 +306,35 @@ class VoiceAssistantController @Inject constructor(
                         return@collect
                     }
 
-                    // Special handling for rate limit (Error 10)
+                    // Hard cap on consecutive non-timeout errors (never reset on null emissions from resetState())
+                    if (!isTimeout && consecutiveSpeechErrors >= MAX_CONSECUTIVE_SPEECH_ERRORS) {
+                        retryListeningJob?.cancel()
+                        retryListeningJob = null
+                        speechRepository.cancelListening()
+                        _status.value = MaxAiStatus.Error("Listening paused after repeated errors — tap to retry")
+                        serviceScope.launch {
+                            delay(2500.milliseconds)
+                            if (_status.value is MaxAiStatus.Error) {
+                                _status.value = MaxAiStatus.Idle
+                            }
+                        }
+                        return@collect
+                    }
+
+                    // Special handling for rate limit (Error 10) with exponential backoff + jitter
                     val baseDelay = if (error == 10) 3000L else if (isTimeout) 500L else 1000L
-                    val delayTime = if (isTimeout) baseDelay else baseDelay * (1 shl (errorCount.coerceAtMost(5)))
+                    val expFactor = if (isTimeout) 1 else (1 shl (consecutiveSpeechErrors.coerceIn(1, 5) - 1))
+                    val jitter = if (isTimeout) 0L else (0L..350L).random()
+                    val delayTime = baseDelay * expFactor + jitter
                     retryListeningJob?.cancel()
                     retryListeningJob = serviceScope.launch {
                         delay(delayTime.milliseconds)
-                        if (!isTimeout && errorCount > 10) {
-                            delay(30.seconds)
-                            errorCount = 0
-                        }
-                        if (isSessionActive && !speechRepository.isSpeaking.value) {
+                        if (isSessionActive && !speechRepository.isSpeaking.value &&
+                            (isTimeout || consecutiveSpeechErrors < MAX_CONSECUTIVE_SPEECH_ERRORS)
+                        ) {
                             startListening()
                         }
                     }
-                } else {
-                    errorCount = 0
                 }
             }
         }
@@ -366,8 +402,8 @@ class VoiceAssistantController @Inject constructor(
             chips.add(com.maxai.jarvis.overlay.ClipboardChip("Translate", "translate copied text"))
             chips.add(com.maxai.jarvis.overlay.ClipboardChip("Analyze", "search for $text"))
 
-            val snippet = if (text.length > 20) text.take(17) + "..." else text
-            _status.value = com.maxai.jarvis.overlay.MaxAiStatus.Clipboard(snippet, chips)
+            // Never expose raw copied characters on the floating overlay pill (shoulder-surfing guard)
+            _status.value = com.maxai.jarvis.overlay.MaxAiStatus.Clipboard("Text copied", chips)
             
             // Auto-dismiss after 10 seconds
             delay(10.seconds)
@@ -377,6 +413,17 @@ class VoiceAssistantController @Inject constructor(
                     startListening()
                 }
             }
+        }
+    }
+
+    /**
+     * Side-effect-free cleanup invoked by LocalDataWiper: clears in-memory clipboard PII
+     * and dismisses any active Clipboard pill without starting TTS or voice sessions.
+     */
+    fun clearTransientClipboardState() {
+        lastCopiedText = null
+        if (_status.value is com.maxai.jarvis.overlay.MaxAiStatus.Clipboard) {
+            _status.value = com.maxai.jarvis.overlay.MaxAiStatus.Idle
         }
     }
 
@@ -461,14 +508,38 @@ class VoiceAssistantController @Inject constructor(
         serviceScope.cancel()
     }
 
+    private fun ensureMicHeartbeatStarted() {
+        if (heartbeatJob?.isActive == true) return
+        heartbeatJob = serviceScope.launch {
+            while (isSessionActive) {
+                delay(MIC_HEARTBEAT_INTERVAL_MS.milliseconds)
+                val st = _status.value
+                val activeWork = isDictationMode || isProcessingCommand || speechRepository.isSpeaking.value ||
+                    st is MaxAiStatus.Dictating || st is MaxAiStatus.Processing || st is MaxAiStatus.Executing
+                if (activeWork) {
+                    speechRepository.sendMicHeartbeat()
+                }
+            }
+        }
+    }
+
+    private fun refreshOverlayPermissionCache() {
+        cachedCanDrawOverlays = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+    }
+
     fun startSession() {
         if (isSessionActive) {
             Timber.d("VoiceAssistantController: startSession ignored - session already active.")
             return
         }
         suppressAutoResumeAfterSpeech = false
+        consecutiveSpeechErrors = 0
+        busyRetryUsed = false
+        refreshOverlayPermissionCache()
+        lastEdgeGlowSemanticClass = null
         isSessionActive = true
         ensureMediaMonitoringStarted()
+        ensureMicHeartbeatStarted()
         serviceScope.launch {
             if (!isSessionActive) return@launch
             Timber.d("VoiceAssistantController: Starting Session")
@@ -657,8 +728,13 @@ class VoiceAssistantController @Inject constructor(
         isSessionActive = false
         startedFromInAppUi = false
         suppressAutoResumeAfterSpeech = false
+        consecutiveSpeechErrors = 0
+        busyRetryUsed = false
+        lastEdgeGlowSemanticClass = null
         mediaMonitorJob?.cancel()
         mediaMonitorJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
         retryListeningJob?.cancel()
         retryListeningJob = null
         autoResumeJob?.cancel()
@@ -693,6 +769,13 @@ class VoiceAssistantController @Inject constructor(
     // ---------------------------------------------------------------------------
 
     private fun syncEdgeGlow(status: MaxAiStatus) {
+        val statusClass = status::class.java
+        if (statusClass == lastEdgeGlowSemanticClass) {
+            // Skip 30 Hz binder IPC & redundant StateFlow writes on RMS-only updates.
+            return
+        }
+        lastEdgeGlowSemanticClass = statusClass
+        refreshOverlayPermissionCache()
         if (isAuraVisible(status)) {
             showEdgeGlow()
         } else {
@@ -711,11 +794,18 @@ class VoiceAssistantController @Inject constructor(
         val windowType = if (accessibilityServiceReference != null && isEdgeGlowBoundToService) {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         } else {
-            if (!runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)) return
+            if (!cachedCanDrawOverlays) return
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
-        manager.show(statusFlow = status, windowType = windowType)
-        _isSystemEdgeGlowActive.value = manager.isShowing
+        runCatching {
+            manager.show(statusFlow = status, windowType = windowType)
+        }.onFailure { err ->
+            Timber.w(err, "EdgeGlowOverlayManager.show failed cleanly")
+        }
+        val showing = manager.isShowing
+        if (_isSystemEdgeGlowActive.value != showing) {
+            _isSystemEdgeGlowActive.value = showing
+        }
     }
 
     /**
@@ -724,7 +814,9 @@ class VoiceAssistantController @Inject constructor(
      */
     private fun hideEdgeGlow() {
         edgeGlowOverlayManager?.hide()
-        _isSystemEdgeGlowActive.value = false
+        if (_isSystemEdgeGlowActive.value) {
+            _isSystemEdgeGlowActive.value = false
+        }
     }
 
     fun autoResumeListening(delayBeforeStartMs: Long = 400L) {
@@ -842,7 +934,11 @@ class VoiceAssistantController @Inject constructor(
                     }
                 } else "Accessibility Disabled"
 
-                val entityCtx = """{"accessibilityEnabled": ${accessibilityServiceReference != null}, "visualContext": "${visualContext.replace("\n", " ").replace("\"", "'")}", "clipboard": "${lastCopiedText?.take(1000)?.replace("\n", " ")?.replace("\"", "'")}"}"""
+                val safeClipboard = PiiMaskingEngine.sanitize(lastCopiedText)
+                    .take(1000)
+                    .replace("\n", " ")
+                    .replace("\"", "'")
+                val entityCtx = """{"accessibilityEnabled": ${accessibilityServiceReference != null}, "visualContext": "${visualContext.replace("\n", " ").replace("\"", "'")}", "clipboard": "$safeClipboard"}"""
                 
                 val aiAction = aiRepository.parseCommand(cleanCommand, history, entityCtx)
                 

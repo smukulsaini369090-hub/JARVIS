@@ -134,8 +134,8 @@ fun DisclosureScreen(
                         )
                         DisclosureItem(
                             icon = Icons.Rounded.Visibility,
-                            title = "On-Demand Screen Context",
-                            description = "Screen text or UI hierarchy is never collected in the background. It is checked only during an active screen command you explicitly trigger."
+                            title = "On-Demand Screen & Clipboard Context",
+                            description = "Screen hierarchy is read only during active screen commands you trigger. When Accessibility is on during a voice session, copied text may trigger quick-action pills (preview hidden as \"Text copied\") and be attached to your next command. Android 13+ automatically skips items flagged sensitive; Android 10–12 cannot auto-detect sensitive copies."
                         )
                         DisclosureItem(
                             icon = Icons.Rounded.Lock,

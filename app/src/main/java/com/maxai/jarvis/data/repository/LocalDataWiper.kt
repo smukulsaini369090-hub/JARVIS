@@ -12,11 +12,15 @@ import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.service.MaxWakeWordService
 import com.maxai.jarvis.util.ContextManager
 import com.maxai.jarvis.util.ConversationManager
+import com.maxai.jarvis.util.InstitutionalLogger
 import com.maxai.jarvis.util.MemoryManager
 import com.maxai.jarvis.util.PreferenceManager
+import com.maxai.jarvis.util.VoiceAssistantController
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.File
 import javax.inject.Inject
@@ -40,6 +44,9 @@ class LocalDataWiper @Inject constructor(
     private val geminiKeyManager: GeminiKeyManager,
     private val contextManager: ContextManager
 ) {
+    @Inject
+    lateinit var voiceAssistantControllerLazy: dagger.Lazy<VoiceAssistantController>
+
     suspend fun wipeAll() {
         wipeAll(includeDownloadedModels = false)
     }
@@ -47,6 +54,11 @@ class LocalDataWiper @Inject constructor(
     suspend fun wipeAll(includeDownloadedModels: Boolean) {
         runCatching {
             context.stopService(Intent(context, MaxWakeWordService::class.java))
+            if (MaxWakeWordService.isRunning.value) {
+                withTimeoutOrNull(WAKE_WORD_TEARDOWN_TIMEOUT_MS) {
+                    MaxWakeWordService.isRunning.first { !it }
+                }
+            }
         }.onFailure { e ->
             Timber.w(e, "Failed to stop MaxWakeWordService during wipe")
         }
@@ -67,6 +79,12 @@ class LocalDataWiper @Inject constructor(
             runCatching { ConversationManager.clear(context) }.onFailure { Timber.w(it, "ConversationManager clear failed") }
             runCatching { contextManager.clearShortTermMemory() }.onFailure { Timber.w(it, "ContextManager clear failed") }
             runCatching { com.maxai.jarvis.util.LastActionRegistry.clear() }.onFailure { Timber.w(it, "LastActionRegistry clear failed") }
+            runCatching {
+                if (::voiceAssistantControllerLazy.isInitialized) {
+                    voiceAssistantControllerLazy.get().clearTransientClipboardState()
+                }
+            }.onFailure { Timber.w(it, "Transient clipboard state clear failed") }
+            runCatching { InstitutionalLogger.clear() }.onFailure { Timber.w(it, "InstitutionalLogger clear failed") }
 
             runCatching {
                 com.maxai.jarvis.util.ModelDownloader.clearPartialDownloads(context)
@@ -83,5 +101,9 @@ class LocalDataWiper @Inject constructor(
                 File(context.cacheDir, "updates").takeIf { it.exists() }?.deleteRecursively()
             }.onFailure { Timber.w(it, "Temp cache file cleanup failed") }
         }
+    }
+
+    companion object {
+        private const val WAKE_WORD_TEARDOWN_TIMEOUT_MS = 2_000L
     }
 }

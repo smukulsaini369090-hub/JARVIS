@@ -40,6 +40,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
@@ -130,21 +132,28 @@ class EdgeGlowOverlayManager(
             return
         }
 
+        val initialStatus = statusFlow.value
+        val initialAuraVisible = isAuraVisible(initialStatus)
+        val initialSemanticStatus = normalizeSemanticStatus(initialStatus)
+        val auraVisibleFlow = statusFlow.map(::isAuraVisible).distinctUntilChanged()
+        val semanticStatusFlow = statusFlow.map(::normalizeSemanticStatus).distinctUntilChanged()
+
         val view = ComposeView(context).apply {
             setViewTreeLifecycleOwner(this@EdgeGlowOverlayManager)
             setViewTreeViewModelStoreOwner(this@EdgeGlowOverlayManager)
             setViewTreeSavedStateRegistryOwner(this@EdgeGlowOverlayManager)
 
             setContent {
-                val status by statusFlow.collectAsState()
+                val auraVisible by auraVisibleFlow.collectAsState(initial = initialAuraVisible)
+                val semanticStatus by semanticStatusFlow.collectAsState(initial = initialSemanticStatus)
                 OverlayMaxTheme(preferenceManager = preferenceManager) {
                     val reducedMotion = MaxTheme.reducedMotion
                     var lastActiveStatus by remember { mutableStateOf<MaxAiStatus?>(null) }
-                    if (isAuraVisible(status)) {
-                        lastActiveStatus = status
+                    if (auraVisible && isAuraVisible(semanticStatus)) {
+                        lastActiveStatus = semanticStatus
                     }
                     val displayStatus = lastActiveStatus
-                    val visible = isContentVisible && isAuraVisible(status)
+                    val visible = isContentVisible && auraVisible
 
                     if (displayStatus != null) {
                         AnimatedVisibility(
@@ -280,5 +289,12 @@ class EdgeGlowOverlayManager(
         if (lifecycleRegistry.currentState == Lifecycle.State.STARTED) {
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         }
+    }
+
+    private fun normalizeSemanticStatus(status: MaxAiStatus): MaxAiStatus = when (status) {
+        is MaxAiStatus.Listening -> MaxAiStatus.Listening(0f)
+        is MaxAiStatus.Dictating -> MaxAiStatus.Dictating(0f)
+        is MaxAiStatus.Processing -> MaxAiStatus.Processing(0f)
+        else -> status
     }
 }

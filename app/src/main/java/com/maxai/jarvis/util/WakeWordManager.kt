@@ -55,6 +55,18 @@ class WakeWordManager @JvmOverloads constructor(
 
     companion object {
         private const val TRIGGER_COOLDOWN_MS = 2000L
+
+        internal fun isCallAudioActive(audioMode: Int): Boolean {
+            return audioMode == AudioManager.MODE_IN_CALL ||
+                audioMode == AudioManager.MODE_IN_COMMUNICATION ||
+                audioMode == AudioManager.MODE_RINGTONE
+        }
+
+        fun isCallAudioActive(audioManager: AudioManager?): Boolean {
+            val mode = runCatching { audioManager?.mode ?: AudioManager.MODE_NORMAL }
+                .getOrDefault(AudioManager.MODE_NORMAL)
+            return isCallAudioActive(mode)
+        }
     }
 
     private var unpackInFlight = false
@@ -178,6 +190,10 @@ class WakeWordManager @JvmOverloads constructor(
     }
 
     private fun handleDetection() {
+        if (isCallAudioActive(audioManager)) {
+            Timber.d("WakeWordManager: Skipping wake-word trigger during active call/VoIP audio mode.")
+            return
+        }
         val focusRequestToAcquire = synchronized(voskLock) {
             if (!isRunning.get()) return
             val currentTime = System.currentTimeMillis()

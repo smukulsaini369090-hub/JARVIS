@@ -57,6 +57,27 @@ class CallReceiver : BroadcastReceiver() {
         } else null
 
         Timber.d("Phone State: $state (verified=$hasReadPhoneState)")
+
+        // Notify MaxWakeWordService on call start/end so wake-word suspends cleanly
+        // (and works even when EXTRA_INCOMING_NUMBER is null on Play builds).
+        if (intent.action == TelephonyManager.ACTION_PHONE_STATE_CHANGED) {
+            when (state) {
+                TelephonyManager.EXTRA_STATE_RINGING,
+                TelephonyManager.EXTRA_STATE_OFFHOOK -> {
+                    val callActiveIntent = Intent("com.maxai.jarvis.CALL_STATE_ACTIVE").apply {
+                        setPackage(context.packageName)
+                    }
+                    context.sendBroadcast(callActiveIntent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
+                }
+                TelephonyManager.EXTRA_STATE_IDLE -> {
+                    val callIdleIntent = Intent("com.maxai.jarvis.CALL_STATE_IDLE").apply {
+                        setPackage(context.packageName)
+                    }
+                    context.sendBroadcast(callIdleIntent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
+                }
+            }
+        }
+
         if (!shouldDispatchIncomingCall(intent.action, state, hasReadPhoneState, systemCallState)) {
             return
         }

@@ -110,26 +110,39 @@ object OEMManager {
     }
 
     fun getOptimizationGuidance(): String {
-        val brand = Build.MANUFACTURER.lowercase()
+        val brand = Build.MANUFACTURER.orEmpty().lowercase()
         return when {
-            brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") -> 
+            brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") ->
                 "Go to Settings > Apps > Permissions > Autostart and enable MAX AI."
-            brand.contains("samsung") -> 
+            brand.contains("samsung") ->
                 "Go to Settings > Battery > Background usage limits > Never sleeping apps and add MAX AI."
-            brand.contains("oppo") || brand.contains("realme") || brand.contains("oneplus") -> 
+            brand.contains("oppo") || brand.contains("realme") || brand.contains("oneplus") ->
                 "Go to App Info > Battery usage > Allow background activity and Auto-launch."
-            else -> "Disable Battery Optimization for MAX AI in system settings for best performance."
+            brand.contains("vivo") || brand.contains("iqoo") ->
+                "Go to iManager > App Manager > Autostart manager and enable MAX AI, plus set Battery to High background power usage."
+            else -> "Disable Battery Optimization for MAX AI in system settings if background listening stops."
         }
     }
 
     /**
-     * Detects if the device uses a heavy OEM skin that might require animation adjustments.
+     * Detects heavy OEM skins that aggressively stop background wake-word services.
      */
-    fun isHeavySkin(): Boolean {
-        val brand = Build.MANUFACTURER.lowercase()
-        return brand.contains("xiaomi") || brand.contains("oppo") || 
-               brand.contains("vivo") || brand.contains("samsung") || 
-               brand.contains("realme")
+    fun isHeavySkin(manufacturer: String = Build.MANUFACTURER.orEmpty()): Boolean {
+        val brand = manufacturer.lowercase()
+        return brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") ||
+            brand.contains("oppo") || brand.contains("realme") || brand.contains("oneplus") ||
+            brand.contains("vivo") || brand.contains("iqoo") || brand.contains("samsung")
+    }
+
+    /**
+     * Returns true strictly for OS/OEM memory or freezer kills (never user stops, updates, crashes, or ANRs).
+     */
+    fun isOemOrMemoryKillReason(reason: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        return reason == android.app.ApplicationExitInfo.REASON_LOW_MEMORY ||
+            reason == android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                reason == android.app.ApplicationExitInfo.REASON_FREEZER)
     }
 
     /**

@@ -1,9 +1,73 @@
 package com.maxai.jarvis.util
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
+import android.os.Build
 import android.provider.Settings
 
+data class ProcessExitNotice(
+    val timestampMs: Long,
+    val reason: Int,
+    val isOemOrMemoryKill: Boolean,
+    val message: String
+)
+
 object DiagnosticsEngine {
+
+    const val ANDROID_10_EXIT_NOTICE =
+        "Android 10 doesn't share why apps closed in the background. If 'Hey Max' stops overnight, check Battery settings."
+
+    /**
+     * Reads at most the 10 newest historical process exit records on Android 11+ (API 30+),
+     * deduplicated against [lastSeenExitTimestampMs], without misattributing user stops,
+     * app updates, crashes, or ANRs as OEM battery kills.
+     */
+    fun readLatestProcessExitNotice(
+        context: Context,
+        lastSeenExitTimestampMs: Long
+    ): ProcessExitNotice? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return ProcessExitNotice(
+                timestampMs = 0L,
+                reason = -1,
+                isOemOrMemoryKill = false,
+                message = ANDROID_10_EXIT_NOTICE
+            )
+        }
+        return runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return@runCatching null
+            val exits = am.getHistoricalProcessExitReasons(context.packageName, 0, 10)
+            val newest = exits.maxByOrNull { it.timestamp } ?: return@runCatching null
+            if (newest.timestamp <= lastSeenExitTimestampMs) return@runCatching null
+            val oemKill = OEMManager.isOemOrMemoryKillReason(newest.reason)
+            val msg = when (newest.reason) {
+                ApplicationExitInfo.REASON_LOW_MEMORY ->
+                    "Android closed MAX AI earlier because device memory ran low."
+                ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE ->
+                    "System battery rules stopped MAX AI in the background. Review Autostart or Battery settings."
+                ApplicationExitInfo.REASON_ANR ->
+                    "MAX AI stopped responding earlier (ANR). Check diagnostics if this repeats."
+                ApplicationExitInfo.REASON_CRASH,
+                ApplicationExitInfo.REASON_CRASH_NATIVE ->
+                    "MAX AI closed unexpectedly earlier. Check recent diagnostics before reporting."
+                ApplicationExitInfo.REASON_PACKAGE_UPDATED,
+                ApplicationExitInfo.REASON_USER_REQUESTED,
+                ApplicationExitInfo.REASON_USER_STOPPED -> return@runCatching null
+                else -> if (oemKill) {
+                    "System froze MAX AI in the background. Review Battery settings if 'Hey Max' pauses."
+                } else {
+                    return@runCatching null
+                }
+            }
+            ProcessExitNotice(
+                timestampMs = newest.timestamp,
+                reason = newest.reason,
+                isOemOrMemoryKill = oemKill,
+                message = msg
+            )
+        }.getOrNull()
+    }
 
     fun runFullCheckup(context: Context): String {
         val monitor = MaxAiSystemMonitor(context)

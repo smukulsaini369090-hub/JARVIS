@@ -84,6 +84,7 @@ import com.maxai.jarvis.ui.theme.VisualVibe
 import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 import com.maxai.jarvis.util.InstitutionalLogger
 import com.maxai.jarvis.util.LastActionRegistry
+import com.maxai.jarvis.util.PiiMaskingEngine
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.VoiceRecorder
 import kotlinx.coroutines.Dispatchers
@@ -136,7 +137,22 @@ fun ReportIssueScreen(
     var selectedUrgency by rememberSaveable { mutableStateOf(urgencyLevels[1]) }
 
     var description by rememberSaveable { mutableStateOf("") }
-    var includeLastActionContext by rememberSaveable { mutableStateOf(true) }
+    var includeLastActionContext by rememberSaveable { mutableStateOf(false) }
+
+    val redactedContextPreview = remember(includeLastActionContext) {
+        if (!includeLastActionContext) {
+            ""
+        } else {
+            buildString {
+                appendLine("--- Last Assistant Action (Redacted) ---")
+                appendLine("Prompt: ${PiiMaskingEngine.sanitizeDiagnostics(LastActionRegistry.lastPrompt).ifBlank { "None recorded" }}")
+                appendLine("App/Platform: ${PiiMaskingEngine.sanitizeDiagnostics(LastActionRegistry.lastPlatform).ifBlank { "None" }}")
+                appendLine("Summary: ${PiiMaskingEngine.sanitizeDiagnostics(LastActionRegistry.lastResponse).ifBlank { "None" }}")
+                appendLine()
+                appendLine(InstitutionalLogger.getRecentHealthReportTail(1500))
+            }.trimEnd()
+        }
+    }
 
     fun beginAudioRecording() {
         if (isStartingRecording || isRecording) return
@@ -206,13 +222,7 @@ fun ReportIssueScreen(
             appendLine(description.trim())
             if (includeLastActionContext) {
                 appendLine()
-                appendLine("--- Last Assistant Action Context ---")
-                appendLine("Prompt: ${LastActionRegistry.lastPrompt.ifBlank { "None recorded" }}")
-                appendLine("Platform: ${LastActionRegistry.lastPlatform.ifBlank { "None" }}")
-                appendLine("Response/Target: ${LastActionRegistry.lastResponse.ifBlank { "None" }}")
-                appendLine()
-                appendLine("--- Redacted Session Diagnostics ---")
-                appendLine(InstitutionalLogger.getHealthReport().take(1500).trim())
+                appendLine(redactedContextPreview)
             }
         }
 
@@ -471,13 +481,28 @@ fun ReportIssueScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Include last command context",
+                                        text = "Include redacted command summary & diagnostics",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = colors.textPrimary
                                     )
                                     Text(
-                                        text = LastActionRegistry.lastPrompt.ifBlank { "No recent voice command recorded" },
+                                        text = "Off by default. Includes last prompt, app name, summary, and newest diagnostic lines (keys, cards, emails & paths redacted). You can review everything before sending in your email app.",
                                         style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary
+                                    )
+                                }
+                            }
+                            if (includeLastActionContext) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(MaxRadii.control),
+                                    color = colors.surfaceElevated,
+                                    border = BorderStroke(1.dp, colors.borderHairline)
+                                ) {
+                                    Text(
+                                        text = redactedContextPreview,
+                                        modifier = Modifier.padding(MaxSpacing.sm),
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = colors.textSecondary
                                     )
                                 }

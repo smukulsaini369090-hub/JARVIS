@@ -596,13 +596,64 @@ object MessageParser {
         return parseSimple(context, lower)
     }
 
-    internal fun parseSimple(context: Context, command: String): AiAction? {
-        val lower = command.trim().lowercase()
-        
+    private val WORD_BATTERY = Regex("""\bbattery\b""")
+    private val WORD_HOME = Regex("""\bhome\b""")
+    private val WORD_BACK = Regex("""\bback\b""")
+    private val WORD_SCROLL = Regex("""\bscroll\b""")
+    private val WORD_CALC_OP = Regex("""\b(?:plus|minus|times|percent)\b""")
+    private val ENGLISH_PLATFORM_MSG_PATTERN = Regex(
+        """^(?:please\s+)?(?:send|write|drop)?\s*(?:a\s+)?(?:whatsapp|telegram|instagram|insta|snapchat|snap)\s+(?:msg|message|text)\s+to\s+(.+?)(?:\s+(?:saying|that)\s+|\s*:\s*)(.+)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val DEVANAGARI_TERM_MAP = listOf(
+        "फ्लैशलाइट" to "flashlight",
+        "टॉर्च" to "flashlight",
+        "ब्लूटूथ" to "bluetooth",
+        "वाई-फाई" to "wifi",
+        "वाईफाई" to "wifi",
+        "बैटरी" to "battery",
+        "अलार्म" to "alarm",
+        "टाइमर" to "timer",
+        "स्क्रॉल" to "scroll",
+        "चालू करो" to "on",
+        "ऑन करो" to "on",
+        "बंद करो" to "off",
+        "ऑफ करो" to "off",
+        "खोलो" to "kholo",
+        "वापस" to "back",
+        "पीछे" to "back",
+        "होम" to "home",
+        "रुको" to "stop",
+        "रोको" to "stop",
+        "रोक" to "stop",
+        "नीचे" to "down",
+        "ऊपर" to "up"
+    )
+
+    /**
+     * Lightweight zero-dependency Devanagari normalization for top offline commands.
+     */
+    internal fun normalizeDevanagariCommands(input: String): String {
+        var out = input
+        for ((src, dst) in DEVANAGARI_TERM_MAP) {
+            if (out.contains(src)) {
+                out = out.replace(src, " $dst ")
+            }
+        }
+        return out.replace(Regex("\\s+"), " ").trim()
+    }
+
+    internal fun parseSimple(
+        context: Context,
+        command: String,
+        relationResolver: (Context, String) -> String = MemoryManager::resolveRelation
+    ): AiAction? {
+        val lower = normalizeDevanagariCommands(command.trim().lowercase(java.util.Locale.ROOT))
+
         // 0. High-Priority System Controls (Flashlight/Battery)
-        if (lower.contains("battery")) return AiAction(type = "SYSTEM_CONTROL", target = "battery")
+        if (WORD_BATTERY.containsMatchIn(lower)) return AiAction(type = "SYSTEM_CONTROL", target = "battery")
         if (lower.contains("flashlight") || lower.contains("torch")) {
-            val on = !lower.contains("off") && !lower.contains("band")
+            val on = !Regex("""\b(?:off|band)\b""").containsMatchIn(lower)
             return AiAction(type = "SYSTEM_CONTROL", target = "flashlight", value = if (on) "on" else "off")
         }
         if (lower.contains("bluetooth")) {
@@ -665,16 +716,20 @@ object MessageParser {
                 val body = extractMessageBody(restOfBody)
                 
                 if ((recipient.isNotEmpty()) && (body.isNotEmpty())) {
-                    val resolvedRecipient = MemoryManager.resolveRelation(context, recipient)
+                    val resolvedRecipient = relationResolver(context, recipient)
                     val capitalizedRecipient = resolvedRecipient.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.getDefault()) else it.toString() }
                     return AiAction(type = "MESSAGING", recipient = capitalizedRecipient, platform = plat, message = body)
                 }
             }
         }
 
-        // 6. Navigation
-        if ((lower.contains("home")) || (lower.contains("ghar"))) return AiAction(type = "NAVIGATION", value = "home")
-        if ((lower.contains("back")) || (lower.contains("pichhe"))) return AiAction(type = "NAVIGATION", value = "back")
+        // 6. Navigation (word-boundary guarded so e.g. "homepage" / "background" / "playback" do not misfire)
+        if (WORD_HOME.containsMatchIn(lower) || Regex("""\bghar\b""").containsMatchIn(lower)) {
+            return AiAction(type = "NAVIGATION", value = "home")
+        }
+        if (WORD_BACK.containsMatchIn(lower) || Regex("""\bpichhe\b""").containsMatchIn(lower)) {
+            return AiAction(type = "NAVIGATION", value = "back")
+        }
 
         // 7. Alarms & Timers
         if (lower.contains("alarm")) {
@@ -709,8 +764,8 @@ object MessageParser {
             return AiAction(type = "DICTATION", value = "stop")
         }
 
-        // 10. Module 5 Quick Rules
-        if (lower.startsWith("calculate") || lower.startsWith("hisab karo") || lower.contains("plus") || lower.contains("minus") || lower.contains("times") || lower.contains("percent")) {
+        // 10. Module 5 Quick Rules (word-boundary guarded so "sometimes" / "surplus" do not trigger calc)
+        if (lower.startsWith("calculate") || lower.startsWith("hisab karo") || WORD_CALC_OP.containsMatchIn(lower)) {
             return AiAction(type = "CALCULATION", value = lower.replace(Regex("^(calculate|hisab karo)\\s+"), ""))
         }
         if (lower.startsWith("translate") || lower.startsWith("anuvad karo")) {
@@ -752,9 +807,9 @@ object MessageParser {
             }
         }
 
-        // 12. Auto Scroll
-        if (lower.contains("scroll") || lower.contains("auto swipe") || lower.contains("reels chalao")) {
-            if (lower.contains("stop") || lower.contains("rok") || lower.contains("band")) {
+        // 12. Auto Scroll (word-boundary guarded)
+        if (WORD_SCROLL.containsMatchIn(lower) || lower.contains("auto swipe") || lower.contains("reels chalao")) {
+            if (Regex("""\b(?:stop|rok|band)\b""").containsMatchIn(lower)) {
                 return AiAction(type = "AUTO_SCROLL", value = "stop")
             }
             return AiAction(type = "AUTO_SCROLL", value = "start")
@@ -777,7 +832,7 @@ object MessageParser {
             lower.contains("snapchat") || lower.contains("snap") -> "Snapchat"
             lower.contains("telegram") -> "Telegram"
             lower.contains("youtube") -> "YouTube"
-            lower.contains("spotify") || lower.contains("45 ") || lower.startsWith("45") -> "Spotify"
+            lower.contains("spotify") -> "Spotify"
             else -> null
         } ?: return null
         
@@ -801,42 +856,22 @@ object MessageParser {
             val afterPlat = lower.substring(platIdx + platform.length).trim()
             val cleanAfter = afterPlat.replace(Regex("^(p|par|pe|per|m|me|mein|main|app|on|in)\\s+"), "").trim()
             
-            val markers = listOf("ko ", "ke pass ", "se ")
-            var markerIdx = -1
-            var markerLen = 0
-            
-            for (marker in markers) {
-                val idx = cleanAfter.indexOf(marker)
-                if ((idx != -1) && ((markerIdx == -1) || (idx < markerIdx))) {
-                    markerIdx = idx
-                    markerLen = marker.length
-                }
-            }
-
-            if (markerIdx != -1) {
-                recipient = cleanAfter.substring(0, markerIdx).trim()
-                val rest = cleanAfter.substring(markerIdx + markerLen).trim()
+            val markerRegex = Regex("""(?<!\p{L})(?:ko|ke pass|se)\s+""")
+            val found = markerRegex.find(cleanAfter)
+            if (found != null) {
+                recipient = cleanAfter.substring(0, found.range.first).trim()
+                val rest = cleanAfter.substring(found.range.last + 1).trim()
                 message = extractMessageBody(rest)
             }
         }
 
-        // Pattern 2: Recipient-first
+        // Pattern 2: Recipient-first (word-boundary guarded so "please" does not match "se ")
         if (recipient.isEmpty()) {
-            val markers = listOf("ko ", "ke pass ", "se ")
-            var markerIdx = -1
-            var markerLen = 0
-
-            for (marker in markers) {
-                val idx = lower.indexOf(marker)
-                if ((idx != -1) && ((markerIdx == -1) || (idx < markerIdx))) {
-                    markerIdx = idx
-                    markerLen = marker.length
-                }
-            }
-
-            if (markerIdx != -1) {
-                recipient = lower.substring(0, markerIdx).trim()
-                val afterMarker = lower.substring(markerIdx + markerLen).trim()
+            val markerRegex = Regex("""(?<!\p{L})(?:ko|ke pass|se)\s+""")
+            val found = markerRegex.find(lower)
+            if (found != null) {
+                recipient = lower.substring(0, found.range.first).trim()
+                val afterMarker = lower.substring(found.range.last + 1).trim()
                 val cleanedAfterMarker = afterMarker
                     .replace(Regex("(?i)\\b$platform\\b|(p|par|pe|per|m|me|mein|main|on|in)\\b"), " ")
                     .replace(Regex("\\s+"), " ")
@@ -846,7 +881,7 @@ object MessageParser {
             }
         }
 
-        // Pattern 3: English "send message to..."
+        // Pattern 3: English "send message to <recipient> on <platform> ..."
         if (recipient.isEmpty()) {
             val toIdx = lower.indexOf(" to ")
             if (toIdx != -1) {
@@ -857,6 +892,15 @@ object MessageParser {
                     val afterPlat = afterTo.substring(onPlatIdx + 4 + platform.length).trim()
                     message = extractMessageBody(afterPlat)
                 }
+            }
+        }
+
+        // Pattern 4: English "send a <platform> message to <recipient> saying <message>"
+        if (recipient.isEmpty()) {
+            val match = ENGLISH_PLATFORM_MSG_PATTERN.matchEntire(lower)
+            if (match != null) {
+                recipient = match.groupValues[1].trim()
+                message = extractMessageBody(match.groupValues[2].trim())
             }
         }
 
