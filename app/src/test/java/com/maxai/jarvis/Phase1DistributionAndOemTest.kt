@@ -1,5 +1,6 @@
 package com.maxai.jarvis
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -111,6 +112,29 @@ class Phase1DistributionAndOemTest {
         val intent = mock(Intent::class.java)
         doThrow(ActivityNotFoundException("No activity")).`when`(context).startActivity(any(Intent::class.java))
         assertFalse(RestrictedSettingsHelper.safeStartActivity(context, intent, "Dialer"))
+    }
+
+    @Test
+    fun `buildRuntimePermissions skips phone and SMS permissions on play flavor while keeping direct intact`() {
+        val playPerms = buildRuntimePermissions(
+            sdkInt = Build.VERSION_CODES.TIRAMISU,
+            supportsDirectTelephony = false
+        )
+        assertFalse(playPerms.contains(Manifest.permission.READ_PHONE_STATE))
+        assertFalse(playPerms.contains(Manifest.permission.SEND_SMS))
+        assertFalse(playPerms.contains(Manifest.permission.CALL_PHONE))
+        assertFalse(playPerms.contains(Manifest.permission.ANSWER_PHONE_CALLS))
+        assertTrue(playPerms.contains(Manifest.permission.RECORD_AUDIO))
+        assertTrue(playPerms.contains(Manifest.permission.POST_NOTIFICATIONS))
+
+        val directPerms = buildRuntimePermissions(
+            sdkInt = Build.VERSION_CODES.TIRAMISU,
+            supportsDirectTelephony = true
+        )
+        assertTrue(directPerms.contains(Manifest.permission.READ_PHONE_STATE))
+        assertTrue(directPerms.contains(Manifest.permission.SEND_SMS))
+        assertTrue(directPerms.contains(Manifest.permission.CALL_PHONE))
+        assertTrue(directPerms.contains(Manifest.permission.ANSWER_PHONE_CALLS))
     }
 
     @Test

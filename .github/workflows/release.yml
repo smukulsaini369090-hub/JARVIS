@@ -246,7 +246,7 @@ jobs:
             echo "ERROR: Merged Play manifest missing at $PLAY_MANIFEST"
             exit 1
           fi
-          FORBIDDEN_PERMS="REQUEST_INSTALL_PACKAGES|SEND_SMS|CALL_PHONE|ANSWER_PHONE_CALLS|READ_CALL_LOG"
+          FORBIDDEN_PERMS="REQUEST_INSTALL_PACKAGES|SEND_SMS|CALL_PHONE|ANSWER_PHONE_CALLS|READ_CALL_LOG|READ_PHONE_STATE"
           if grep -E "$FORBIDDEN_PERMS" "$PLAY_MANIFEST"; then
             echo "ERROR: Restricted permission leaked into playRelease merged manifest!"
             exit 1

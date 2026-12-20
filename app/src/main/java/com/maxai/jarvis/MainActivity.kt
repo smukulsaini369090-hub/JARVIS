@@ -485,6 +485,29 @@ fun AuthNavigation(
     }
 }
 
+internal fun buildRuntimePermissions(
+    sdkInt: Int,
+    supportsDirectTelephony: Boolean
+): List<String> = buildList {
+    add(Manifest.permission.RECORD_AUDIO)
+    add(Manifest.permission.CAMERA)
+    add(Manifest.permission.READ_CONTACTS)
+    if (supportsDirectTelephony) {
+        add(Manifest.permission.SEND_SMS)
+        add(Manifest.permission.CALL_PHONE)
+        add(Manifest.permission.READ_PHONE_STATE)
+        add(Manifest.permission.ANSWER_PHONE_CALLS)
+    }
+    add(Manifest.permission.SET_ALARM)
+    add(Manifest.permission.WRITE_CALENDAR)
+    if (sdkInt >= Build.VERSION_CODES.S) {
+        add(Manifest.permission.BLUETOOTH_CONNECT)
+    }
+    if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+        add(Manifest.permission.POST_NOTIFICATIONS)
+    }
+}
+
 @OptIn(ExperimentalPermissionsApi::class)
 @Composable
 fun MainContent(
@@ -496,27 +519,10 @@ fun MainContent(
     openChatSignal: Int = 0
 ) {
     val permissionsToRequest = remember(distributionPolicy.supportsDirectTelephony) {
-        buildList {
-            add(Manifest.permission.RECORD_AUDIO)
-            add(Manifest.permission.CAMERA)
-            add(Manifest.permission.READ_CONTACTS)
-            if (distributionPolicy.supportsDirectTelephony) {
-                add(Manifest.permission.SEND_SMS)
-                add(Manifest.permission.CALL_PHONE)
-            }
-            add(Manifest.permission.READ_PHONE_STATE)
-            if (distributionPolicy.supportsDirectTelephony) {
-                add(Manifest.permission.ANSWER_PHONE_CALLS)
-            }
-            add(Manifest.permission.SET_ALARM)
-            add(Manifest.permission.WRITE_CALENDAR)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                add(Manifest.permission.BLUETOOTH_CONNECT)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
+        buildRuntimePermissions(
+            sdkInt = Build.VERSION.SDK_INT,
+            supportsDirectTelephony = distributionPolicy.supportsDirectTelephony
+        )
     }
 
     val permissionsState = rememberMultiplePermissionsState(permissionsToRequest)
