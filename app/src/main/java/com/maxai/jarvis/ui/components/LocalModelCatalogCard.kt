@@ -231,6 +231,7 @@ fun LocalModelCatalogCard(
                         else -> savedBytes
                     },
                     onDownloadOrResume = {
+                        val waitingForWifi = wifiOnly && !ModelDownloader.isUnmeteredOrWifiConnected(context)
                         val started = runCatching {
                             ModelDownloadService.start(
                                 context = context,
@@ -240,7 +241,11 @@ fun LocalModelCatalogCard(
                         }
                         if (started.isSuccess) {
                             onStatusMessage(
-                                if (isThisPaused) "Resuming ${entry.displayName}" else "Starting ${entry.displayName}"
+                                resolveModelDownloadStatusMessage(
+                                    displayName = entry.displayName,
+                                    isResuming = isThisPaused,
+                                    waitingForWifi = waitingForWifi
+                                )
                             )
                         } else {
                             onStatusMessage("Unable to start model download service.")
@@ -450,4 +455,14 @@ private fun ModelCatalogItemRow(
             }
         }
     }
+}
+
+internal fun resolveModelDownloadStatusMessage(
+    displayName: String,
+    isResuming: Boolean,
+    waitingForWifi: Boolean
+): String = when {
+    waitingForWifi -> "Waiting for Wi-Fi — connect to Wi-Fi or turn off Wi-Fi Only"
+    isResuming -> "Resuming $displayName"
+    else -> "Starting $displayName"
 }

@@ -356,8 +356,11 @@ fun SettingsListPane(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var isWiping by remember { mutableStateOf(false) }
     var exitNotice by remember { mutableStateOf<com.maxai.jarvis.util.ProcessExitNotice?>(null) }
-    var storageResetNotice by remember {
-        mutableStateOf(com.maxai.jarvis.di.StorageResetNoticeStore.readNotice(context))
+    var storageResetNotice by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        storageResetNotice = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.maxai.jarvis.di.StorageResetNoticeStore.readNotice(context)
+        }
     }
     val lastSeenExitTs by preferenceManager.lastSeenExitTimestampMs.collectAsStateWithLifecycle(initialValue = 0L)
 
@@ -612,7 +615,9 @@ fun SettingsListPane(
                                     TextButton(
                                         onClick = {
                                             storageResetNotice = null
-                                            com.maxai.jarvis.di.StorageResetNoticeStore.clear(context)
+                                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                                com.maxai.jarvis.di.StorageResetNoticeStore.clear(context)
+                                            }
                                         }
                                     ) {
                                         Text("Dismiss", color = colors.onWarningContainer)

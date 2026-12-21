@@ -427,4 +427,40 @@ class Horizon1HardeningRegressionTest {
             )
         )
     }
+
+    @Test
+    fun `resolveModelDownloadStatusMessage reports Waiting for Wi-Fi on metered block`() {
+        assertEquals(
+            "Waiting for Wi-Fi — connect to Wi-Fi or turn off Wi-Fi Only",
+            com.maxai.jarvis.ui.components.resolveModelDownloadStatusMessage(
+                displayName = "SmolLM 135M Instruct (Compact)",
+                isResuming = false,
+                waitingForWifi = true
+            )
+        )
+        assertEquals(
+            "Waiting for Wi-Fi — connect to Wi-Fi or turn off Wi-Fi Only",
+            com.maxai.jarvis.ui.components.resolveModelDownloadStatusMessage(
+                displayName = "SmolLM 135M Instruct (Compact)",
+                isResuming = true,
+                waitingForWifi = true
+            )
+        )
+        assertEquals(
+            "Starting SmolLM 135M Instruct (Compact)",
+            com.maxai.jarvis.ui.components.resolveModelDownloadStatusMessage(
+                displayName = "SmolLM 135M Instruct (Compact)",
+                isResuming = false,
+                waitingForWifi = false
+            )
+        )
+        assertEquals(
+            "Resuming SmolLM 135M Instruct (Compact)",
+            com.maxai.jarvis.ui.components.resolveModelDownloadStatusMessage(
+                displayName = "SmolLM 135M Instruct (Compact)",
+                isResuming = true,
+                waitingForWifi = false
+            )
+        )
+    }
 }
