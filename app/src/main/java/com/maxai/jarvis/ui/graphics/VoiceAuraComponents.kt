@@ -242,8 +242,10 @@ fun VoiceWaveform(
 
     val barColor = remember(status::class, themeColors) {
         when (status) {
-            is MaxAiStatus.Listening, is MaxAiStatus.Dictating -> MaxPalette.AuroraCyan
-            is MaxAiStatus.Processing, is MaxAiStatus.Executing -> MaxPalette.AuroraBlue
+            is MaxAiStatus.Listening, is MaxAiStatus.Dictating ->
+                if (themeColors.isDark) MaxPalette.AuroraCyan else themeColors.accent
+            is MaxAiStatus.Processing, is MaxAiStatus.Executing ->
+                if (themeColors.isDark) MaxPalette.AuroraBlue else themeColors.accentText
             is MaxAiStatus.Error -> themeColors.dangerText
             else -> themeColors.textMuted
         }

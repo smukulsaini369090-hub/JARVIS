@@ -125,18 +125,30 @@ export function ReleaseHistory({ releases }: ReleaseHistoryProps) {
                   <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5">
                     {release.highlights.length > 0 ? (
                       <ul className="space-y-2">
-                        {release.highlights.map((line) => (
-                          <li
-                            key={line}
-                            className="flex items-start gap-2.5 text-sm leading-relaxed text-[var(--text-secondary)]"
-                          >
-                            <GitCommitHorizontal
-                              className="mt-1 h-4 w-4 shrink-0 text-[var(--text-muted)]"
-                              aria-hidden="true"
-                            />
-                            <span className="min-w-0 break-words">{line}</span>
-                          </li>
-                        ))}
+                        {release.highlights.map((line) => {
+                          const match = line.match(/^([a-z]+(?:\([^)]+\))?):\s*(.+)$/i);
+                          const tag = match?.[1] ?? null;
+                          const body = match?.[2] ?? line;
+                          return (
+                            <li
+                              key={line}
+                              className="flex items-start gap-2.5 text-sm leading-relaxed text-[var(--text-secondary)]"
+                            >
+                              <GitCommitHorizontal
+                                className="mt-1 h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 break-words">
+                                {tag ? (
+                                  <span className="mr-2 inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-xs font-medium text-[var(--accent-link)]">
+                                    {tag}
+                                  </span>
+                                ) : null}
+                                {body}
+                              </span>
+                            </li>
+                          );
+                        })}
                       </ul>
                     ) : null}
 

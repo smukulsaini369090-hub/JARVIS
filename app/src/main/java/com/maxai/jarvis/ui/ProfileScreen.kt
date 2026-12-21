@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,11 +74,15 @@ import coil.compose.AsyncImage
 import com.maxai.jarvis.data.model.ActionType
 import com.maxai.jarvis.data.model.CustomAction
 import com.maxai.jarvis.service.MaxWakeWordService
+import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import com.maxai.jarvis.ui.components.GroupedSectionHeader
+import com.maxai.jarvis.ui.components.IconWell
+import com.maxai.jarvis.ui.settings.UserMonogramAvatar
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.ui.theme.VisualVibe.groupedInsetCard
 import com.maxai.jarvis.ui.viewmodel.ProfileViewModel
 import kotlinx.coroutines.launch
 
@@ -99,8 +102,6 @@ fun ProfileScreen(
     var isWiping by remember { mutableStateOf(false) }
     var showLogoutConfirm by rememberSaveable { mutableStateOf(false) }
     var imageLoadFailed by remember(profile.imageUri) { mutableStateOf(false) }
-
-    val cardShape = RoundedCornerShape(MaxRadii.card)
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -202,11 +203,9 @@ fun ProfileScreen(
                                             onError = { imageLoadFailed = true }
                                         )
                                     } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Person,
-                                            contentDescription = null,
-                                            tint = colors.accentText,
-                                            modifier = Modifier.size(44.dp)
+                                        UserMonogramAvatar(
+                                            displayName = profile.name,
+                                            modifier = Modifier.fillMaxSize()
                                         )
                                     }
                                 }
@@ -243,9 +242,9 @@ fun ProfileScreen(
                         }
 
                         Text(
-                            text = profile.name.ifBlank { "Sir" },
+                            text = profile.name.ifBlank { "MAX AI User" },
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = colors.textPrimary
                         )
 
@@ -279,15 +278,19 @@ fun ProfileScreen(
                             .widthIn(max = MaxSpacing.readingMaxWidth)
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                            .adaptiveGlass(shape = cardShape),
-                        shape = cardShape,
+                            .groupedInsetCard(shape = RoundedCornerShape(MaxRadii.group)),
+                        shape = RoundedCornerShape(MaxRadii.group),
                         color = Color.Transparent
                     ) {
                         Row(
                             modifier = Modifier.padding(MaxSpacing.lg),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, tint = colors.accentText)
+                            IconWell(
+                                icon = Icons.Rounded.Edit,
+                                containerColor = colors.accentSubtle,
+                                tint = colors.accentText
+                            )
                             Spacer(Modifier.width(MaxSpacing.md))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -319,33 +322,22 @@ fun ProfileScreen(
                             .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
                     ) {
-                        Text(
-                            text = "Recent Learned Actions",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.accentText,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        GroupedSectionHeader(title = "Recent Learned Actions")
 
                         if (profile.recentActions.isEmpty()) {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .adaptiveGlass(shape = cardShape),
-                                shape = cardShape,
-                                color = Color.Transparent
-                            ) {
+                            GroupedInsetContainer {
                                 Row(
                                     modifier = Modifier.padding(MaxSpacing.lg),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
+                                    IconWell(
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        containerColor = colors.accentSubtle,
                                         tint = colors.accentText
                                     )
                                     Spacer(Modifier.width(MaxSpacing.md))
                                     Text(
-                                        text = "No learned macros yet. Use Command Library -> + to teach MAX AI custom shortcuts.",
+                                        text = "No learned macros yet. Use Command Library → + to teach MAX AI custom shortcuts.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.textSecondary
                                     )
@@ -372,12 +364,7 @@ fun ProfileScreen(
                             .navigationBarsPadding(),
                         verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
                     ) {
-                        Text(
-                            text = "Account & Local Security",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.accentText,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        GroupedSectionHeader(title = "Account & Local Security")
 
                         OutlinedButton(
                             onClick = { showLogoutConfirm = true },
@@ -508,12 +495,11 @@ fun ProfileScreen(
 @Composable
 fun ActionWorkCard(action: CustomAction) {
     val colors = MaxTheme.colors
-    val cardShape = RoundedCornerShape(MaxRadii.card)
     Surface(
         modifier = Modifier
             .width(168.dp)
-            .adaptiveGlass(shape = cardShape),
-        shape = cardShape,
+            .groupedInsetCard(shape = RoundedCornerShape(MaxRadii.group)),
+        shape = RoundedCornerShape(MaxRadii.group),
         color = Color.Transparent
     ) {
         Column(

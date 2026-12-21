@@ -43,7 +43,7 @@ export function InstallStateSwitcher({ latestTag }: InstallStateSwitcherProps) {
         {
           icon: Smartphone,
           title: "1. Download & allow install",
-          body: "Download arm64-v8a Release, tap the APK in Chrome Downloads, and enable Install unknown apps when Android prompts.",
+          body: "Download arm64-v8a Release, tap the APK in your browser's Downloads, and enable Install unknown apps when Android prompts.",
         },
         {
           icon: KeyRound,

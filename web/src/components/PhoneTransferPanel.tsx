@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Copy, QrCode, Smartphone } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, QrCode, Smartphone } from "lucide-react";
 import { buildQrSvgPath, encodeQrMatrix } from "@/lib/qr";
 import { handleRovingTabKey } from "@/lib/tabs";
+import { MAX_PALETTE } from "@/lib/tokens";
 
 type QrTargetMode = "portal" | "apk";
 
@@ -55,6 +56,19 @@ export function PhoneTransferPanel({
     }
   };
 
+  const handleDownloadSvg = () => {
+    const svgSource = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 ${viewBoxSize} ${viewBoxSize}" width="512" height="512" shape-rendering="crispEdges"><rect x="-4" y="-4" width="${viewBoxSize}" height="${viewBoxSize}" fill="${MAX_PALETTE.paper000}"/><path d="${pathData}" fill="${MAX_PALETTE.obsidian950}"/></svg>`;
+    const blob = new Blob([svgSource], { type: "image/svg+xml;charset=utf-8" });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = `${apkName.replace(/\.apk$/i, "")}-qr.svg`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  };
+
   return (
     <div className="mt-3.5 border-t border-[var(--border-subtle)] pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -75,7 +89,7 @@ export function PhoneTransferPanel({
           />
         </button>
 
-        <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+        <span className="hidden items-center gap-1.5 text-xs text-[var(--text-muted)] sm:inline-flex">
           <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>Viewing on desktop? Scan with phone camera</span>
         </span>
@@ -181,26 +195,36 @@ export function PhoneTransferPanel({
                 <code className="min-w-0 flex-1 truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--text-secondary)]">
                   {targetUrl}
                 </code>
-                <button
-                  type="button"
-                  onClick={handleCopyUrl}
-                  className="btn-tactile touch-target inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--btn-secondary-border)] bg-[var(--btn-secondary-bg)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--btn-secondary-bg-hover)]"
-                >
-                  {copiedUrl ? (
-                    <>
-                      <Check
-                        className="h-3.5 w-3.5 text-[var(--status-verified)]"
-                        aria-hidden="true"
-                      />
-                      <span>Copied link</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Copy link</span>
-                    </>
-                  )}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyUrl}
+                    className="btn-tactile touch-target inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--btn-secondary-border)] bg-[var(--btn-secondary-bg)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--btn-secondary-bg-hover)]"
+                  >
+                    {copiedUrl ? (
+                      <>
+                        <Check
+                          className="h-3.5 w-3.5 text-[var(--status-verified)]"
+                          aria-hidden="true"
+                        />
+                        <span>Copied link</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Copy link</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadSvg}
+                    className="btn-tactile touch-target inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Download QR SVG</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>

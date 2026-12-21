@@ -9,6 +9,9 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -27,13 +31,17 @@ import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.ComposeView
@@ -46,7 +54,8 @@ import com.maxai.jarvis.MaxAiAccessibilityService
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.ui.theme.MaxTypographyExtras
+import com.maxai.jarvis.ui.theme.VisualVibe.floatingChromeGlass
 import com.maxai.jarvis.util.PreferenceManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellableContinuation
@@ -238,8 +247,19 @@ class HitlOverlayManager @Inject constructor(
 @Composable
 fun HitlDialogUI(actionDescription: String, onAllow: () -> Unit, onDeny: () -> Unit) {
     val colors = MaxTheme.colors
+    val reducedMotion = MaxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
-    val cardShape = RoundedCornerShape(MaxRadii.card)
+    val cardShape = RoundedCornerShape(MaxRadii.group)
+    val timeoutProgress = remember(actionDescription) { Animatable(1f) }
+    LaunchedEffect(actionDescription, reducedMotion) {
+        timeoutProgress.snapTo(1f)
+        if (!reducedMotion) {
+            timeoutProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 20_000, easing = LinearEasing)
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -251,7 +271,7 @@ fun HitlDialogUI(actionDescription: String, onAllow: () -> Unit, onDeny: () -> U
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
-                .adaptiveGlass(shape = cardShape),
+                .floatingChromeGlass(shape = cardShape),
             shape = cardShape,
             color = Color.Transparent,
             shadowElevation = 12.dp
@@ -263,6 +283,7 @@ fun HitlDialogUI(actionDescription: String, onAllow: () -> Unit, onDeny: () -> U
                 verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
                 ) {
@@ -280,14 +301,31 @@ fun HitlDialogUI(actionDescription: String, onAllow: () -> Unit, onDeny: () -> U
                             )
                         }
                     }
-                    Text(
-                        text = "Confirm sensitive action",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary,
-                        modifier = Modifier.semantics { heading() }
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Confirm sensitive action",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text(
+                            text = "Auto-denies in 20s",
+                            style = MaxTypographyExtras.TabularLabel,
+                            color = colors.textMuted
+                        )
+                    }
                 }
+
+                LinearProgressIndicator(
+                    progress = { timeoutProgress.value },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(MaxRadii.pill)),
+                    color = colors.warning,
+                    trackColor = colors.surfaceRaised
+                )
 
                 Text(
                     text = "MAX AI paused execution for your approval before continuing:",

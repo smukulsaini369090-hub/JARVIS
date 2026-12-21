@@ -11,6 +11,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -144,17 +146,24 @@ class MaxAiLabelOverlayManager(
 
     @Composable
     private fun LabelsContainer(labels: List<LabelInfo>) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .displayCutoutPadding()
+        ) {
+            val maxWPx = with(density) { maxWidth.toPx() }.toInt()
+            val maxHPx = with(density) { maxHeight.toPx() }.toInt()
             labels.forEach { label ->
                 key(label.id) {
-                    NumericLabel(label)
+                    NumericLabel(label = label, containerWidthPx = maxWPx, containerHeightPx = maxHPx)
                 }
             }
         }
     }
 
     @Composable
-    private fun NumericLabel(label: LabelInfo) {
+    private fun NumericLabel(label: LabelInfo, containerWidthPx: Int, containerHeightPx: Int) {
         val colors = MaxTheme.colors
         val reducedMotion = MaxTheme.reducedMotion
         var visible by remember { mutableStateOf(reducedMotion) }
@@ -165,12 +174,14 @@ class MaxAiLabelOverlayManager(
         val density = LocalDensity.current
         val minSize = 28.dp
         val sizePx = with(density) { minSize.toPx() }.toInt()
+        val maxX = (containerWidthPx - sizePx).coerceAtLeast(0)
+        val maxY = (containerHeightPx - sizePx).coerceAtLeast(0)
 
         Box(
             modifier = Modifier.offset {
                 IntOffset(
-                    x = (label.centerX - sizePx / 2).coerceAtLeast(0),
-                    y = (label.centerY - sizePx / 2).coerceAtLeast(0)
+                    x = (label.centerX - sizePx / 2).coerceIn(0, maxX),
+                    y = (label.centerY - sizePx / 2).coerceIn(0, maxY)
                 )
             }
         ) {

@@ -42,7 +42,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Gavel
@@ -53,14 +53,13 @@ import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +71,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -115,8 +115,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -135,15 +133,25 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import coil.compose.AsyncImage
 import com.maxai.jarvis.BuildConfig
 import com.maxai.jarvis.ui.components.AppUpdateDialog
+import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import com.maxai.jarvis.ui.components.GroupedInsetDivider
+import com.maxai.jarvis.ui.components.GroupedSectionFooter
+import com.maxai.jarvis.ui.components.GroupedSectionHeader
+import com.maxai.jarvis.ui.components.IconWell
+import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
 import com.maxai.jarvis.ui.components.RestrictedSettingsGuideCard
 import com.maxai.jarvis.ui.components.SettingsReadinessSheetContent
+import com.maxai.jarvis.ui.components.ThemeSwatchPicker
+import com.maxai.jarvis.ui.settings.GroupedSettingsNavRow
+import com.maxai.jarvis.ui.settings.GroupedSettingsToggleRow
+import com.maxai.jarvis.ui.settings.UserMonogramAvatar
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
-import com.maxai.jarvis.ui.theme.MaxTypographyExtras
 import com.maxai.jarvis.ui.theme.MotionSpecs
 import com.maxai.jarvis.ui.theme.VisualVibe
 import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.ui.theme.VisualVibe.floatingChromeGlass
 import com.maxai.jarvis.ui.viewmodel.SettingsUpdateState
 import com.maxai.jarvis.ui.viewmodel.SettingsViewModel
 import com.maxai.jarvis.util.ActivityUtils
@@ -376,6 +384,10 @@ fun SettingsListPane(
     }
     var showCompatibilityDetails by remember { mutableStateOf(false) }
     var showReadinessSheet by remember { mutableStateOf(false) }
+    var settingsQuery by remember { mutableStateOf("") }
+    val normalizedQuery = settingsQuery.trim().lowercase()
+    fun matches(vararg keywords: String): Boolean =
+        normalizedQuery.isEmpty() || keywords.any { it.contains(normalizedQuery, ignoreCase = true) }
     val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
 
     androidx.compose.runtime.LaunchedEffect(updateState) {
@@ -432,16 +444,22 @@ fun SettingsListPane(
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
+            val chromeModifier = if (scrolled) {
+                Modifier
+                    .fillMaxWidth()
+                    .floatingChromeGlass(shape = RoundedCornerShape(0.dp), borderWidth = 0.75.dp)
+            } else {
+                Modifier.fillMaxWidth()
+            }
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = topBarContainerColor,
-                contentColor = colors.textPrimary,
-                border = if (scrolled) BorderStroke(1.dp, colors.borderHairline) else null
+                modifier = chromeModifier,
+                color = if (scrolled) Color.Transparent else topBarContainerColor,
+                contentColor = colors.textPrimary
             ) {
                 LargeTopAppBar(
                     title = {
                         Text(
-                            text = "MAX AI Settings",
+                            text = "Settings",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -498,94 +516,153 @@ fun SettingsListPane(
                     end = innerPadding.calculateEndPadding(layoutDirection) + MaxSpacing.screenHorizontal,
                     bottom = innerPadding.calculateBottomPadding() + MaxSpacing.lg
                 ),
-                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
             ) {
-                item(key = "user_header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                            .clickable { onNavigateToProfile() }
-                            .padding(vertical = MaxSpacing.md),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(52.dp),
-                            shape = CircleShape,
-                            color = colors.accentSubtle,
-                            border = BorderStroke(1.dp, colors.borderHairline)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                var profileImageFailed by remember(userImageUri) { mutableStateOf(false) }
-                                if (!userImageUri.isNullOrBlank() && !profileImageFailed) {
-                                    AsyncImage(
-                                        model = userImageUri,
-                                        contentDescription = "Profile picture",
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop,
-                                        onError = { profileImageFailed = true }
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.Rounded.Person,
-                                        contentDescription = null,
-                                        tint = colors.accentText,
-                                        modifier = Modifier.size(28.dp)
-                                    )
+                item(key = "settings_search") {
+                    OutlinedTextField(
+                        value = settingsQuery,
+                        onValueChange = { settingsQuery = it },
+                        placeholder = { Text("Search settings") },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted)
+                        },
+                        trailingIcon = {
+                            if (settingsQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { settingsQuery = "" },
+                                    modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                                ) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear search", tint = colors.textMuted)
                                 }
                             }
-                        }
-                        Spacer(Modifier.width(MaxSpacing.lg))
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = displayGreeting,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.textPrimary
-                            )
+                        },
+                        shape = RoundedCornerShape(MaxRadii.pill),
+                        colors = MaxAiFieldDefaults.outlinedColors(colors),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = MaxSpacing.xs)
+                    )
+                }
+
+                if (normalizedQuery.isEmpty()) {
+                    item(key = "user_header") {
+                        GroupedInsetContainer {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 68.dp)
+                                    .clickable { onNavigateToProfile() }
+                                    .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Surface(
-                                    modifier = Modifier.size(8.dp),
-                                    shape = CircleShape,
-                                    color = if (status.isServiceEnabled) colors.success else colors.accentText
-                                ) {}
-                                Text(
-                                    text = if (status.isServiceEnabled) "Accessibility ready" else "Standard assistant mode",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.textSecondary
+                                var profileImageFailed by remember(userImageUri) { mutableStateOf(false) }
+                                if (!userImageUri.isNullOrBlank() && !profileImageFailed) {
+                                    Surface(
+                                        modifier = Modifier.size(50.dp),
+                                        shape = CircleShape,
+                                        color = colors.accentSubtle
+                                    ) {
+                                        AsyncImage(
+                                            model = userImageUri,
+                                            contentDescription = "Profile picture",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop,
+                                            onError = { profileImageFailed = true }
+                                        )
+                                    }
+                                } else {
+                                    UserMonogramAvatar(
+                                        displayName = userNameState?.takeIf { it.isNotBlank() }
+                                            ?: userEmail?.takeIf { it.isNotBlank() }
+                                            ?: "MAX AI",
+                                        modifier = Modifier.size(50.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(MaxSpacing.md))
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = displayGreeting,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Surface(
+                                            modifier = Modifier.size(7.dp),
+                                            shape = CircleShape,
+                                            color = if (status.isServiceEnabled) colors.success else colors.accentText
+                                        ) {}
+                                        Text(
+                                            text = if (status.isServiceEnabled) "Accessibility ready" else "Standard assistant mode",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.textSecondary
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "open_chat_card", contentType = "chat_entry") {
+                        ChatEntryCard(onClick = onNavigateToChat)
+                    }
+                }
+
+                if (matches("system", "status", "readiness", "checklist", "compatibility", "accessibility", "battery", "oem")) {
+                    item(key = "system_status_group", contentType = "group") {
+                        Column {
+                            GroupedSectionHeader("System status")
+                            GroupedInsetContainer {
+                                GroupedSettingsNavRow(
+                                    title = remember(context) { CompatibilityManager.getCompatibilityReport(context) },
+                                    subtitle = "Inspect device tier, RAM, and API capabilities",
+                                    icon = Icons.Rounded.Info,
+                                    onClick = { showCompatibilityDetails = true }
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsNavRow(
+                                    title = "Setup & Readiness Checklist",
+                                    subtitle = "Cloud key, Mic, Accessibility & OEM tips",
+                                    icon = Icons.Rounded.Tune,
+                                    statusDotColor = if (hasGeminiKey && status.hasMicrophonePermission) colors.success else colors.warning,
+                                    onClick = {
+                                        settingsViewModel.reopenReadinessChecklist()
+                                        showReadinessSheet = true
+                                    }
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsNavRow(
+                                    title = "Accessibility Service",
+                                    subtitle = if (status.isServiceEnabled) "Active for screen control" else "Optional — tap to enable screen automation",
+                                    icon = Icons.Rounded.AccessibilityNew,
+                                    iconBg = if (status.isServiceEnabled) colors.successContainer else colors.surfaceElevated,
+                                    iconTint = if (status.isServiceEnabled) colors.success else colors.textMuted,
+                                    statusDotColor = if (status.isServiceEnabled) colors.success else null,
+                                    onClick = {
+                                        launchSystemIntent(
+                                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                                            "Accessibility settings unavailable on this device"
+                                        )
+                                    }
                                 )
                             }
                         }
                     }
                 }
 
-                item(key = "open_chat_card", contentType = "chat_entry") {
-                    ChatEntryCard(onClick = onNavigateToChat)
-                }
-
-                item(key = "system_status_header", contentType = "header") {
-                    SectionHeader("System Status")
-                }
-
-                item(key = "status_card", contentType = "status") {
-                    CompatibilityReportCard(onClick = { showCompatibilityDetails = true })
-                }
-
-                item(key = "readiness_checklist_card", contentType = "status") {
-                    CommandLibraryCard(
-                        title = "Setup & Readiness Checklist",
-                        subtitle = "Review Cloud key, Mic, Accessibility & OEM tips",
-                        icon = Icons.Rounded.Tune,
-                        onClick = {
-                            settingsViewModel.reopenReadinessChecklist()
-                            showReadinessSheet = true
-                        }
-                    )
-                }
-
-                if (status.showRestrictedSettingsHelp) {
+                if (status.showRestrictedSettingsHelp && normalizedQuery.isEmpty()) {
                     item(key = "restricted_settings_guide", contentType = "status") {
                         RestrictedSettingsGuideCard(
                             onOpenAppInfo = { RestrictedSettingsHelper.openAppDetailsSettings(context) }
@@ -593,414 +670,395 @@ fun SettingsListPane(
                     }
                 }
 
-                item(key = "optimization_card", contentType = "status") {
-                    Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
-                        val activeResetNotice = storageResetNotice
-                        if (activeResetNotice != null) {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(MaxRadii.card),
-                                color = colors.warningContainer.copy(alpha = 0.7f),
-                                border = BorderStroke(1.dp, colors.warningText.copy(alpha = 0.35f))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(MaxSpacing.md),
-                                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                if (normalizedQuery.isEmpty()) {
+                    item(key = "optimization_card", contentType = "status") {
+                        Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                            val activeResetNotice = storageResetNotice
+                            if (activeResetNotice != null) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(MaxRadii.group),
+                                    color = colors.warningContainer.copy(alpha = 0.7f),
+                                    border = BorderStroke(0.75.dp, colors.warningText.copy(alpha = 0.35f))
                                 ) {
-                                    Text(
-                                        text = activeResetNotice,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.onWarningContainer
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            storageResetNotice = null
-                                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                com.maxai.jarvis.di.StorageResetNoticeStore.clear(context)
-                                            }
-                                        }
+                                    Column(
+                                        modifier = Modifier.padding(MaxSpacing.md),
+                                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
                                     ) {
-                                        Text("Dismiss", color = colors.onWarningContainer)
-                                    }
-                                }
-                            }
-                        }
-                        val activeExit = exitNotice
-                        if (activeExit != null) {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(MaxRadii.card),
-                                color = colors.warningContainer.copy(alpha = 0.65f),
-                                border = BorderStroke(1.dp, colors.warningText.copy(alpha = 0.3f))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(MaxSpacing.md),
-                                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
-                                ) {
-                                    Text(
-                                        text = activeExit.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.onWarningContainer
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
-                                        if (activeExit.isOemOrMemoryKill && OEMManager.isHeavySkin()) {
-                                            TextButton(
-                                                onClick = { OEMManager.openAutostartSettings(context) }
-                                            ) {
-                                                Text("Battery settings", color = colors.warningText)
-                                            }
-                                        }
-                                        if (activeExit.timestampMs > 0L) {
-                                            TextButton(
-                                                onClick = {
-                                                    val ts = activeExit.timestampMs
-                                                    exitNotice = null
-                                                    coroutineScope.launch {
-                                                        preferenceManager.setLastSeenExitTimestampMs(ts)
-                                                    }
+                                        Text(
+                                            text = activeResetNotice,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onWarningContainer
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                storageResetNotice = null
+                                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                                    com.maxai.jarvis.di.StorageResetNoticeStore.clear(context)
                                                 }
-                                            ) {
-                                                Text("Dismiss", color = colors.onWarningContainer)
+                                            }
+                                        ) {
+                                            Text("Dismiss", color = colors.onWarningContainer)
+                                        }
+                                    }
+                                }
+                            }
+                            val activeExit = exitNotice
+                            if (activeExit != null) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(MaxRadii.group),
+                                    color = colors.warningContainer.copy(alpha = 0.65f),
+                                    border = BorderStroke(0.75.dp, colors.warningText.copy(alpha = 0.3f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(MaxSpacing.md),
+                                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                                    ) {
+                                        Text(
+                                            text = activeExit.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onWarningContainer
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                                            if (activeExit.isOemOrMemoryKill && OEMManager.isHeavySkin()) {
+                                                TextButton(
+                                                    onClick = { OEMManager.openAutostartSettings(context) }
+                                                ) {
+                                                    Text("Battery settings", color = colors.warningText)
+                                                }
+                                            }
+                                            if (activeExit.timestampMs > 0L) {
+                                                TextButton(
+                                                    onClick = {
+                                                        val ts = activeExit.timestampMs
+                                                        exitNotice = null
+                                                        coroutineScope.launch {
+                                                            preferenceManager.setLastSeenExitTimestampMs(ts)
+                                                        }
+                                                    }
+                                                ) {
+                                                    Text("Dismiss", color = colors.onWarningContainer)
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
+                            OEMOptimizationCard(status.isIgnoringBatteryOptimizations)
                         }
-                        OEMOptimizationCard(status.isIgnoringBatteryOptimizations)
                     }
                 }
 
-                item(key = "accessibility_status", contentType = "status") {
-                    StatusCard(
-                        title = "Accessibility Service",
-                        status = if (status.isServiceEnabled) "Active and ready" else "Optional — tap to enable screen automation",
-                        icon = Icons.Rounded.AccessibilityNew,
-                        isActive = status.isServiceEnabled,
-                        onClick = {
-                            launchSystemIntent(
-                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
-                                "Accessibility settings unavailable on this device"
+                if (matches("appearance", "theme", "dark", "light", "oled", "daylight", "color", "wallpaper", "dynamic")) {
+                    item(key = "appearance_group", contentType = "group") {
+                        Column {
+                            GroupedSectionHeader("Appearance")
+                            ThemeSwatchPicker(
+                                selectedMode = status.themeMode,
+                                onSelectMode = { mode -> settingsViewModel.setThemeMode(mode) }
                             )
-                        }
-                    )
-                }
-
-                item(key = "appearance_header", contentType = "header") {
-                    SectionHeader("Appearance")
-                }
-
-                item(key = "theme_mode_toggle", contentType = "appearance") {
-                    CommandLibraryCard(
-                        title = "Theme appearance",
-                        subtitle = "Current: ${status.themeMode.label}",
-                        icon = Icons.Rounded.DarkMode,
-                        onClick = { settingsViewModel.cycleThemeMode() }
-                    )
-                }
-
-                item(key = "dynamic_color_toggle", contentType = "appearance") {
-                    PermissionToggle(
-                        title = "Wallpaper dynamic color",
-                        description = "Off preserves calibrated OLED Obsidian contrast.",
-                        icon = Icons.Rounded.Palette,
-                        isGranted = status.isDynamicColorEnabled,
-                        onClick = { settingsViewModel.toggleDynamicColor() }
-                    )
-                }
-
-                item(key = "permissions_header", contentType = "header") {
-                    SectionHeader("System permissions")
-                }
-
-                item(key = "notification_access", contentType = "permission") {
-                    PermissionToggle(
-                        title = "Notification access",
-                        description = "Required to read incoming messages.",
-                        icon = Icons.Rounded.NotificationsActive,
-                        isGranted = status.hasNotificationAccess,
-                        onClick = {
-                            launchSystemIntent(
-                                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
-                                "Notification access settings unavailable"
-                            )
-                        }
-                    )
-                }
-
-                item(key = "overlay_permission", contentType = "permission") {
-                    PermissionToggle(
-                        title = "Display over other apps",
-                        description = "Required for status overlay.",
-                        icon = Icons.Rounded.Layers,
-                        isGranted = status.hasOverlayPermission,
-                        onClick = {
-                            launchSystemIntent(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    "package:${context.packageName}".toUri()
-                                ),
-                                "Overlay settings unavailable on this device"
-                            )
-                        }
-                    )
-                }
-
-                item(key = "write_settings", contentType = "permission") {
-                    PermissionToggle(
-                        title = "Modify system settings",
-                        description = "Required to adjust brightness.",
-                        icon = Icons.Rounded.SettingsBrightness,
-                        isGranted = status.hasWriteSettings,
-                        onClick = {
-                            launchSystemIntent(
-                                Intent(
-                                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                                    "package:${context.packageName}".toUri()
-                                ),
-                                "System write-settings unavailable"
-                            )
-                        }
-                    )
-                }
-
-                item(key = "battery_optimization", contentType = "permission") {
-                    PermissionToggle(
-                        title = "Ignore battery optimization",
-                        description = if (status.isIgnoringBatteryOptimizations) {
-                            "Unrestricted background access active."
-                        } else {
-                            "Required to keep background monitoring active."
-                        },
-                        icon = Icons.Rounded.BatteryChargingFull,
-                        isGranted = status.isIgnoringBatteryOptimizations,
-                        onClick = {
-                            if (!status.isIgnoringBatteryOptimizations) {
-                                runCatching { OEMManager.requestIgnoreBatteryOptimizations(context) }
-                                    .onFailure {
-                                        launchSystemIntent(
-                                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                                            "Battery optimization settings unavailable"
-                                        )
-                                    }
-                            } else {
-                                launchSystemIntent(
-                                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                                    "Battery optimization already unrestricted"
+                            Spacer(Modifier.height(MaxSpacing.sm))
+                            GroupedInsetContainer {
+                                GroupedSettingsToggleRow(
+                                    title = "Wallpaper dynamic color",
+                                    description = "Off keeps calibrated OLED Obsidian & Daylight contrast.",
+                                    icon = Icons.Rounded.Palette,
+                                    isGranted = status.isDynamicColorEnabled,
+                                    onClick = { settingsViewModel.toggleDynamicColor() }
                                 )
                             }
                         }
-                    )
-                }
-
-                item(key = "wake_word_toggle", contentType = "feature") {
-                    PermissionToggle(
-                        title = "Voice wake-up (Hey Max)",
-                        description = "Activate voice listening hands-free.",
-                        icon = Icons.Rounded.Mic,
-                        isGranted = status.isWakeWordEnabled,
-                        onClick = {
-                            settingsViewModel.toggleWakeWord(
-                                onMissingMicPermission = {
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            )
-                        }
-                    )
-                }
-
-                item(key = "default_assistant", contentType = "feature") {
-                    CommandLibraryCard(
-                        title = "Set as default assistant",
-                        subtitle = "Open MAX AI with your phone's assistant button or gesture",
-                        icon = Icons.Rounded.ManageAccounts,
-                        isExternal = true,
-                        onClick = {
-                            launchSystemIntent(
-                                Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
-                                "Voice assistant settings unavailable"
-                            )
-                        }
-                    )
-                }
-
-                item(key = "features_header", contentType = "header") {
-                    SectionHeader("Features")
-                }
-
-                item(key = "gemini_setup_card", contentType = "feature") {
-                    CommandLibraryCard(
-                        title = "MAX AI Cloud Assistant",
-                        subtitle = "Configure your Gemini API key",
-                        icon = Icons.Rounded.AutoAwesome,
-                        isSelected = selectedDetailKey == "gemini" || selectedDetailKey == "eval",
-                        onClick = onNavigateToGemini
-                    )
-                }
-
-                item(key = "knowledge_base_card", contentType = "feature") {
-                    CommandLibraryCard(
-                        title = "Personal Knowledge Base",
-                        subtitle = "Train the assistant with your own facts",
-                        icon = Icons.Rounded.Storage,
-                        isSelected = selectedDetailKey == "knowledge",
-                        onClick = onNavigateToKnowledgeBase
-                    )
-                }
-
-                item(key = "suggestions_card", contentType = "feature") {
-                    CommandLibraryCard(
-                        title = "Suggest features",
-                        subtitle = "Share ideas for upcoming capabilities",
-                        icon = Icons.Rounded.Lightbulb,
-                        isSelected = selectedDetailKey == "suggestions",
-                        onClick = onNavigateToSuggestions
-                    )
-                }
-
-                item(key = "command_library_card", contentType = "feature") {
-                    CommandLibraryCard(
-                        title = "Command Library",
-                        subtitle = "Explore voice and automation commands",
-                        icon = Icons.Rounded.Explore,
-                        isSelected = selectedDetailKey == "library",
-                        onClick = onNavigateToLibrary
-                    )
-                }
-
-                item(key = "help_card", contentType = "feature") {
-                    CommandLibraryCard(
-                        title = "Help and support",
-                        subtitle = "Guide and issue reporting",
-                        icon = Icons.AutoMirrored.Rounded.Help,
-                        isSelected = selectedDetailKey == "help" || selectedDetailKey == "report",
-                        onClick = onNavigateToHelp
-                    )
-                }
-
-                item(key = "portal_guides_card", contentType = "feature") {
-                    CommandLibraryCard(
-                        title = "Command Reference & OEM Guides",
-                        subtitle = "View interactive portal setup docs",
-                        icon = Icons.Rounded.Explore,
-                        isExternal = true,
-                        onClick = {
-                            launchSystemIntent(
-                                Intent(Intent.ACTION_VIEW, "${settingsViewModel.portalBaseUrl}/guides".toUri()),
-                                "No browser available to open setup guides"
-                            )
-                        }
-                    )
-                }
-
-                item(key = "privacy_policy_card", contentType = "feature") {
-                    CommandLibraryCard(
-                        title = "Privacy policy",
-                        subtitle = "Read how local encryption protects your data",
-                        icon = Icons.Rounded.Shield,
-                        isSelected = selectedDetailKey == "privacy",
-                        onClick = onNavigateToPrivacy
-                    )
-                }
-
-                item(key = "terms_card", contentType = "feature") {
-                    CommandLibraryCard(
-                        title = "Terms of service",
-                        subtitle = "Usage rules and guidelines",
-                        icon = Icons.Rounded.Gavel,
-                        isSelected = selectedDetailKey == "terms",
-                        onClick = onNavigateToTerms
-                    )
-                }
-
-                item(key = "share_app_card", contentType = "feature") {
-                    CommandLibraryCard(
-                        title = "Share MAX AI",
-                        subtitle = "Share with friends and colleagues",
-                        icon = Icons.Rounded.Share,
-                        isExternal = true,
-                        onClick = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "MAX AI Assistant")
-                                putExtra(Intent.EXTRA_TEXT, "Check out MAX AI Assistant for Android.")
-                            }
-                            launchSystemIntent(
-                                Intent.createChooser(shareIntent, "Share MAX AI"),
-                                "No share targets available on this device"
-                            )
-                        }
-                    )
-                }
-
-                item(key = "app_version_card", contentType = "feature") {
-                    if (settingsViewModel.canSelfUpdate) {
-                        val updateSubtitle = when (val st = updateState) {
-                            SettingsUpdateState.Checking -> "Checking GitHub releases..."
-                            is SettingsUpdateState.Available -> "Update ${st.release.tagName} available — tap to download"
-                            else -> "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) — tap to check for updates"
-                        }
-                        CommandLibraryCard(
-                            title = "App Updates",
-                            subtitle = updateSubtitle,
-                            icon = Icons.Rounded.SystemUpdateAlt,
-                            isSelected = updateState is SettingsUpdateState.Available,
-                            onClick = { settingsViewModel.checkForUpdatesManually() }
-                        )
-                    } else {
-                        CommandLibraryCard(
-                            title = "App Version (${settingsViewModel.channelName})",
-                            subtitle = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • Managed via Play Store",
-                            icon = Icons.Rounded.Info,
-                            onClick = {
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("Play builds update automatically via Google Play.")
-                                }
-                            }
-                        )
                     }
                 }
 
-                item(key = "actions", contentType = "action") {
-                    Spacer(modifier = Modifier.height(MaxSpacing.xs))
-                    Button(
-                        onClick = {
-                            if (!android.app.ActivityManager.isUserAMonkey()) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val activity = ActivityUtils.findActivity(context)
-                                if (activity != null && BiometricAuthManager.isBiometricAvailable(activity)) {
-                                    BiometricAuthManager.showBiometricPrompt(
-                                        activity = activity,
-                                        title = "Authorize wipe",
-                                        subtitle = "Confirm biometric to delete all data",
-                                        onSuccess = { showDeleteDialog = true },
-                                        onError = { err ->
+                if (matches("permission", "notification", "overlay", "draw", "brightness", "write", "battery", "wake", "hey max", "assistant", "voice")) {
+                    item(key = "permissions_group", contentType = "group") {
+                        Column {
+                            GroupedSectionHeader("Permissions & voice")
+                            GroupedInsetContainer {
+                                GroupedSettingsToggleRow(
+                                    title = "Notification access",
+                                    description = "Optional — lets MAX AI read incoming messages.",
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    isGranted = status.hasNotificationAccess,
+                                    onClick = {
+                                        launchSystemIntent(
+                                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                                            "Notification access settings unavailable"
+                                        )
+                                    }
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsToggleRow(
+                                    title = "Display over other apps",
+                                    description = "Optional — floating pill and edge glow overlay.",
+                                    icon = Icons.Rounded.Layers,
+                                    isGranted = status.hasOverlayPermission,
+                                    onClick = {
+                                        launchSystemIntent(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                "package:${context.packageName}".toUri()
+                                            ),
+                                            "Overlay settings unavailable on this device"
+                                        )
+                                    }
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsToggleRow(
+                                    title = "Modify system settings",
+                                    description = "Optional — brightness and quick toggle control.",
+                                    icon = Icons.Rounded.SettingsBrightness,
+                                    isGranted = status.hasWriteSettings,
+                                    onClick = {
+                                        launchSystemIntent(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                                "package:${context.packageName}".toUri()
+                                            ),
+                                            "System write-settings unavailable"
+                                        )
+                                    }
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsToggleRow(
+                                    title = "Unrestricted battery",
+                                    description = if (status.isIgnoringBatteryOptimizations) {
+                                        "Active for uninterrupted wake-word listening."
+                                    } else {
+                                        "Optional — keeps background listening running."
+                                    },
+                                    icon = Icons.Rounded.BatteryChargingFull,
+                                    isGranted = status.isIgnoringBatteryOptimizations,
+                                    onClick = {
+                                        if (!status.isIgnoringBatteryOptimizations) {
+                                            runCatching { OEMManager.requestIgnoreBatteryOptimizations(context) }
+                                                .onFailure {
+                                                    launchSystemIntent(
+                                                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                                                        "Battery optimization settings unavailable"
+                                                    )
+                                                }
+                                        } else {
+                                            launchSystemIntent(
+                                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                                                "Battery optimization already unrestricted"
+                                            )
+                                        }
+                                    }
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsToggleRow(
+                                    title = "Voice wake-up (Hey Max)",
+                                    description = "Hands-free offline Vosk wake detection.",
+                                    icon = Icons.Rounded.Mic,
+                                    isGranted = status.isWakeWordEnabled,
+                                    onClick = {
+                                        settingsViewModel.toggleWakeWord(
+                                            onMissingMicPermission = {
+                                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        )
+                                    }
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsNavRow(
+                                    title = "Set as default assistant",
+                                    subtitle = "Trigger MAX AI with the system assistant gesture",
+                                    icon = Icons.Rounded.ManageAccounts,
+                                    isExternal = true,
+                                    onClick = {
+                                        launchSystemIntent(
+                                            Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
+                                            "Voice assistant settings unavailable"
+                                        )
+                                    }
+                                )
+                            }
+                            GroupedSectionFooter("Core AI Chat, BYOK Gemini answers, and Knowledge Base work even when every optional permission above stays off.")
+                        }
+                    }
+                }
+
+                if (matches("ai", "gemini", "cloud", "model", "key", "knowledge", "facts", "suggest", "command", "library", "macro")) {
+                    item(key = "features_group", contentType = "group") {
+                        Column {
+                            GroupedSectionHeader("AI & tools")
+                            GroupedInsetContainer {
+                                GroupedSettingsNavRow(
+                                    title = "AI Model & Cloud Keys",
+                                    subtitle = if (hasGeminiKey) "Personal Gemini key configured (BYOK)" else "Add Gemini key or download local model",
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    isSelected = selectedDetailKey == "gemini" || selectedDetailKey == "eval",
+                                    statusDotColor = if (hasGeminiKey) colors.success else colors.warning,
+                                    onClick = onNavigateToGemini
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsNavRow(
+                                    title = "Personal Knowledge Base",
+                                    subtitle = "Manage encrypted facts & biometric vault",
+                                    icon = Icons.Rounded.Storage,
+                                    isSelected = selectedDetailKey == "knowledge",
+                                    onClick = onNavigateToKnowledgeBase
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsNavRow(
+                                    title = "Command Library",
+                                    subtitle = "Browse built-in commands & recorded macros",
+                                    icon = Icons.Rounded.Explore,
+                                    isSelected = selectedDetailKey == "library",
+                                    onClick = onNavigateToLibrary
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsNavRow(
+                                    title = "Suggest features",
+                                    subtitle = "Share ideas for upcoming capabilities",
+                                    icon = Icons.Rounded.Lightbulb,
+                                    isSelected = selectedDetailKey == "suggestions",
+                                    onClick = onNavigateToSuggestions
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (matches("help", "support", "guide", "oem", "privacy", "terms", "share", "update", "version", "about")) {
+                    item(key = "support_group", contentType = "group") {
+                        Column {
+                            GroupedSectionHeader("Support & about")
+                            GroupedInsetContainer {
+                                GroupedSettingsNavRow(
+                                    title = "Help and support",
+                                    subtitle = "Setup guide and issue reporting",
+                                    icon = Icons.AutoMirrored.Rounded.Help,
+                                    isSelected = selectedDetailKey == "help" || selectedDetailKey == "report",
+                                    onClick = onNavigateToHelp
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsNavRow(
+                                    title = "Command Reference & OEM Guides",
+                                    subtitle = "Open web portal troubleshooting docs",
+                                    icon = Icons.Rounded.Explore,
+                                    isExternal = true,
+                                    onClick = {
+                                        launchSystemIntent(
+                                            Intent(Intent.ACTION_VIEW, "${settingsViewModel.portalBaseUrl}/guides".toUri()),
+                                            "No browser available to open setup guides"
+                                        )
+                                    }
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsNavRow(
+                                    title = "Privacy policy",
+                                    subtitle = "How local encryption protects your data",
+                                    icon = Icons.Rounded.Shield,
+                                    isSelected = selectedDetailKey == "privacy",
+                                    onClick = onNavigateToPrivacy
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsNavRow(
+                                    title = "Terms of service",
+                                    subtitle = "Usage rules and HITL responsibilities",
+                                    icon = Icons.Rounded.Gavel,
+                                    isSelected = selectedDetailKey == "terms",
+                                    onClick = onNavigateToTerms
+                                )
+                                GroupedInsetDivider()
+                                GroupedSettingsNavRow(
+                                    title = "Share MAX AI",
+                                    subtitle = "Send link to friends and colleagues",
+                                    icon = Icons.Rounded.Share,
+                                    isExternal = true,
+                                    onClick = {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "MAX AI Assistant")
+                                            putExtra(Intent.EXTRA_TEXT, "Check out MAX AI Assistant for Android.")
+                                        }
+                                        launchSystemIntent(
+                                            Intent.createChooser(shareIntent, "Share MAX AI"),
+                                            "No share targets available on this device"
+                                        )
+                                    }
+                                )
+                                GroupedInsetDivider()
+                                if (settingsViewModel.canSelfUpdate) {
+                                    val updateSubtitle = when (val st = updateState) {
+                                        SettingsUpdateState.Checking -> "Checking GitHub releases…"
+                                        is SettingsUpdateState.Available -> "Update ${st.release.tagName} available — tap to download"
+                                        else -> "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • Check for updates"
+                                    }
+                                    GroupedSettingsNavRow(
+                                        title = "App updates",
+                                        subtitle = updateSubtitle,
+                                        icon = Icons.Rounded.SystemUpdateAlt,
+                                        isSelected = updateState is SettingsUpdateState.Available,
+                                        statusDotColor = if (updateState is SettingsUpdateState.Available) colors.accent else null,
+                                        onClick = { settingsViewModel.checkForUpdatesManually() }
+                                    )
+                                } else {
+                                    GroupedSettingsNavRow(
+                                        title = "App version (${settingsViewModel.channelName})",
+                                        subtitle = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • Managed via Play Store",
+                                        icon = Icons.Rounded.Info,
+                                        onClick = {
                                             coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(err)
+                                                snackbarHostState.showSnackbar("Play builds update automatically via Google Play.")
                                             }
                                         }
                                     )
-                                } else {
-                                    showDeleteDialog = true
                                 }
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                            .graphicsLayer(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.dangerContainer,
-                            contentColor = colors.onDangerContainer
-                        ),
-                        border = BorderStroke(1.dp, colors.dangerText.copy(alpha = 0.35f)),
-                        shape = RoundedCornerShape(MaxRadii.control)
-                    ) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(MaxSpacing.sm))
-                        Text("Wipe local data", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
-                    Spacer(modifier = Modifier.height(MaxSpacing.lg))
+                }
+
+                if (matches("wipe", "reset", "delete", "data", "clear")) {
+                    item(key = "actions", contentType = "action") {
+                        Column {
+                            GroupedSectionHeader("Data & reset")
+                            Button(
+                                onClick = {
+                                    if (!android.app.ActivityManager.isUserAMonkey()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val activity = ActivityUtils.findActivity(context)
+                                        if (activity != null && BiometricAuthManager.isBiometricAvailable(activity)) {
+                                            BiometricAuthManager.showBiometricPrompt(
+                                                activity = activity,
+                                                title = "Authorize wipe",
+                                                subtitle = "Confirm biometric to delete all data",
+                                                onSuccess = { showDeleteDialog = true },
+                                                onError = { err ->
+                                                    coroutineScope.launch {
+                                                        snackbarHostState.showSnackbar(err)
+                                                    }
+                                                }
+                                            )
+                                        } else {
+                                            showDeleteDialog = true
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 50.dp)
+                                    .graphicsLayer(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.dangerContainer,
+                                    contentColor = colors.onDangerContainer
+                                ),
+                                border = BorderStroke(0.75.dp, colors.dangerText.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(MaxRadii.group)
+                            ) {
+                                Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(MaxSpacing.sm))
+                                Text("Wipe local data", style = MaterialTheme.typography.labelLarge)
+                            }
+                            GroupedSectionFooter("Offline downloaded models stay on this device after wiping chats and keys.")
+                            Spacer(modifier = Modifier.height(MaxSpacing.xl))
+                        }
+                    }
                 }
             }
         }
@@ -1086,7 +1144,7 @@ fun SettingsListPane(
                             showDeleteDialog = false
                         }
                     }
-                ) { Text(if (isWiping) "Clearing..." else "Wipe local data", color = colors.dangerText) }
+                ) { Text(if (isWiping) "Clearing…" else "Wipe local data", color = colors.dangerText) }
             },
             dismissButton = {
                 TextButton(
@@ -1100,18 +1158,6 @@ fun SettingsListPane(
             }
         )
     }
-}
-
-@Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaxTheme.colors.accentText,
-        modifier = Modifier
-            .padding(top = MaxSpacing.sm, bottom = MaxSpacing.xs)
-            .semantics { heading() }
-    )
 }
 
 @Composable
@@ -1129,46 +1175,39 @@ private fun ChatEntryCard(onClick: () -> Unit) {
             .fillMaxWidth()
             .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
             .iosPressScale(interactionSource),
-        shape = RoundedCornerShape(MaxRadii.card),
-        color = colors.accentSubtle,
-        border = BorderStroke(1.dp, colors.accentText.copy(alpha = 0.45f))
+        shape = RoundedCornerShape(MaxRadii.group),
+        color = colors.accent,
+        contentColor = colors.onAccent
     ) {
         Row(
-            modifier = Modifier.padding(MaxSpacing.lg),
+            modifier = Modifier.padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                modifier = Modifier.size(44.dp),
-                shape = RoundedCornerShape(MaxRadii.control),
-                color = colors.accent
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Chat,
-                        contentDescription = null,
-                        tint = colors.onAccent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.width(MaxSpacing.lg))
+            IconWell(
+                icon = Icons.AutoMirrored.Rounded.Chat,
+                containerColor = colors.onAccent.copy(alpha = 0.18f),
+                tint = colors.onAccent,
+                size = 38.dp,
+                iconSize = 20.dp
+            )
+            Spacer(Modifier.width(MaxSpacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Open MAX AI Chat",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.onAccentSubtle
+                    color = colors.onAccent
                 )
                 Text(
-                    text = "Ask questions, run commands, and test responses",
+                    text = "Ask questions, run commands, and speak in English or Hinglish",
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.onAccentSubtle.copy(alpha = 0.85f)
+                    color = colors.onAccent.copy(alpha = 0.88f)
                 )
             }
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = colors.onAccentSubtle
+                tint = colors.onAccent.copy(alpha = 0.9f)
             )
         }
     }
@@ -1400,7 +1439,7 @@ fun CompatibilityDetailsDialog(onDismiss: () -> Unit) {
                         Icon(
                             imageVector = if (feature.isEnabled) Icons.Rounded.CheckCircle else Icons.Rounded.Cancel,
                             contentDescription = null,
-                            tint = if (feature.isEnabled) colors.success else colors.dangerText,
+                            tint = if (feature.isEnabled) colors.success else colors.textMuted,
                             modifier = Modifier.size(20.dp).padding(top = 2.dp)
                         )
                         Spacer(Modifier.width(MaxSpacing.md))
@@ -1418,12 +1457,7 @@ fun CompatibilityDetailsDialog(onDismiss: () -> Unit) {
 @Composable
 fun StatusCard(title: String, status: String, icon: ImageVector, isActive: Boolean, onClick: () -> Unit) {
     val colors = MaxTheme.colors
-    val cardShape = RoundedCornerShape(MaxRadii.card)
-    val containerColor by animateColorAsState(
-        targetValue = if (isActive) Color.Transparent else colors.dangerContainer.copy(alpha = 0.65f),
-        animationSpec = MotionSpecs.standardTween(reducedMotion = MaxTheme.reducedMotion),
-        label = "statusCardContainer"
-    )
+    val cardShape = RoundedCornerShape(MaxRadii.group)
     Card(
         onClick = onClick,
         modifier = Modifier
@@ -1431,32 +1465,26 @@ fun StatusCard(title: String, status: String, icon: ImageVector, isActive: Boole
             .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
             .adaptiveGlass(cardShape),
         shape = cardShape,
-        colors = CardDefaults.cardColors(containerColor = containerColor)
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
     ) {
         Row(
             modifier = Modifier.padding(MaxSpacing.lg),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                modifier = Modifier.size(44.dp),
-                shape = CircleShape,
-                color = if (isActive) colors.accentSubtle else colors.dangerContainer
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        icon,
-                        contentDescription = null,
-                        tint = if (isActive) colors.accentText else colors.dangerText
-                    )
-                }
-            }
-            Spacer(Modifier.width(MaxSpacing.lg))
+            IconWell(
+                icon = icon,
+                containerColor = if (isActive) colors.successContainer else colors.surfaceElevated,
+                tint = if (isActive) colors.success else colors.textMuted,
+                size = 38.dp,
+                iconSize = 20.dp
+            )
+            Spacer(Modifier.width(MaxSpacing.md))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                 Text(
                     status,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isActive) colors.accentText else colors.dangerText
+                    color = if (isActive) colors.success else colors.textSecondary
                 )
             }
             Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted)
@@ -1467,7 +1495,7 @@ fun StatusCard(title: String, status: String, icon: ImageVector, isActive: Boole
 @Composable
 fun PermissionToggle(title: String, description: String, icon: ImageVector, isGranted: Boolean, onClick: () -> Unit) {
     val colors = MaxTheme.colors
-    val cardShape = RoundedCornerShape(MaxRadii.card)
+    val cardShape = RoundedCornerShape(MaxRadii.group)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1488,7 +1516,7 @@ fun PermissionToggle(title: String, description: String, icon: ImageVector, isGr
             Icon(
                 icon,
                 contentDescription = null,
-                tint = if (isGranted) colors.accentText else colors.dangerText,
+                tint = if (isGranted) colors.success else colors.textMuted,
                 modifier = Modifier.size(22.dp)
             )
             Spacer(Modifier.width(MaxSpacing.lg))

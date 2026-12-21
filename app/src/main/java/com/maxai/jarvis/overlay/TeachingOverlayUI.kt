@@ -1,5 +1,11 @@
 package com.maxai.jarvis.overlay
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +34,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -47,11 +53,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxTypographyExtras
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.ui.theme.VisualVibe.floatingChromeGlass
 
 @Composable
 private fun TeachingCardContainer(
@@ -69,7 +76,7 @@ private fun TeachingCardContainer(
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
-                .adaptiveGlass(shape = cardShape),
+                .floatingChromeGlass(shape = cardShape),
             shape = cardShape,
             color = Color.Transparent,
             shadowElevation = 10.dp
@@ -161,6 +168,12 @@ fun TeachingOptionsOverlay(
             style = MaterialTheme.typography.bodySmall,
             color = colors.textSecondary
         )
+        Spacer(modifier = Modifier.height(MaxSpacing.xs))
+        Text(
+            text = "Macros stay matched to this device's screen layout and automatically pause inside banking and payment apps.",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textMuted
+        )
         Spacer(modifier = Modifier.height(MaxSpacing.lg))
         Button(
             onClick = onRecordClick,
@@ -209,11 +222,31 @@ fun RecordingBubbleOverlay(
     onStopClick: () -> Unit
 ) {
     val colors = MaxTheme.colors
+    val reducedMotion = MaxTheme.reducedMotion
     val haptic = LocalHapticFeedback.current
     val stepLabel = if (stepCount == 1) "1 step" else "$stepCount steps"
+    val pulseScale = if (reducedMotion) {
+        1f
+    } else {
+        val transition = rememberInfiniteTransition(label = "recBubblePulse")
+        val value by transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "recPulseScale"
+        )
+        value
+    }
 
     Surface(
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = pulseScale
+                scaleY = pulseScale
+            }
             .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp)
             .clickable(role = Role.Button) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -277,13 +310,7 @@ fun CommandNameOverlay(
             placeholder = { Text("e.g. Turn on extra dim", color = colors.textMuted) },
             singleLine = true,
             shape = RoundedCornerShape(MaxRadii.control),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = colors.accent,
-                unfocusedBorderColor = colors.borderStrong,
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary,
-                cursorColor = colors.accentText
-            )
+            colors = MaxAiFieldDefaults.outlinedColors()
         )
         Spacer(modifier = Modifier.height(MaxSpacing.lg))
         Row(
@@ -335,13 +362,7 @@ fun TextInstructionOverlay(
             minLines = 3,
             maxLines = 5,
             shape = RoundedCornerShape(MaxRadii.control),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = colors.accent,
-                unfocusedBorderColor = colors.borderStrong,
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary,
-                cursorColor = colors.accentText
-            )
+            colors = MaxAiFieldDefaults.outlinedColors()
         )
         Spacer(modifier = Modifier.height(MaxSpacing.lg))
         Row(

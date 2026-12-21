@@ -25,10 +25,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -42,7 +44,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -52,6 +53,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,11 +73,14 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.maxai.jarvis.data.model.Knowledge
+import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import com.maxai.jarvis.ui.components.GroupedSectionHeader
+import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.ui.theme.VisualVibe.groupedInsetCard
 import com.maxai.jarvis.ui.viewmodel.KnowledgeBaseViewModel
 import com.maxai.jarvis.util.ActivityUtils
 import com.maxai.jarvis.util.BiometricAuthManager
@@ -92,11 +100,36 @@ fun KnowledgeBaseScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var isPrivateUnlocked by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf("All") }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var newFactCategory by rememberSaveable { mutableStateOf("General") }
     var newFactContent by rememberSaveable { mutableStateOf("") }
 
-    val cardShape = RoundedCornerShape(MaxRadii.card)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && isPrivateUnlocked) {
+                isPrivateUnlocked = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val filterCategories = remember { listOf("All", "General", "Preferences", "Contacts", "Private") }
+    val filteredKnowledge = remember(knowledgeList, searchQuery, selectedCategory, isPrivateUnlocked) {
+        val q = searchQuery.trim()
+        knowledgeList.filter { item ->
+            val catOk = selectedCategory == "All" || item.category.equals(selectedCategory, ignoreCase = true)
+            if (!catOk) return@filter false
+            if (q.isEmpty()) return@filter true
+            val isPrivate = item.category.equals("Private", ignoreCase = true)
+            val contentAllowed = !isPrivate || isPrivateUnlocked
+            item.category.contains(q, ignoreCase = true) ||
+                (contentAllowed && item.content.contains(q, ignoreCase = true))
+        }
+    }
 
     fun unlockPrivateVault() {
         val fragmentActivity = ActivityUtils.findActivity(context)
@@ -234,27 +267,79 @@ fun KnowledgeBaseScreen(
                     }
                 }
 
+                item(key = "kb_search_filters") {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = MaxSpacing.readingMaxWidth)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search saved facts...") },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textSecondary)
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                                    ) {
+                                        Icon(Icons.Rounded.Clear, contentDescription = "Clear search", tint = colors.textSecondary)
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(MaxRadii.control),
+                            colors = MaxAiFieldDefaults.outlinedColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                        ) {
+                            filterCategories.forEach { cat ->
+                                FilterChip(
+                                    selected = selectedCategory == cat,
+                                    onClick = { selectedCategory = cat },
+                                    label = { Text(cat) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = colors.accentSubtle,
+                                        selectedLabelColor = colors.onAccentSubtle,
+                                        containerColor = colors.surfaceRaised,
+                                        labelColor = colors.textSecondary
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selectedCategory == cat,
+                                        borderColor = colors.borderHairline,
+                                        selectedBorderColor = colors.accent
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
                 item(key = "kb_memories_header") {
-                    Text(
-                        text = "Stored Facts & Preferences",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.accentText,
-                        fontWeight = FontWeight.SemiBold,
+                    GroupedSectionHeader(
+                        title = "Stored Facts & Preferences",
                         modifier = Modifier
                             .widthIn(max = MaxSpacing.readingMaxWidth)
                             .fillMaxWidth()
                     )
                 }
 
-                if (knowledgeList.isEmpty()) {
+                if (filteredKnowledge.isEmpty()) {
                     item(key = "kb_empty") {
-                        Surface(
+                        GroupedInsetContainer(
                             modifier = Modifier
                                 .widthIn(max = MaxSpacing.readingMaxWidth)
                                 .fillMaxWidth()
-                                .adaptiveGlass(shape = cardShape),
-                            shape = cardShape,
-                            color = Color.Transparent
                         ) {
                             Column(
                                 modifier = Modifier.padding(MaxSpacing.xxl),
@@ -268,12 +353,16 @@ fun KnowledgeBaseScreen(
                                     modifier = Modifier.size(40.dp)
                                 )
                                 Text(
-                                    text = "No saved facts yet",
+                                    text = if (knowledgeList.isEmpty()) "No saved facts yet" else "No facts match your filter",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = colors.textPrimary
                                 )
                                 Text(
-                                    text = "Add facts you want MAX AI to remember across chats, or mark sensitive notes as Private to lock them behind biometrics.",
+                                    text = if (knowledgeList.isEmpty()) {
+                                        "Add facts you want MAX AI to remember across chats, or mark sensitive notes as Private to lock them behind biometrics."
+                                    } else {
+                                        "Clear your search query or pick a different category."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.textSecondary
                                 )
@@ -292,7 +381,7 @@ fun KnowledgeBaseScreen(
                     }
                 } else {
                     items(
-                        items = knowledgeList,
+                        items = filteredKnowledge,
                         key = { item -> item.id },
                         contentType = { "knowledge_item" }
                     ) { item ->
@@ -353,12 +442,7 @@ fun KnowledgeBaseScreen(
                         placeholder = { Text("e.g., My favorite playlist is Acoustic Focus") },
                         minLines = 2,
                         maxLines = 4,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.accent,
-                            unfocusedBorderColor = colors.borderStrong,
-                            focusedTextColor = colors.textPrimary,
-                            unfocusedTextColor = colors.textPrimary
-                        ),
+                        colors = MaxAiFieldDefaults.outlinedColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -396,14 +480,14 @@ private fun KnowledgeFactCard(
     onDelete: () -> Unit
 ) {
     val colors = MaxTheme.colors
-    val cardShape = RoundedCornerShape(MaxRadii.card)
+    val cardShape = RoundedCornerShape(MaxRadii.group)
     val isPrivate = item.category.equals("Private", ignoreCase = true)
     val isMasked = isPrivate && !isPrivateUnlocked
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .adaptiveGlass(shape = cardShape),
+            .groupedInsetCard(shape = cardShape),
         shape = cardShape,
         color = Color.Transparent
     ) {

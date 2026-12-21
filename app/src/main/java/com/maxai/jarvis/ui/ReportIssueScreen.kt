@@ -3,8 +3,8 @@ package com.maxai.jarvis.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -47,7 +47,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
@@ -77,11 +76,13 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.maxai.jarvis.BuildConfig
 import com.maxai.jarvis.data.security.GeminiKeyManager
+import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.MaxTypographyExtras
 import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 import com.maxai.jarvis.util.InstitutionalLogger
 import com.maxai.jarvis.util.LastActionRegistry
 import com.maxai.jarvis.util.PiiMaskingEngine
@@ -181,8 +182,6 @@ fun ReportIssueScreen(
         }
     }
 
-    val cardShape = RoundedCornerShape(MaxRadii.card)
-
     fun toggleRecording() {
         if (isStartingRecording) return
         if (isRecording) {
@@ -243,7 +242,7 @@ fun ReportIssueScreen(
             }
         } else {
             Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("mailto:$SUPPORT_EMAIL_ADDRESS")
+                data = "mailto:$SUPPORT_EMAIL_ADDRESS".toUri()
                 putExtra(Intent.EXTRA_SUBJECT, "[MAX AI Bug] $selectedCategory")
                 putExtra(Intent.EXTRA_TEXT, body)
             }
@@ -310,19 +309,13 @@ fun ReportIssueScreen(
                         .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .adaptiveGlass(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
+                    GroupedInsetContainer {
                         Column(
                             modifier = Modifier.padding(MaxSpacing.lg),
                             verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.BugReport, contentDescription = null, tint = colors.dangerText)
+                                Icon(Icons.Rounded.BugReport, contentDescription = null, tint = colors.accentText)
                                 Spacer(Modifier.width(MaxSpacing.sm))
                                 Text(
                                     text = "Issue Classification",
@@ -343,15 +336,7 @@ fun ReportIssueScreen(
                                     trailingIcon = {
                                         ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded)
                                     },
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = colors.accent,
-                                        unfocusedBorderColor = colors.borderStrong,
-                                        focusedLabelColor = colors.accentText,
-                                        unfocusedLabelColor = colors.textSecondary,
-                                        focusedTextColor = colors.textPrimary,
-                                        unfocusedTextColor = colors.textPrimary,
-                                        cursorColor = colors.accentText
-                                    ),
+                                    colors = MaxAiFieldDefaults.outlinedColors(),
                                     modifier = Modifier
                                         .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                                         .fillMaxWidth()
@@ -411,13 +396,7 @@ fun ReportIssueScreen(
                         }
                     }
 
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .adaptiveGlass(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
+                    GroupedInsetContainer {
                         Column(
                             modifier = Modifier.padding(MaxSpacing.lg),
                             verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
@@ -429,15 +408,7 @@ fun ReportIssueScreen(
                                 placeholder = { Text("Example: Asked MAX AI to open Spotify, and the overlay closed before scrolling...") },
                                 minLines = 4,
                                 maxLines = 8,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colors.accent,
-                                    unfocusedBorderColor = colors.borderStrong,
-                                    focusedLabelColor = colors.accentText,
-                                    unfocusedLabelColor = colors.textSecondary,
-                                    focusedTextColor = colors.textPrimary,
-                                    unfocusedTextColor = colors.textPrimary,
-                                    cursorColor = colors.accentText
-                                ),
+                                colors = MaxAiFieldDefaults.outlinedColors(),
                                 modifier = Modifier.fillMaxWidth()
                             )
 
@@ -496,13 +467,13 @@ fun ReportIssueScreen(
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(MaxRadii.control),
-                                    color = colors.surfaceElevated,
+                                    color = colors.codeBackground,
                                     border = BorderStroke(1.dp, colors.borderHairline)
                                 ) {
                                     Text(
                                         text = redactedContextPreview,
-                                        modifier = Modifier.padding(MaxSpacing.sm),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(MaxSpacing.md),
+                                        style = MaxTypographyExtras.CodeBlock,
                                         color = colors.textSecondary
                                     )
                                 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Check, Copy, Search, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Check, Copy, Search, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
 import {
   COMMAND_FILTER_CHIPS,
   type PortalCommandItem,
@@ -14,10 +14,23 @@ export function CommandDirectory() {
   const [selectedChip, setSelectedChip] = useState("All");
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputId = useId();
 
   useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
+        return;
+      }
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener("keydown", onKeyDown);
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
@@ -25,6 +38,10 @@ export function CommandDirectory() {
   const filteredCategories = useMemo(
     () => filterPortalCommands(query, selectedChip),
     [query, selectedChip]
+  );
+  const totalMatchedCommands = useMemo(
+    () => filteredCategories.reduce((sum, group) => sum + group.commands.length, 0),
+    [filteredCategories]
   );
 
   const chipIds = useMemo(
@@ -59,12 +76,13 @@ export function CommandDirectory() {
               aria-hidden="true"
             />
             <input
+              ref={searchInputRef}
               id={searchInputId}
               type="text"
               role="searchbox"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search Spotify, WhatsApp, Flashlight, Scroll..."
+              placeholder="Search commands..."
               className="touch-target w-full rounded-xl border border-[var(--btn-secondary-border)] bg-[var(--bg-elevated)] py-2.5 pl-10 pr-10 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:border-[var(--accent-link)] focus:outline-none"
             />
             {query ? (
@@ -82,7 +100,7 @@ export function CommandDirectory() {
           <div
             role="tablist"
             aria-label="Command categories"
-            className="flex flex-wrap gap-2"
+            className="chip-scroller pb-1 md:pb-0"
           >
             {COMMAND_FILTER_CHIPS.map((chip, index) => {
               const selected = selectedChip === chip;
@@ -101,9 +119,9 @@ export function CommandDirectory() {
                       if (next) setSelectedChip(next);
                     })
                   }
-                  className={`interactive-control touch-target rounded-xl border px-3.5 py-2 text-xs font-medium sm:text-sm ${
+                  className={`btn-tactile touch-target shrink-0 whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-medium sm:text-sm ${
                     selected
-                      ? "border-[var(--accent-link)] bg-[var(--btn-secondary-bg)] text-[var(--text-primary)]"
+                      ? "border-[var(--accent-link)] bg-[var(--bg-tint-accent)] text-[var(--text-primary)]"
                       : "border-[var(--border-subtle)] bg-transparent text-[var(--text-muted)] hover:bg-[var(--btn-secondary-bg)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -113,6 +131,15 @@ export function CommandDirectory() {
             })}
           </div>
         </div>
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-3 font-mono text-xs text-[var(--text-muted)] tabular-nums"
+        >
+          {totalMatchedCommands}{" "}
+          {totalMatchedCommands === 1 ? "command" : "commands"} shown
+          {selectedChip !== "All" ? ` in ${selectedChip}` : ""}
+        </p>
       </div>
 
       {filteredCategories.length === 0 ? (
@@ -198,7 +225,7 @@ function CommandCard({
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${modeToneClass}`}
           >
             {item.requiresAccessibility ? (
-              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             ) : (
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             )}

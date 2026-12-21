@@ -40,7 +40,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.PermanentDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,7 +65,9 @@ import com.maxai.jarvis.data.db.ChatSessionSummary
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.MaxTypographyExtras
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -149,7 +150,9 @@ private fun DrawerInnerBody(
     }
 
     val pinnedSessions = remember(sessions) { sessions.filter { it.isPinned } }
-    val recentSessions = remember(sessions) { sessions.filterNot { it.isPinned } }
+    val bucketedRecent = remember(sessions) {
+        bucketSessionsByDate(sessions.filterNot { it.isPinned })
+    }
 
     Column(
         modifier = Modifier
@@ -214,14 +217,8 @@ private fun DrawerInnerBody(
                     }
                 }
             },
-            shape = RoundedCornerShape(MaxRadii.control),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = colors.accent,
-                unfocusedBorderColor = colors.borderHairline,
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary,
-                cursorColor = colors.accent
-            ),
+            shape = RoundedCornerShape(MaxRadii.pill),
+            colors = MaxAiFieldDefaults.outlinedColors(colors),
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -281,19 +278,19 @@ private fun DrawerInnerBody(
                     }
                 }
 
-                if (recentSessions.isNotEmpty()) {
-                    item(key = "section_recent") {
+                bucketedRecent.forEach { (bucketLabel, bucketItems) ->
+                    item(key = "section_$bucketLabel") {
                         Text(
-                            text = "Recent",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.textSecondary,
+                            text = bucketLabel.uppercase(),
+                            style = MaxTypographyExtras.SectionEyebrow,
+                            color = colors.textMuted,
                             modifier = Modifier
                                 .semantics { heading() }
                                 .padding(horizontal = MaxSpacing.xs, vertical = MaxSpacing.xs)
                         )
                     }
                     items(
-                        items = recentSessions,
+                        items = bucketItems,
                         key = { "rec_${it.sessionId}" },
                         contentType = { "session_row" }
                     ) { session ->
@@ -328,12 +325,7 @@ private fun DrawerInnerBody(
                     onValueChange = { renameDraft = it },
                     singleLine = true,
                     label = { Text("Conversation title") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = colors.borderStrong,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary
-                    ),
+                    colors = MaxAiFieldDefaults.outlinedColors(colors),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -521,3 +513,41 @@ internal fun formatMessageTime(timestampMs: Long): String =
 
 internal fun formatSessionDate(timestampMs: Long): String =
     formatWithCachedDatePattern(timestampMs, "MMM d")
+
+private fun bucketSessionsByDate(
+    sessions: List<ChatSessionSummary>,
+    nowMs: Long = System.currentTimeMillis()
+): List<Pair<String, List<ChatSessionSummary>>> {
+    if (sessions.isEmpty()) return emptyList()
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = nowMs
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val startOfToday = cal.timeInMillis
+    val startOfYesterday = startOfToday - 86_400_000L
+    val startOf7Days = startOfToday - 7L * 86_400_000L
+
+    val today = mutableListOf<ChatSessionSummary>()
+    val yesterday = mutableListOf<ChatSessionSummary>()
+    val week = mutableListOf<ChatSessionSummary>()
+    val older = mutableListOf<ChatSessionSummary>()
+
+    sessions.forEach { s ->
+        when {
+            s.updatedAt >= startOfToday -> today.add(s)
+            s.updatedAt >= startOfYesterday -> yesterday.add(s)
+            s.updatedAt >= startOf7Days -> week.add(s)
+            else -> older.add(s)
+        }
+    }
+
+    return buildList {
+        if (today.isNotEmpty()) add("Today" to today)
+        if (yesterday.isNotEmpty()) add("Yesterday" to yesterday)
+        if (week.isNotEmpty()) add("Previous 7 days" to week)
+        if (older.isNotEmpty()) add("Older" to older)
+    }
+}

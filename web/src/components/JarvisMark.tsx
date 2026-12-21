@@ -19,25 +19,23 @@ export function JarvisMark({ className = "h-7 w-7" }: JarvisMarkProps) {
         rx="10"
         fill="var(--bg-elevated)"
         stroke="var(--border-accent)"
-        strokeWidth="1.5"
-      />
-      <circle
-        cx="18"
-        cy="18"
-        r="10"
-        stroke="var(--accent-primary)"
-        strokeWidth="1.75"
-        strokeDasharray="44 12"
-      />
-      <circle
-        cx="18"
-        cy="18"
-        r="4.25"
-        fill="var(--accent-primary)"
+        strokeWidth="1.4"
       />
       <path
-        d="M18 4.5V8M18 28V31.5M4.5 18H8M28 18H31.5"
-        stroke="var(--text-secondary)"
+        d="M18 8 A10 10 0 1 1 9.34 13"
+        stroke="var(--aurora-blue)"
+        strokeWidth="1.85"
+        strokeLinecap="round"
+      />
+      <circle
+        cx="18"
+        cy="18"
+        r="4.1"
+        fill="var(--accent-link)"
+      />
+      <path
+        d="M18 4.6V8.2M18 27.8V31.4M4.6 18H8.2M27.8 18H31.4"
+        stroke="var(--text-primary)"
         strokeWidth="1.5"
         strokeLinecap="round"
       />

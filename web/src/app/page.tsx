@@ -27,7 +27,7 @@ export default async function HomePage() {
     downloadUrl: primaryApk?.downloadUrl ?? feed.latest.htmlUrl,
     sameAs: [GITHUB_REPO_URL],
     description:
-      "Local-first Android AI voice assistant with offline Vosk wake-word listening, MediaPipe and LiteRT inference, SQLCipher local encryption, and Accessibility navigation.",
+      "Local-first Android AI voice assistant with offline Vosk wake-word listening, 6-tier multi-key Gemini / PII-masked fallback / LiteRT local failover, SQLCipher local encryption, and optional Accessibility navigation.",
     author: {
       "@type": "Person",
       name: "Mukul Saini",
@@ -53,16 +53,13 @@ export default async function HomePage() {
             .replace(/\u2029/g, "\\u2029"),
         }}
       />
-      <a
-        href="#downloads"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-[var(--btn-primary-bg)] focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-[var(--btn-primary-fg)]"
-      >
-        Skip to APK downloads
+      <a href="#main-content" className="skip-link">
+        Skip to main content
       </a>
 
       <SiteHeader latestTag={feed.latest.tagName} />
 
-      <main className="flex-1">
+      <main id="main-content" className="flex-1">
         <PortalReleaseSection
           initialFeed={feed}
           capabilitiesSlot={<CapabilitiesGrid />}

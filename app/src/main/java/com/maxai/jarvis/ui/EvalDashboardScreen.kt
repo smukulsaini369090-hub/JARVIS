@@ -65,12 +65,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import com.maxai.jarvis.ui.components.IconWell
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxTypographyExtras
 import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.ui.theme.VisualVibe.groupedInsetCard
 import com.maxai.jarvis.util.PromptVersion
 import com.maxai.jarvis.util.SystemPromptRegistry
 import kotlinx.coroutines.launch
@@ -89,7 +91,6 @@ fun EvalDashboardScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showPromptPreview by rememberSaveable { mutableStateOf(false) }
 
-    val cardShape = RoundedCornerShape(MaxRadii.card)
     val previewPrompt = remember(activeVersion) {
         promptRegistry.buildPrompt(
             personaPrompt = "You are MAX AI, a concise Android assistant.",
@@ -153,19 +154,17 @@ fun EvalDashboardScreen(
                     verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
                 ) {
                     // Strategy Toggle
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .adaptiveGlass(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
+                    GroupedInsetContainer {
                         Column(
                             modifier = Modifier.padding(MaxSpacing.lg),
                             verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Psychology, contentDescription = null, tint = colors.accentText)
+                                IconWell(
+                                    icon = Icons.Rounded.Psychology,
+                                    containerColor = colors.accentSubtle,
+                                    tint = colors.accentText
+                                )
                                 Spacer(Modifier.width(MaxSpacing.sm))
                                 Text(
                                     text = "System Prompt Strategy",
@@ -238,13 +237,7 @@ fun EvalDashboardScreen(
                     }
 
                     // Prompt Template Inspector
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .adaptiveGlass(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
+                    GroupedInsetContainer {
                         Column(
                             modifier = Modifier.padding(MaxSpacing.lg),
                             verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
@@ -253,7 +246,11 @@ fun EvalDashboardScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = colors.accentText)
+                                IconWell(
+                                    icon = Icons.Rounded.Bolt,
+                                    containerColor = colors.accentSubtle,
+                                    tint = colors.accentText
+                                )
                                 Spacer(Modifier.width(MaxSpacing.sm))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -344,10 +341,10 @@ private fun EvalMetricTile(
     subtitle: String
 ) {
     val colors = MaxTheme.colors
-    val cardShape = RoundedCornerShape(MaxRadii.card)
+    val cardShape = RoundedCornerShape(MaxRadii.group)
     Surface(
         modifier = modifier
-            .adaptiveGlass(shape = cardShape)
+            .groupedInsetCard(shape = cardShape)
             .semantics(mergeDescendants = true) {},
         shape = cardShape,
         color = Color.Transparent
@@ -365,7 +362,7 @@ private fun EvalMetricTile(
             Text(
                 text = value,
                 style = MaxTypographyExtras.TabularMetric,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary
             )
             Text(

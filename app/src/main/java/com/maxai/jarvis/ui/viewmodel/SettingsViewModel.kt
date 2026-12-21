@@ -177,6 +177,12 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun setThemeMode(mode: MaxThemeMode) {
+        viewModelScope.launch {
+            preferenceManager.setThemeMode(mode.storageValue)
+        }
+    }
+
     fun wipeAllLocalMemory(onComplete: () -> Unit = {}) {
         updateRepository?.cancelDownload()
         updateRepository?.resetDownloadState()

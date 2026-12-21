@@ -11,6 +11,8 @@ import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -681,6 +683,26 @@ fun MainContent(
         )
     }
 
+    val popTransition: AnimatedContentTransitionScope<*>.() -> ContentTransform = {
+        if (reducedMotion) {
+            fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+        } else {
+            slideInHorizontally(
+                animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                initialOffsetX = { fullWidth -> -(fullWidth * 0.24f).toInt() }
+            ) + fadeIn(
+                animationSpec = tween(
+                    durationMillis = MotionSpecs.TransitionDurationMs,
+                    easing = MotionSpecs.IosDecelerationEasing
+                )
+            ) togetherWith
+                slideOutHorizontally(
+                    animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
+                    targetOffsetX = { fullWidth -> fullWidth }
+                )
+        }
+    }
+
     NavDisplay(
         backStack = backStack,
         onBack = { popBack() },
@@ -708,44 +730,8 @@ fun MainContent(
                     )
             }
         },
-        popTransitionSpec = {
-            if (reducedMotion) {
-                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
-            } else {
-                slideInHorizontally(
-                    animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
-                    initialOffsetX = { fullWidth -> -(fullWidth * 0.24f).toInt() }
-                ) + fadeIn(
-                    animationSpec = tween(
-                        durationMillis = MotionSpecs.TransitionDurationMs,
-                        easing = MotionSpecs.IosDecelerationEasing
-                    )
-                ) togetherWith
-                    slideOutHorizontally(
-                        animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
-                        targetOffsetX = { fullWidth -> fullWidth }
-                    )
-            }
-        },
-        predictivePopTransitionSpec = {
-            if (reducedMotion) {
-                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
-            } else {
-                slideInHorizontally(
-                    animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
-                    initialOffsetX = { fullWidth -> -(fullWidth * 0.24f).toInt() }
-                ) + fadeIn(
-                    animationSpec = tween(
-                        durationMillis = MotionSpecs.TransitionDurationMs,
-                        easing = MotionSpecs.IosDecelerationEasing
-                    )
-                ) togetherWith
-                    slideOutHorizontally(
-                        animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
-                        targetOffsetX = { fullWidth -> fullWidth }
-                    )
-            }
-        }
+        popTransitionSpec = popTransition,
+        predictivePopTransitionSpec = { _ -> popTransition(this) }
     ) { route ->
         NavEntry(key = route) {
             when (route) {

@@ -23,6 +23,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,12 +32,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -56,11 +57,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 import com.maxai.jarvis.util.PreferenceManager
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -132,16 +134,22 @@ fun PersonalDetailsScreen(
         }
     }
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = colors.accent,
-        unfocusedBorderColor = colors.borderStrong,
-        errorBorderColor = colors.danger,
-        focusedLabelColor = colors.accentText,
-        unfocusedLabelColor = colors.textSecondary,
-        focusedTextColor = colors.textPrimary,
-        unfocusedTextColor = colors.textPrimary,
-        cursorColor = colors.accentText
-    )
+    var showDiscardDialog by remember { mutableStateOf(false) }
+    val hasUnsavedChanges = initialized && loadedProfile != null && (
+        name != loadedProfile!!.first ||
+            email != loadedProfile!!.second ||
+            address != loadedProfile!!.third
+        )
+
+    fun attemptBack() {
+        if (hasUnsavedChanges) showDiscardDialog = true else onBack()
+    }
+
+    BackHandler(enabled = hasUnsavedChanges) {
+        showDiscardDialog = true
+    }
+
+    val fieldColors = MaxAiFieldDefaults.outlinedColors()
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -158,7 +166,7 @@ fun PersonalDetailsScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = onBack,
+                        onClick = { attemptBack() },
                         modifier = Modifier.size(MaxSpacing.touchTargetMin)
                     ) {
                         Icon(
@@ -188,13 +196,10 @@ fun PersonalDetailsScreen(
                     .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.lg),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Surface(
+                GroupedInsetContainer(
                     modifier = Modifier
                         .widthIn(max = MaxSpacing.readingMaxWidth)
                         .fillMaxWidth()
-                        .adaptiveGlass(shape = RoundedCornerShape(MaxRadii.card)),
-                    shape = RoundedCornerShape(MaxRadii.card),
-                    color = Color.Transparent
                 ) {
                     Column(
                         modifier = Modifier.padding(MaxSpacing.lg),
@@ -296,5 +301,41 @@ fun PersonalDetailsScreen(
                 }
             }
         }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            containerColor = colors.surfaceElevated,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            shape = RoundedCornerShape(MaxRadii.card),
+            title = { Text("Discard unsaved changes?", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "Your edited personal details haven't been saved yet.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDiscardDialog = false
+                        onBack()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.danger,
+                        contentColor = colors.onDanger
+                    )
+                ) {
+                    Text("Discard")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("Keep editing", color = colors.accentText)
+                }
+            }
+        )
     }
 }

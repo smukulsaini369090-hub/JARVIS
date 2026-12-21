@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDownRight, CheckCircle2 } from "lucide-react";
 import { ApkDownloadWorkbench } from "@/components/ApkDownloadWorkbench";
+import { ChannelComparison } from "@/components/ChannelComparison";
 import { InstallStateSwitcher } from "@/components/InstallStateSwitcher";
+import { MaxAiDevicePreview } from "@/components/MaxAiDevicePreview";
 import { ReleaseHistory } from "@/components/ReleaseHistory";
 import { VerificationTabs } from "@/components/VerificationTabs";
 import {
@@ -128,9 +130,9 @@ export function PortalReleaseSection({
             </h1>
 
             <p className="mt-3.5 max-w-[56ch] text-base leading-relaxed text-[var(--text-muted)]">
-              MAX AI / JARVIS combines offline Vosk wake-word listening, MediaPipe
-              &amp; LiteRT inference, and SQLCipher local encryption in compact
-              16KB page-aligned APKs.
+              MAX AI / JARVIS combines offline Vosk wake-word listening, 6-tier
+              multi-key &amp; local LiteRT failover, and SQLCipher encryption in
+              compact 16KB page-aligned APKs.
             </p>
 
             <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--border-subtle)] pt-4 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
@@ -152,6 +154,8 @@ export function PortalReleaseSection({
               <span>Upgrading from pre-v1.0.4? Check one-time steps</span>
               <ArrowDownRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </a>
+
+            <MaxAiDevicePreview />
           </div>
 
           <div className="lg:col-span-7">
@@ -183,12 +187,15 @@ export function PortalReleaseSection({
                 activeApk?.name ??
                 `JARVIS-${feed.latest.tagName}-arm64-v8a-release.apk`
               }
+              expectedSha256={activeApk?.sha256 ?? null}
             />
           </div>
         </div>
       </section>
 
       {capabilitiesSlot}
+
+      <ChannelComparison />
 
       <ReleaseHistory releases={feed.releases} />
     </>

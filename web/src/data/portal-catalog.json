@@ -135,8 +135,8 @@
     }
   ],
   "restrictedSettingsGuide": {
-    "title": "Android 13–15+ Restricted Settings (Sideloaded APK Only)",
-    "appliesTo": "Direct APK installs from GitHub Releases or this portal on Android 13, 14, and 15+ (Play Store builds do not need this step).",
+    "title": "Android 13+ Restricted Settings (Sideloaded APK Only)",
+    "appliesTo": "Direct APK installs from GitHub Releases or this portal on Android 13 and newer (Play Store builds do not need this step).",
     "whyItHappens": "Android protects Accessibility Service and Notification Listener toggles on sideloaded APKs until you explicitly allow restricted settings once.",
     "steps": [
       "Open MAX AI Settings or the Chat Readiness Checklist and tap Open App Info (or go to Android Settings → Apps → MAX AI Assistant).",
@@ -179,7 +179,7 @@
     {
       "id": "oneplus",
       "brand": "OnePlus (OxygenOS)",
-      "marketNote": "OxygenOS 13–15+ shares ColorOS background battery controls.",
+      "marketNote": "OxygenOS 13+ shares ColorOS background battery controls.",
       "steps": [
         "Open Settings → Apps → App management → MAX AI Assistant → Battery usage → enable Allow foreground activity and Allow background activity.",
         "Enable Auto-launch if shown under Battery usage.",
@@ -198,11 +198,11 @@
     },
     {
       "id": "pixel",
-      "brand": "Google Pixel (Stock Android 10–15+)",
+      "brand": "Google Pixel (Stock Android 10+)",
       "marketNote": "No vendor Autostart toggle needed—only App Battery Usage and API 33+ Restricted Settings on sideloads.",
       "steps": [
         "Open Settings → Apps → MAX AI Assistant → App battery usage → tap Allow background usage text → choose Unrestricted.",
-        "For direct APK installs on Android 13–15+: tap App Info → ⋮ (top right) → Allow restricted settings once before enabling Accessibility."
+        "For direct APK installs on Android 13+: tap App Info → ⋮ (top right) → Allow restricted settings once before enabling Accessibility."
       ]
     }
   ]

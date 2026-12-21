@@ -302,7 +302,19 @@ private fun AgslEdgeAura(
     cornerRadius: Dp,
     modifier: Modifier
 ) {
-    val shader = remember { RuntimeShader(AURORA_EDGE_AGSL) }
+    val shader = remember {
+        runCatching { RuntimeShader(AURORA_EDGE_AGSL) }.getOrNull()
+    }
+    if (shader == null) {
+        SweepGradientEdgeAura(
+            auraColors = auraColors,
+            intensityState = intensityState,
+            glowSpread = glowSpread,
+            cornerRadius = cornerRadius,
+            modifier = modifier
+        )
+        return
+    }
     val nativePaint = remember(shader) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.shader = shader

@@ -17,38 +17,38 @@ const CAPABILITIES = [
   },
   {
     icon: Cpu,
-    tag: "MediaPipe + LiteRT 1.4.2",
-    title: "On-Device GenAI & GPU Vision",
+    tag: "6-Tier Failover + LiteRT",
+    title: "Resilient Multi-Key & Local AI",
     detail:
-      "Runs local GenAI, text, and vision pipelines alongside ML Kit language detection, translation, and OCR.",
+      "Routes direct commands locally, rotates primary/backup Gemini keys with cooldowns, fails over to PII-masked OpenAI-compatible APIs (SSE & JSON), and short-circuits offline to optional SHA-256 verified local models.",
   },
   {
     icon: Lock,
-    tag: "Room + SQLCipher 4.21",
+    tag: "SQLCipher + KeyStore",
     title: "Encrypted Local Memory",
     detail:
-      "Protects chat history, notes, and credentials locally with SQLCipher, AndroidX Security Crypto, and Biometric gates.",
+      "Protects chat history, notes, and credentials locally with SQLCipher, Android KeyStore, and Biometric vault gates.",
   },
   {
     icon: ShieldCheck,
-    tag: "BYOK + PII Masking",
-    title: "Accessibility & Cloud Control",
+    tag: "Play 0/6 Forbidden Perms",
+    title: "Banking Halt & PII Masking",
     detail:
-      "Executes explicit cross-app Accessibility actions and masks sensitive PII before optional BYOK Gemini requests.",
+      "Optional Accessibility pauses inside banking apps, masks PII before secondary cloud fallback requests, and skips sensitive clips on Android 13+.",
   },
   {
     icon: Layers,
     tag: "API 29-37 • 16KB Aligned",
     title: "Compact Per-ABI APK Splits",
     detail:
-      "Ships dedicated arm64-v8a and armeabi-v7a builds on Jetpack Compose BOM 2026.06.01, Navigation3, and ProfileInstaller.",
+      "Ships dedicated arm64-v8a and armeabi-v7a builds on Jetpack Compose, Navigation3, and ProfileInstaller.",
   },
   {
     icon: RefreshCw,
     tag: "Cert 65bd8241...",
-    title: "Verified In-App OTA Guard",
+    title: "Permanent OTA Guard",
     detail:
-      "Inspects downloaded APKs for package ID, version code, and signing certificate match before launching Android install.",
+      "Inspects downloaded APKs for package ID, version code, and signing certificate match before opening Android Package Installer.",
   },
 ] as const;
 

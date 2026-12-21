@@ -1,5 +1,6 @@
 package com.maxai.jarvis.overlay
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -95,10 +97,14 @@ class FloatingWidgetManager @Inject constructor(
             var initialTouchY = 0f
             val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
             var isDragging = false
+            var edgeSnapAnimator: ValueAnimator? = null
+            view.alpha = 0.72f
 
             view.setOnTouchListener { v, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
+                        edgeSnapAnimator?.cancel()
+                        view.alpha = 1.0f
                         initialX = params.x
                         initialY = params.y
                         initialTouchX = event.rawX
@@ -122,10 +128,28 @@ class FloatingWidgetManager @Inject constructor(
                         }
                         true
                     }
-                    MotionEvent.ACTION_UP -> {
-                        if (!isDragging) {
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        view.animate().alpha(0.72f).setDuration(180L).start()
+                        if (!isDragging && event.action == MotionEvent.ACTION_UP) {
                             v.performClick()
                             sendActivateIntent()
+                        } else if (isDragging) {
+                            val (minX, maxX) = horizontalSnapBounds(view)
+                            val targetX = if (params.x <= (minX + maxX) / 2) minX else maxX
+                            val startX = params.x
+                            edgeSnapAnimator = ValueAnimator.ofInt(startX, targetX).apply {
+                                duration = 220L
+                                interpolator = DecelerateInterpolator()
+                                addUpdateListener { animator ->
+                                    if (!isShowing || (!view.isAttachedToWindow && view.parent == null)) {
+                                        cancel()
+                                        return@addUpdateListener
+                                    }
+                                    params.x = animator.animatedValue as Int
+                                    runCatching { windowManager?.updateViewLayout(view, params) }
+                                }
+                                start()
+                            }
                         }
                         true
                     }
@@ -172,6 +196,27 @@ class FloatingWidgetManager @Inject constructor(
             clampParamsToDisplayBounds(params, view)
             runCatching { wm.updateViewLayout(view, params) }
                 .onFailure { Timber.w(it, "FloatingWidgetManager: failed to reclamp on rotation") }
+        }
+    }
+
+    private fun horizontalSnapBounds(view: ComposeView): Pair<Int, Int> {
+        val metrics = context.resources.displayMetrics
+        val viewW = if (view.width > 0) view.width else (48 * metrics.density).toInt()
+        val wm = windowManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+            val windowMetrics = wm.currentWindowMetrics
+            val bounds = windowMetrics.bounds
+            val insets = windowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            val isRtl = view.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+            val startInset = if (isRtl) insets.left else insets.right
+            val endInset = if (isRtl) insets.right else insets.left
+            val minX = startInset
+            val maxX = (bounds.width() - endInset - viewW).coerceAtLeast(minX)
+            minX to maxX
+        } else {
+            0 to (metrics.widthPixels - viewW).coerceAtLeast(0)
         }
     }
 

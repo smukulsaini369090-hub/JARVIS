@@ -19,9 +19,12 @@ export default async function CommandsPage() {
 
   return (
     <div id="top" className="flex min-h-screen flex-col overflow-x-clip">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <SiteHeader latestTag={feed.latest.tagName} currentPath="/commands" />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6 sm:py-14">
+      <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6 sm:py-14">
         <div className="flex flex-col justify-between gap-4 border-b border-[var(--border-subtle)] pb-8 md:flex-row md:items-end">
           <div className="max-w-2xl">
             <p className="font-mono text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">

@@ -4,7 +4,7 @@ import { ArrowLeft } from "lucide-react";
 export default function NotFound() {
   return (
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col items-start justify-center px-6 py-16">
-      <p className="font-mono text-xs uppercase tracking-wider text-[var(--cobalt-400)]">
+      <p className="font-mono text-xs uppercase tracking-wider text-[var(--accent-link)]">
         Page not found
       </p>
       <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[var(--text-primary)]">
@@ -16,7 +16,7 @@ export default function NotFound() {
       </p>
       <Link
         href="/"
-        className="interactive-control mt-6 inline-flex items-center gap-2 rounded-xl bg-[var(--btn-primary-bg)] px-4 py-2.5 text-sm font-semibold text-[var(--btn-primary-fg)] hover:bg-[var(--btn-primary-bg-hover)]"
+        className="btn-primary-cta btn-tactile touch-target mt-6 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         <span>Back to download portal</span>

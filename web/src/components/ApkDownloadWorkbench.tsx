@@ -85,7 +85,7 @@ export function ApkDownloadWorkbench({
             <span>
               {source === "live"
                 ? "Live GitHub Release"
-                : "Verified v1.0.4 Snapshot"}
+                : `Verified ${release.tagName} Snapshot`}
             </span>
           </span>
           <h2
@@ -172,12 +172,12 @@ export function ApkDownloadWorkbench({
                   : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               }`}
             >
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className="font-mono text-xs font-medium text-[var(--accent-link)]">
+              <div className="flex w-full flex-wrap items-center justify-between gap-1.5">
+                <span className="whitespace-nowrap font-mono text-xs font-medium text-[var(--accent-link)]">
                   {apk.archBadge}
                 </span>
                 {apk.recommended ? (
-                  <span className="rounded-full bg-[var(--bg-tint-verified)] px-2 py-0.5 text-xs font-semibold text-[var(--status-verified)]">
+                  <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--bg-tint-verified)] px-2 py-0.5 text-xs font-semibold text-[var(--status-verified)]">
                     Recommended
                   </span>
                 ) : null}

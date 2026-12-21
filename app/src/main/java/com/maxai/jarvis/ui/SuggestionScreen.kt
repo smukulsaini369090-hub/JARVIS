@@ -1,7 +1,7 @@
 package com.maxai.jarvis.ui
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +36,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -61,11 +60,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 import com.maxai.jarvis.ui.viewmodel.SuggestionUiState
 import com.maxai.jarvis.ui.viewmodel.SuggestionViewModel
 import kotlinx.coroutines.launch
@@ -83,11 +83,9 @@ fun SuggestionScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var text by rememberSaveable { mutableStateOf("") }
 
-    val cardShape = RoundedCornerShape(MaxRadii.card)
-
     fun launchSuggestionEmail(content: String) {
         val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
-            data = Uri.parse("mailto:$SUPPORT_EMAIL_ADDRESS")
+            data = "mailto:$SUPPORT_EMAIL_ADDRESS".toUri()
             putExtra(Intent.EXTRA_SUBJECT, "[MAX AI Feature Suggestion]")
             putExtra(Intent.EXTRA_TEXT, content.trim())
         }
@@ -146,13 +144,10 @@ fun SuggestionScreen(
                     .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.lg),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Surface(
+                GroupedInsetContainer(
                     modifier = Modifier
                         .widthIn(max = MaxSpacing.readingMaxWidth)
                         .fillMaxWidth()
-                        .adaptiveGlass(shape = cardShape),
-                    shape = cardShape,
-                    color = Color.Transparent
                 ) {
                     Column(
                         modifier = Modifier.padding(MaxSpacing.lg),
@@ -169,7 +164,7 @@ fun SuggestionScreen(
                         Text(
                             text = "What should MAX AI do next?",
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = colors.textPrimary
                         )
 
@@ -190,13 +185,7 @@ fun SuggestionScreen(
                             },
                             enabled = uiState is SuggestionUiState.Idle,
                             shape = RoundedCornerShape(MaxRadii.control),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = colors.accent,
-                                unfocusedBorderColor = colors.borderStrong,
-                                focusedTextColor = colors.textPrimary,
-                                unfocusedTextColor = colors.textPrimary,
-                                cursorColor = colors.accent
-                            )
+                            colors = MaxAiFieldDefaults.outlinedColors()
                         )
 
                         when (val current = uiState) {
@@ -314,7 +303,7 @@ fun ResultView(
         verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
     ) {
         Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(44.dp))
-        Text(title, fontWeight = FontWeight.Bold, color = color, style = MaterialTheme.typography.titleLarge)
+        Text(title, fontWeight = FontWeight.SemiBold, color = color, style = MaterialTheme.typography.titleLarge)
         Text(
             text = message,
             style = MaterialTheme.typography.bodySmall,

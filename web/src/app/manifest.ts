@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { MAX_PALETTE } from "@/lib/tokens";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
@@ -8,8 +9,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "Official download and SHA-256 verification portal for MAX AI / JARVIS Android releases.",
     start_url: "/",
     display: "standalone",
-    background_color: "#05070b",
-    theme_color: "#05070b",
+    background_color: MAX_PALETTE.obsidian950,
+    theme_color: MAX_PALETTE.obsidian950,
     icons: [
       {
         src: "/icon.svg",

@@ -1,7 +1,8 @@
 package com.maxai.jarvis.ui
 
 import android.content.Intent
-import android.net.Uri
+import android.os.PowerManager
+import androidx.core.net.toUri
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -58,12 +59,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import com.maxai.jarvis.ui.components.IconWell
+import com.maxai.jarvis.ui.components.StatusPillBadge
 import com.maxai.jarvis.ui.theme.MAXAITheme
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.ui.theme.VisualVibe.groupedInsetCard
+import com.maxai.jarvis.util.ServiceUtils
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,7 +81,18 @@ fun HelpScreen(
     val coroutineScope = rememberCoroutineScope()
     val colors = MaxTheme.colors
     val snackbarHostState = remember { SnackbarHostState() }
-    val cardShape = RoundedCornerShape(MaxRadii.card)
+    val accessibilityReady = remember(context) {
+        runCatching { ServiceUtils.isAccessibilityServiceEnabled(context) }.getOrDefault(false)
+    }
+    val overlayReady = remember(context) {
+        runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+    }
+    val batteryUnrestricted = remember(context) {
+        runCatching {
+            val pm = context.getSystemService(PowerManager::class.java)
+            pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+        }.getOrDefault(false)
+    }
 
     fun openSystemSettings(intent: Intent, unavailableMessage: String) {
         runCatching { context.startActivity(intent) }.onFailure {
@@ -145,7 +161,9 @@ fun HelpScreen(
                         stepNumber = "1",
                         icon = Icons.Rounded.AccessibilityNew,
                         title = "Enable Accessibility Service (Optional)",
-                        description = "Only needed for hands-free screen control, tapping buttons, and automating actions inside other apps. On Android 13+, if greyed out after a direct APK install: App Info -> 3-dot menu -> Allow restricted settings.",
+                        description = "Only needed for hands-free screen control, tapping buttons, and automating actions inside other apps. On Android 13+, if greyed out after a direct APK install: App Info → 3-dot menu (⋮) → Allow restricted settings.",
+                        statusLabel = if (accessibilityReady) "Enabled" else "Optional",
+                        isActive = accessibilityReady,
                         actionLabel = "Open Accessibility Settings",
                         onAction = {
                             openSystemSettings(
@@ -160,12 +178,14 @@ fun HelpScreen(
                         icon = Icons.Rounded.Layers,
                         title = "Allow Display Over Other Apps (Optional)",
                         description = "Enables the edge glow aura, floating quick trigger pill, and confirmation overlays above other apps.",
+                        statusLabel = if (overlayReady) "Allowed" else "Optional",
+                        isActive = overlayReady,
                         actionLabel = "Open Overlay Settings",
                         onAction = {
                             openSystemSettings(
                                 Intent(
                                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${context.packageName}")
+                                    "package:${context.packageName}".toUri()
                                 ),
                                 "Overlay settings unavailable on this device"
                             )
@@ -177,6 +197,8 @@ fun HelpScreen(
                         icon = Icons.Rounded.BatteryChargingFull,
                         title = "Disable Battery Restrictions",
                         description = "Prevents aggressive OEM background killers from stopping hands-free wake detection and accessibility control.",
+                        statusLabel = if (batteryUnrestricted) "Unrestricted" else "Recommended",
+                        isActive = batteryUnrestricted,
                         actionLabel = "Open Battery Settings",
                         onAction = {
                             openSystemSettings(
@@ -187,19 +209,17 @@ fun HelpScreen(
                     )
 
                     // Tips card
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .adaptiveGlass(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
+                    GroupedInsetContainer {
                         Column(
                             modifier = Modifier.padding(MaxSpacing.lg),
                             verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = colors.accentText)
+                                IconWell(
+                                    icon = Icons.Rounded.RecordVoiceOver,
+                                    containerColor = colors.accentSubtle,
+                                    tint = colors.accentText
+                                )
                                 Spacer(Modifier.width(MaxSpacing.sm))
                                 Text(
                                     text = "Voice & Chat Tips",
@@ -225,13 +245,7 @@ fun HelpScreen(
                     }
 
                     // Support & Bug Reporting
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .adaptiveGlass(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
+                    GroupedInsetContainer {
                         Column(
                             modifier = Modifier.padding(MaxSpacing.lg),
                             verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
@@ -246,24 +260,26 @@ fun HelpScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary
                             )
-                            Button(
+                            OutlinedButton(
                                 onClick = onNavigateToReport,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
                                 shape = RoundedCornerShape(MaxRadii.control),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.dangerContainer,
-                                    contentColor = colors.onDangerContainer
-                                )
+                                border = BorderStroke(1.dp, colors.borderStrong)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.BugReport,
                                     contentDescription = null,
+                                    tint = colors.accentText,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(MaxSpacing.sm))
-                                Text("Report an Issue", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Report an Issue",
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary
+                                )
                             }
                         }
                     }
@@ -280,14 +296,16 @@ fun SetupInstructionStep(
     title: String,
     description: String,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    statusLabel: String? = null,
+    isActive: Boolean = false
 ) {
     val colors = MaxTheme.colors
-    val cardShape = RoundedCornerShape(MaxRadii.card)
+    val cardShape = RoundedCornerShape(MaxRadii.group)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .adaptiveGlass(shape = cardShape),
+            .groupedInsetCard(shape = cardShape),
         shape = cardShape,
         color = Color.Transparent
     ) {
@@ -304,32 +322,49 @@ fun SetupInstructionStep(
                 Surface(
                     modifier = Modifier.size(32.dp),
                     shape = CircleShape,
-                    color = colors.accentSubtle
+                    color = if (isActive) colors.successContainer else colors.accentSubtle
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = stepNumber,
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.accentText
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isActive) colors.onSuccessContainer else colors.accentText
                         )
                     }
                 }
                 Spacer(Modifier.width(MaxSpacing.md))
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = colors.accentText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(MaxSpacing.xs))
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.textPrimary
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (isActive) colors.success else colors.accentText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(MaxSpacing.xs))
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.textPrimary
+                            )
+                        }
+                        if (statusLabel != null) {
+                            Spacer(Modifier.width(MaxSpacing.xs))
+                            StatusPillBadge(
+                                label = statusLabel,
+                                containerColor = if (isActive) colors.successContainer else colors.surfaceHighest,
+                                contentColor = if (isActive) colors.onSuccessContainer else colors.textSecondary
+                            )
+                        }
                     }
                     Text(
                         text = description,

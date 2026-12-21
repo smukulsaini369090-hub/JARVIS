@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Pause
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -32,6 +34,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
+import com.maxai.jarvis.util.CompatibilityManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,8 +57,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
-import com.maxai.jarvis.util.CompatibilityManager
+import com.maxai.jarvis.ui.theme.MaxTypographyExtras
+import com.maxai.jarvis.ui.theme.VisualVibe.groupedInsetCard
 import com.maxai.jarvis.util.LocalModelCatalog
 import com.maxai.jarvis.util.LocalModelEntry
 import com.maxai.jarvis.util.MessageParser
@@ -73,12 +78,12 @@ import kotlinx.coroutines.withContext
 @Composable
 fun LocalModelCatalogCard(
     onStatusMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onModelsChanged: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val colors = MaxTheme.colors
     val scope = rememberCoroutineScope()
-    val cardShape = RoundedCornerShape(MaxRadii.card)
 
     val downloadState by ModelDownloader.downloadState.collectAsStateWithLifecycle()
     val catalog = remember { ModelDownloader.getCatalog() }
@@ -111,6 +116,7 @@ fun LocalModelCatalogCard(
         downloadedIds = snapshot.first
         partialBytesById = snapshot.second
         activeModelId = snapshot.third
+        onModelsChanged()
     }
 
     val isWifiConnected = remember(context, downloadState, wifiOnly, refreshTick) {
@@ -120,9 +126,9 @@ fun LocalModelCatalogCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .adaptiveGlass(shape = cardShape)
+            .groupedInsetCard(shape = RoundedCornerShape(MaxRadii.group))
             .testTag("local_model_catalog_card"),
-        shape = cardShape,
+        shape = RoundedCornerShape(MaxRadii.group),
         color = Color.Transparent
     ) {
         Column(
@@ -130,20 +136,28 @@ fun LocalModelCatalogCard(
             verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
         ) {
             Text(
-                text = "On-Device Local Models (Zero APK Bloat)",
+                text = "On-Device Local Models",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary
             )
             Text(
                 text = if (llmSupported) {
-                    "Android ${Build.VERSION.RELEASE} • ${availRamMb} MB free / ${totalRamMb} MB RAM. Models download only on request and verify SHA-256 before activation."
+                    "Android ${Build.VERSION.RELEASE} • $availRamMb MB free / $totalRamMb MB RAM. Optional downloads verify SHA-256 before activation."
                 } else {
-                    "Requires Android 11+ (API 30) and >= 400 MB free RAM. Deterministic offline commands still run with zero model download."
+                    "Requires Android 11+ (API 30) and ≥ 400 MB free RAM. Deterministic offline commands still run with zero model download."
                 },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (llmSupported) colors.textSecondary else colors.dangerText
+                style = MaxTypographyExtras.TabularLabel,
+                color = colors.textSecondary
             )
+            if (totalRamMb > 0L) {
+                LinearProgressIndicator(
+                    progress = { (availRamMb.toFloat() / totalRamMb.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(MaxRadii.pill)),
+                    color = if (availRamMb >= 400L) colors.success else colors.warning,
+                    trackColor = colors.surfaceElevated
+                )
+            }
 
             Row(
                 modifier = Modifier
@@ -180,7 +194,7 @@ fun LocalModelCatalogCard(
                 Text(
                     text = (downloadState as ModelDownloadState.WaitingForWifi).message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.dangerText
+                    color = colors.warningText
                 )
             } else if (downloadState is ModelDownloadState.Failed) {
                 Text(
@@ -309,12 +323,13 @@ private fun ModelCatalogItemRow(
     onDelete: () -> Unit
 ) {
     val colors = MaxTheme.colors
+    val context = LocalContext.current
     val rowShape = RoundedCornerShape(MaxRadii.control)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = rowShape,
         color = colors.surfaceElevated.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, if (isActive) colors.success else colors.borderHairline)
+        border = BorderStroke(0.75.dp, if (isActive) colors.success else colors.borderHairline)
     ) {
         Column(
             modifier = Modifier.padding(MaxSpacing.md),
@@ -339,14 +354,33 @@ private fun ModelCatalogItemRow(
 
             Text(
                 text = "${entry.sizeMiB} MiB • Min ${entry.minRamMb} MB RAM • ${entry.license}",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaxTypographyExtras.TabularLabel,
                 color = colors.textSecondary
             )
-            Text(
-                text = "SHA-256: ${entry.sha256Short} • ${entry.notes}",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textMuted
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+            ) {
+                Text(
+                    text = "SHA-256: ${entry.sha256Short} • ${entry.notes}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = {
+                        copyPlainText(context, label = "${entry.displayName} SHA-256", text = entry.sha256Short)
+                    },
+                    modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy SHA-256 for ${entry.displayName}",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
 
             if (isThisDownloading || isThisVerifying || (isThisPaused && progress > 0f)) {
                 val pct = (progress * 100f).toInt().coerceIn(0, 100)

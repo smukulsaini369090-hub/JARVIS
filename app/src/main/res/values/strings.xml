@@ -4,20 +4,23 @@
     <string name="chat_empty_headline">What can MAX AI help with?</string>
     <string name="chat_empty_subtitle">Ask for code, concise explanations, or device workflow help.</string>
     <string name="chat_input_placeholder">Ask MAX AI</string>
-    <string name="chat_readiness_title">Jarvis Engine readiness</string>
+    <string name="chat_readiness_title">MAX AI readiness</string>
     <string name="chat_new_session">New chat</string>
     <string name="chat_scroll_to_bottom">Scroll to bottom</string>
-    <string name="accessibility_service_description">MAX AI Assistant provides hands-free voice control and UI automation to help you interact with your device using natural language commands.</string>
+    <string name="accessibility_service_description">MAX AI Assistant provides optional hands-free voice control and UI automation to help you interact with your device using natural language commands.</string>
 
-    <!-- Prominent Disclosure Strings (Google Play Compliant) -->
+    <!-- Prominent Disclosure Strings (Google Play Compliant, wired to DisclosureScreen.kt) -->
     <string name="disclosure_title">Prominent Disclosure</string>
-    <string name="disclosure_intro">To enable hands-free OS automation, MAX AI Assistant requires the following permissions. Please review how we use your data.</string>
-    <string name="disclosure_mic_title">Microphone API</string>
-    <string name="disclosure_mic_desc">Required for local wake-word detection and voice command recognition. Wake-word detection runs offline on your device; spoken queries are transcribed using your selected speech engine.</string>
-    <string name="disclosure_a11y_title">AccessibilityService API</string>
-    <string name="disclosure_a11y_desc">Essential for performing clicks, scrolls, and navigation across other applications on your behalf. This API is only used to execute your specific commands and is never used for background monitoring.</string>
-    <string name="disclosure_data_title">Local-First Privacy</string>
-    <string name="disclosure_data_desc">MAX AI stores your history, notes, and keys encrypted on your device and masks PII before sending optional cloud Gemini API prompts when enabled.</string>
+    <string name="disclosure_intro">MAX AI runs locally on your device. Review how optional automation and core permissions are used before continuing.</string>
+    <string name="disclosure_a11y_title">Optional Accessibility Service API</string>
+    <string name="disclosure_a11y_desc">Disabled by default. Used solely when enabled and explicitly commanded to read visible UI elements, perform taps, scroll screens, or automate multi-step tasks. Core AI Chat, Knowledge Base, and Q&amp;A continue to work if you keep Accessibility disabled.</string>
+    <string name="disclosure_mic_title">Microphone &amp; Wake Word</string>
+    <string name="disclosure_mic_desc">Used only when you tap voice input or turn on hands-free wake detection to transcribe spoken prompts locally or send prompts you initiate.</string>
+    <string name="disclosure_context_title">On-Demand Screen &amp; Clipboard Context</string>
+    <string name="disclosure_context_desc">Screen hierarchy is read only during active screen commands you trigger. When Accessibility is on during a voice session, copied text may trigger quick-action pills (preview hidden as \"Text copied\") and be attached to your next command. Android 13+ automatically skips items flagged sensitive; Android 10–12 cannot auto-detect sensitive copies.</string>
+    <string name="disclosure_data_title">Private Storage &amp; User Control</string>
+    <string name="disclosure_data_desc">Chat history, learned commands, and your BYOK Gemini, backup, and optional fallback provider keys stay encrypted on this device and can be wiped anytime in Settings.</string>
+    <string name="disclosure_footer_note">AI Chat, BYOK Gemini Q&amp;A, and Knowledge Base work immediately without Accessibility.</string>
     <string name="agree_continue">Agree &amp; Continue</string>
-    <string name="exit_app">Exit</string>
+    <string name="exit_app">Decline &amp; Exit</string>
 </resources>

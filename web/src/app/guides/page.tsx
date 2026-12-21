@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, BatteryCharging, ShieldAlert, Smartphone } from "lucide-react";
+import { OemGuidesSection } from "@/components/OemGuidesSection";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import { OEM_GUIDES, RESTRICTED_SETTINGS_GUIDE } from "@/lib/catalog";
@@ -11,7 +12,7 @@ export const revalidate = 300;
 export const metadata: Metadata = {
   title: "Android 13+ & OEM Setup Guides — MAX AI / JARVIS",
   description:
-    "Fix Android 13–15+ Restricted Settings on sideloaded APKs and configure battery/autostart exemptions on Samsung, Xiaomi, OPPO, Realme, OnePlus, Vivo, and Pixel.",
+    "Fix Android 13+ Restricted Settings on sideloaded APKs and configure battery/autostart exemptions on Samsung, Xiaomi, OPPO, Realme, OnePlus, Vivo, and Pixel.",
 };
 
 export default async function GuidesPage() {
@@ -19,9 +20,12 @@ export default async function GuidesPage() {
 
   return (
     <div id="top" className="flex min-h-screen flex-col overflow-x-clip">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <SiteHeader latestTag={feed.latest.tagName} currentPath="/guides" />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 space-y-12 px-4 py-10 sm:px-6 sm:py-14">
+      <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 space-y-10 px-4 py-10 sm:px-6 sm:py-14">
         <div className="flex flex-col justify-between gap-4 border-b border-[var(--border-subtle)] pb-8 md:flex-row md:items-end">
           <div className="max-w-2xl">
             <p className="font-mono text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
@@ -31,7 +35,7 @@ export default async function GuidesPage() {
               Device Setup &amp; Permissions Guides
             </h1>
             <p className="mt-3 text-base leading-relaxed text-[var(--text-muted)]">
-              Resolve Android 13–15+ Restricted Settings on direct APK installs and prevent vendor battery managers from pausing background voice listening.
+              Resolve Android 13+ Restricted Settings on direct APK installs and prevent vendor battery managers from pausing background voice listening.
             </p>
           </div>
 
@@ -43,6 +47,33 @@ export default async function GuidesPage() {
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
+
+        <nav
+          aria-label="Guide quick jumps"
+          className="chip-scroller glass-pill sticky top-[8.5rem] z-20 rounded-full p-1.5 md:top-[5rem]"
+        >
+          <a
+            href="#restricted-settings"
+            className="btn-tactile touch-target inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-tint-accent)] hover:text-[var(--text-primary)]"
+          >
+            <span className="sm:hidden">Restricted</span>
+            <span className="hidden sm:inline">Restricted Settings</span>
+          </a>
+          <a
+            href="#channels"
+            className="btn-tactile touch-target inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-tint-accent)] hover:text-[var(--text-primary)]"
+          >
+            <span className="sm:hidden">Channels</span>
+            <span className="hidden sm:inline">Direct vs Play</span>
+          </a>
+          <a
+            href="#oem-battery"
+            className="btn-tactile touch-target inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-tint-accent)] hover:text-[var(--text-primary)]"
+          >
+            <span className="sm:hidden">OEM Guides</span>
+            <span className="hidden sm:inline">OEM Battery Playbooks</span>
+          </a>
+        </nav>
 
         <section
           id="restricted-settings"
@@ -111,53 +142,7 @@ export default async function GuidesPage() {
           </article>
         </section>
 
-        <section
-          id="oem-battery"
-          aria-labelledby="oem-heading"
-          className="scroll-mt-24 space-y-6"
-        >
-          <div className="max-w-2xl">
-            <h2
-              id="oem-heading"
-              className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]"
-            >
-              OEM Background &amp; Autostart Playbooks
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
-              If background wake-word listening pauses after screen lock, apply the exemption for your device brand below (MAX AI Settings also jumps directly to these screens).
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {OEM_GUIDES.map((guide) => (
-              <article
-                key={guide.id}
-                id={`oem-${guide.id}`}
-                className="surface-card flex flex-col gap-4 p-5 sm:p-6"
-              >
-                <div>
-                  <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                    {guide.brand}
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                    {guide.marketNote}
-                  </p>
-                </div>
-
-                <ol className="space-y-2.5 text-sm text-[var(--text-secondary)]">
-                  {guide.steps.map((step, index) => (
-                    <li key={step} className="flex items-start gap-2.5">
-                      <span className="mt-0.5 font-mono text-xs font-semibold text-[var(--accent-link)]">
-                        {index + 1}.
-                      </span>
-                      <span className="leading-relaxed">{step}</span>
-                    </li>
-                  ))}
-                </ol>
-              </article>
-            ))}
-          </div>
-        </section>
+        <OemGuidesSection guides={OEM_GUIDES} />
       </main>
 
       <SiteFooter

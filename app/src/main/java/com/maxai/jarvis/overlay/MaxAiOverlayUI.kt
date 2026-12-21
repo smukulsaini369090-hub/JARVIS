@@ -5,6 +5,9 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +19,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +55,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sos
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
@@ -78,6 +83,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.maxai.jarvis.MainActivity
+import com.maxai.jarvis.ui.components.iosPressScale
 import com.maxai.jarvis.ui.graphics.AudioReactiveOrb
 import com.maxai.jarvis.ui.graphics.VoiceWaveform
 import com.maxai.jarvis.ui.theme.MaxRadii
@@ -85,7 +91,7 @@ import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxTypographyExtras
 import com.maxai.jarvis.ui.theme.MotionSpecs
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.ui.theme.VisualVibe.floatingChromeGlass
 import com.maxai.jarvis.util.ServiceUtils
 
 /**
@@ -238,7 +244,7 @@ fun MaxAiOverlayContent(
                 shape = pillShape
             ) {
                 Column(
-                    modifier = Modifier.adaptiveGlass(shape = pillShape)
+                    modifier = Modifier.floatingChromeGlass(shape = pillShape)
                 ) {
                     Row(
                         modifier = Modifier
@@ -458,12 +464,12 @@ fun ActionHubContent(
     val statusDotColor = when {
         accessibilityReady -> colors.success
         overlayReady -> colors.warning
-        else -> colors.dangerText
+        else -> colors.textMuted
     }
     val statusLabel = when {
         accessibilityReady -> "Accessibility ready"
         overlayReady -> "Standard assistant mode"
-        else -> "Overlay permission needed"
+        else -> "Overlay off (optional)"
     }
 
     Surface(
@@ -477,7 +483,7 @@ fun ActionHubContent(
     ) {
         Column(
             modifier = Modifier
-                .adaptiveGlass(shape = hubShape)
+                .floatingChromeGlass(shape = hubShape)
                 .verticalScroll(rememberScrollState())
                 .padding(MaxSpacing.xl)
         ) {
@@ -564,23 +570,48 @@ fun ActionHubContent(
                     }
                 }
                 var confirmingSos by remember { mutableStateOf(false) }
-                LaunchedEffect(confirmingSos) {
+                val sosProgress = remember { Animatable(1f) }
+                val reducedMotion = MaxTheme.reducedMotion
+                LaunchedEffect(confirmingSos, reducedMotion) {
                     if (confirmingSos) {
-                        kotlinx.coroutines.delay(4000L)
+                        sosProgress.snapTo(1f)
+                        if (reducedMotion) {
+                            kotlinx.coroutines.delay(4000L)
+                        } else {
+                            sosProgress.animateTo(
+                                targetValue = 0f,
+                                animationSpec = tween(durationMillis = 4000, easing = LinearEasing)
+                            )
+                        }
                         confirmingSos = false
+                    } else {
+                        sosProgress.snapTo(1f)
                     }
                 }
-                HubActionCard(
-                    icon = Icons.Rounded.Sos,
-                    label = if (confirmingSos) "Tap Again to Confirm SOS" else "Emergency SOS",
-                    modifier = Modifier.fillMaxWidth(),
-                    isUrgent = true
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)) {
+                    HubActionCard(
+                        icon = Icons.Rounded.Sos,
+                        label = if (confirmingSos) "Tap Again to Confirm SOS" else "Emergency SOS",
+                        modifier = Modifier.fillMaxWidth(),
+                        isUrgent = true
+                    ) {
+                        if (confirmingSos) {
+                            confirmingSos = false
+                            onAction("emergency sos")
+                        } else {
+                            confirmingSos = true
+                        }
+                    }
                     if (confirmingSos) {
-                        confirmingSos = false
-                        onAction("emergency sos")
-                    } else {
-                        confirmingSos = true
+                        LinearProgressIndicator(
+                            progress = { sosProgress.value },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(MaxRadii.pill)),
+                            color = colors.danger,
+                            trackColor = colors.dangerContainer
+                        )
                     }
                 }
             }
@@ -656,6 +687,7 @@ fun HubActionCard(
     val colors = MaxTheme.colors
     val cardShape = RoundedCornerShape(MaxRadii.card)
     val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
 
     Surface(
         onClick = {
@@ -664,8 +696,10 @@ fun HubActionCard(
             )
             onClick()
         },
+        interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
+            .iosPressScale(interactionSource)
             .defaultMinSize(minWidth = MaxSpacing.touchTargetMin, minHeight = 64.dp)
             .heightIn(min = 64.dp),
         shape = cardShape,

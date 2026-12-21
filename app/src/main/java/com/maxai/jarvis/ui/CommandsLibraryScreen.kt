@@ -43,7 +43,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,12 +70,18 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.maxai.jarvis.data.model.ActionType
 import com.maxai.jarvis.data.model.CustomAction
+import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import com.maxai.jarvis.ui.components.GroupedSectionHeader
+import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
+import com.maxai.jarvis.ui.components.StatusPillBadge
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
+import com.maxai.jarvis.ui.theme.VisualVibe.groupedInsetCard
 import com.maxai.jarvis.ui.viewmodel.CustomCommandsViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal val BUILTIN_COMMAND_CATEGORIES: List<Pair<String, List<String>>> = listOf(
     "Messaging" to listOf(
@@ -157,12 +163,45 @@ internal fun loadBuiltinCommandCategories(context: Context): List<Pair<String, L
     return raw?.let(::parseCommandCategoriesJson) ?: BUILTIN_COMMAND_CATEGORIES
 }
 
+internal fun parseCommandRequirementMap(rawJson: String): Map<String, String> {
+    return runCatching {
+        val root = com.google.gson.JsonParser.parseString(rawJson)
+            .takeIf { it.isJsonObject }?.asJsonObject ?: return@runCatching emptyMap()
+        val categoriesArray = root.getAsJsonArray("commandCategories") ?: return@runCatching emptyMap()
+        buildMap {
+            for (catEl in categoriesArray) {
+                val categoryObj = catEl.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                val cmdsArray = categoryObj.getAsJsonArray("commands") ?: continue
+                for (entry in cmdsArray) {
+                    val obj = entry.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                    val prompt = obj.get("prompt")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                    if (prompt.isEmpty()) continue
+                    val reqA11y = obj.get("requiresAccessibility")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+                    val reqNotif = obj.get("requiresNotificationAccess")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+                    put(
+                        prompt,
+                        when {
+                            reqA11y -> "Optional Accessibility"
+                            reqNotif -> "Notification Access"
+                            else -> "No Accessibility needed"
+                        }
+                    )
+                }
+            }
+        }
+    }.getOrDefault(emptyMap())
+}
+
+private fun normalizeSearchToken(value: String): String =
+    value.lowercase().replace(Regex("[-_\\u2010-\\u2015]+"), "")
+
 internal fun filterBuiltinCommands(
     query: String,
     selectedCategory: String,
     categories: List<Pair<String, List<String>>> = BUILTIN_COMMAND_CATEGORIES
 ): List<Pair<String, List<String>>> {
     val trimmedQuery = query.trim()
+    val compactQuery = normalizeSearchToken(trimmedQuery)
     return categories.mapNotNull { (category, cmds) ->
         if (selectedCategory != "All" && category != selectedCategory) {
             return@mapNotNull null
@@ -170,9 +209,12 @@ internal fun filterBuiltinCommands(
         val filtered = if (trimmedQuery.isEmpty()) {
             cmds
         } else {
+            val matchesCat = category.contains(trimmedQuery, ignoreCase = true) ||
+                (compactQuery.isNotEmpty() && normalizeSearchToken(category).contains(compactQuery))
             cmds.filter {
-                it.contains(trimmedQuery, ignoreCase = true) ||
-                    category.contains(trimmedQuery, ignoreCase = true)
+                matchesCat ||
+                    it.contains(trimmedQuery, ignoreCase = true) ||
+                    (compactQuery.isNotEmpty() && normalizeSearchToken(it).contains(compactQuery))
             }
         }
         if (filtered.isEmpty()) null else category to filtered
@@ -191,7 +233,21 @@ fun CommandsLibraryScreen(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val colors = MaxTheme.colors
-    val builtinCategories = remember(context) { loadBuiltinCommandCategories(context) }
+    var builtinCategories by remember { mutableStateOf(BUILTIN_COMMAND_CATEGORIES) }
+    var requirementLabels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+
+    LaunchedEffect(context) {
+        val loaded = withContext(Dispatchers.IO) {
+            val raw = runCatching {
+                context.assets.open("command_catalog.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }.getOrNull()
+            val cats = raw?.let(::parseCommandCategoriesJson) ?: BUILTIN_COMMAND_CATEGORIES
+            val reqs = raw?.let(::parseCommandRequirementMap).orEmpty()
+            cats to reqs
+        }
+        builtinCategories = loaded.first
+        requirementLabels = loaded.second
+    }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf("All") }
@@ -316,13 +372,7 @@ fun CommandsLibraryScreen(
                                 }
                             },
                             shape = RoundedCornerShape(MaxRadii.control),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = colors.accent,
-                                unfocusedBorderColor = colors.borderStrong,
-                                focusedTextColor = colors.textPrimary,
-                                unfocusedTextColor = colors.textPrimary,
-                                cursorColor = colors.accent
-                            ),
+                            colors = MaxAiFieldDefaults.outlinedColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
 
@@ -357,28 +407,20 @@ fun CommandsLibraryScreen(
 
                 if (selectedCategory == "All" || selectedCategory == "Learned") {
                     item(key = "header_learned") {
-                        Text(
-                            text = "Learned Commands",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.accentText,
-                            fontWeight = FontWeight.SemiBold,
+                        GroupedSectionHeader(
+                            title = "Learned Commands",
                             modifier = Modifier
                                 .widthIn(max = MaxSpacing.readingMaxWidth)
                                 .fillMaxWidth()
-                                .padding(top = MaxSpacing.xs)
-                                .semantics { heading() }
                         )
                     }
 
                     if (filteredCustomActions.isEmpty()) {
                         item(key = "learned_empty") {
-                            Surface(
+                            GroupedInsetContainer(
                                 modifier = Modifier
                                     .widthIn(max = MaxSpacing.readingMaxWidth)
                                     .fillMaxWidth()
-                                    .adaptiveGlass(shape = RoundedCornerShape(MaxRadii.card)),
-                                shape = RoundedCornerShape(MaxRadii.card),
-                                color = Color.Transparent
                             ) {
                                 Column(
                                     modifier = Modifier.padding(MaxSpacing.lg),
@@ -444,16 +486,11 @@ fun CommandsLibraryScreen(
 
                 filteredBuiltins.forEach { (category, cmds) ->
                     item(key = "header_$category") {
-                        Text(
-                            text = category,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.accentText,
-                            fontWeight = FontWeight.SemiBold,
+                        GroupedSectionHeader(
+                            title = category,
                             modifier = Modifier
                                 .widthIn(max = MaxSpacing.readingMaxWidth)
                                 .fillMaxWidth()
-                                .padding(top = MaxSpacing.xs)
-                                .semantics { heading() }
                         )
                     }
                     items(
@@ -466,7 +503,10 @@ fun CommandsLibraryScreen(
                                 .widthIn(max = MaxSpacing.readingMaxWidth)
                                 .fillMaxWidth()
                         ) {
-                            LibraryCommandItem(cmd) {
+                            LibraryCommandItem(
+                                name = cmd,
+                                requirementLabel = requirementLabels[cmd]
+                            ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onCommandSelected(cmd)
                             }
@@ -521,13 +561,13 @@ fun CustomCommandItem(
     onClick: () -> Unit
 ) {
     val colors = MaxTheme.colors
-    val cardShape = RoundedCornerShape(MaxRadii.card)
+    val cardShape = RoundedCornerShape(MaxRadii.group)
     Surface(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-            .adaptiveGlass(shape = cardShape),
+            .groupedInsetCard(shape = cardShape),
         shape = cardShape,
         color = Color.Transparent
     ) {
@@ -563,15 +603,19 @@ fun CustomCommandItem(
 }
 
 @Composable
-fun LibraryCommandItem(name: String, onClick: () -> Unit) {
+fun LibraryCommandItem(
+    name: String,
+    requirementLabel: String? = null,
+    onClick: () -> Unit
+) {
     val colors = MaxTheme.colors
-    val cardShape = RoundedCornerShape(MaxRadii.card)
+    val cardShape = RoundedCornerShape(MaxRadii.group)
     Surface(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-            .adaptiveGlass(shape = cardShape),
+            .groupedInsetCard(shape = cardShape),
         shape = cardShape,
         color = Color.Transparent
     ) {
@@ -579,13 +623,34 @@ fun LibraryCommandItem(name: String, onClick: () -> Unit) {
             modifier = Modifier.padding(MaxSpacing.lg),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = name,
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.textPrimary,
+            Column(
                 modifier = Modifier.weight(1f),
-                fontWeight = FontWeight.Medium
-            )
+                verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+            ) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Medium
+                )
+                if (requirementLabel != null) {
+                    val isDirect = requirementLabel == "No Accessibility needed"
+                    val isNotif = requirementLabel == "Notification Access"
+                    StatusPillBadge(
+                        label = requirementLabel,
+                        containerColor = when {
+                            isDirect -> colors.successContainer
+                            isNotif -> colors.warningContainer
+                            else -> colors.surfaceHighest
+                        },
+                        contentColor = when {
+                            isDirect -> colors.onSuccessContainer
+                            isNotif -> colors.onWarningContainer
+                            else -> colors.textSecondary
+                        }
+                    )
+                }
+            }
             Spacer(Modifier.width(MaxSpacing.sm))
             Icon(
                 imageVector = Icons.Rounded.ArrowOutward,

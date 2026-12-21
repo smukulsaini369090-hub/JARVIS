@@ -5,34 +5,31 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Futuristic AI Head / Core -->
-    <!-- Outer Ring -->
+    <!-- Precision frame: (31,31)-(77,77), rx=12 -> max outer radius 28.56dp (strictly inside 33dp/66dp safe zone) -->
+    <path
+        android:fillColor="#A60C1017"
+        android:strokeColor="#6B60A5FA"
+        android:strokeWidth="2.0"
+        android:pathData="M43,31h22c6.63,0 12,5.37 12,12v22c0,6.63 -5.37,12 -12,12h-22c-6.63,0 -12,-5.37 -12,-12v-22c0,-6.63 5.37,-12 12,-12z" />
+
+    <!-- Segmented precision orbit arc (outer radius 16.0dp) -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#A5B4FC"
-        android:strokeWidth="2.5"
-        android:pathData="M54,34 A20,20 0 1,1 53.9,34" />
-
-    <!-- Left Eye -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M44,48 a3,3 0 1,1 -0.1,0" />
-
-    <!-- Right Eye -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M64,48 a3,3 0 1,1 -0.1,0" />
-
-    <!-- Mouth / Wave -->
-    <path
-        android:strokeColor="#22D3EE"
-        android:strokeWidth="2"
+        android:strokeColor="#3B82F6"
+        android:strokeWidth="3.0"
         android:strokeLineCap="round"
-        android:pathData="M42,62 Q54,68 66,62" />
+        android:pathData="M54,39.5 A14.5,14.5 0 1,1 41.44,46.75" />
 
-    <!-- Sparkle on top -->
+    <!-- Cobalt core (radius 6.0dp) -->
     <path
-        android:fillColor="#22D3EE"
-        android:pathData="M54,20l1.5,4.5l4.5,1.5l-4.5,1.5l-1.5,4.5l-1.5,-4.5l-4.5,-1.5l4.5,-1.5Z" />
+        android:fillColor="#60A5FA"
+        android:pathData="M54,48 A6,6 0 1,1 53.99,48 Z" />
 
+    <!-- Cardinal precision ticks (max tip radius 21.6dp) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F4F6FA"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M54,33.5V37.5 M54,70.5V74.5 M33.5,54H37.5 M70.5,54H74.5" />
 </vector>

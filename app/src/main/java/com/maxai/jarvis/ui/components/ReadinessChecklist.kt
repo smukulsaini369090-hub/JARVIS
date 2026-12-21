@@ -191,7 +191,7 @@ fun RestrictedSettingsGuideCard(
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Android 13–15+ Restricted Settings Guide",
+                    text = "Android 13+ Restricted Settings Guide",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.textPrimary
@@ -332,6 +332,7 @@ fun SettingsReadinessSheetContent(
     onOpenAppInfo: () -> Unit
 ) {
     val colors = MaxTheme.colors
+    val readyCount = listOf(hasGeminiKey, hasMicrophonePermission, hasOverlayPermission, isAccessibilityEnabled).count { it }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -339,11 +340,29 @@ fun SettingsReadinessSheetContent(
             .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
     ) {
-        Text(
-            text = "Assistant Readiness Checklist",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.textPrimary
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Assistant Readiness Checklist",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "$readyCount / 4 ready",
+                style = com.maxai.jarvis.ui.theme.MaxTypographyExtras.TabularLabel,
+                color = if (readyCount >= 2) colors.success else colors.textSecondary
+            )
+        }
+        androidx.compose.material3.LinearProgressIndicator(
+            progress = { readyCount / 4f },
+            modifier = Modifier.fillMaxWidth().height(5.dp),
+            color = colors.accent,
+            trackColor = colors.surfaceElevated
         )
         Text(
             text = "Core Chat and Voice Q&A work immediately. Grant optional controls below only for hands-free automation.",
@@ -358,6 +377,7 @@ fun SettingsReadinessSheetContent(
             subtitle = if (hasGeminiKey) "Configured locally (BYOK)" else "Needed for cloud Gemini answers",
             actionLabel = if (hasGeminiKey) "Manage" else "Configure",
             isReady = hasGeminiKey,
+            isOptional = false,
             onClick = onOpenGeminiSetup
         )
         SettingsChecklistRow(
@@ -366,6 +386,7 @@ fun SettingsReadinessSheetContent(
             subtitle = if (hasMicrophonePermission) "Granted for speech input" else "Tap to grant voice input",
             actionLabel = if (hasMicrophonePermission) "Settings" else "Grant",
             isReady = hasMicrophonePermission,
+            isOptional = false,
             onClick = onRequestMicrophone
         )
         SettingsChecklistRow(
@@ -374,6 +395,7 @@ fun SettingsReadinessSheetContent(
             subtitle = if (hasOverlayPermission) "Active for aura & quick orb" else "Optional — enables screen orb",
             actionLabel = if (hasOverlayPermission) "Settings" else "Grant",
             isReady = hasOverlayPermission,
+            isOptional = true,
             onClick = onOpenOverlaySettings
         )
         SettingsChecklistRow(
@@ -382,6 +404,7 @@ fun SettingsReadinessSheetContent(
             subtitle = if (isAccessibilityEnabled) "Active for UI automation" else "Optional — tap automation & screen scan",
             actionLabel = if (isAccessibilityEnabled) "Settings" else "Enable",
             isReady = isAccessibilityEnabled,
+            isOptional = true,
             onClick = onOpenAccessibilitySettings
         )
 
@@ -402,6 +425,7 @@ private fun SettingsChecklistRow(
     subtitle: String,
     actionLabel: String,
     isReady: Boolean,
+    isOptional: Boolean = false,
     onClick: () -> Unit
 ) {
     val colors = MaxTheme.colors
@@ -410,7 +434,7 @@ private fun SettingsChecklistRow(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(MaxRadii.card),
         color = colors.surfaceRaised,
-        border = BorderStroke(1.dp, colors.borderHairline)
+        border = BorderStroke(0.75.dp, colors.borderHairline)
     ) {
         Row(
             modifier = Modifier
@@ -436,7 +460,11 @@ private fun SettingsChecklistRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isReady) colors.success else colors.warningText
+                    color = when {
+                        isReady -> colors.success
+                        isOptional -> colors.textSecondary
+                        else -> colors.warningText
+                    }
                 )
             }
             Text(

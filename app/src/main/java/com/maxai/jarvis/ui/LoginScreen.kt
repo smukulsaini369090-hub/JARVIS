@@ -28,16 +28,15 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,17 +50,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import com.maxai.jarvis.ui.components.LoginSecretViewModel
+import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
+import com.maxai.jarvis.ui.components.rememberSecretViewModel
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.adaptiveGlass
 import com.maxai.jarvis.util.ActivityUtils
 import com.maxai.jarvis.util.BiometricAuthManager
 
@@ -78,7 +82,7 @@ fun LoginScreen(
     val focusManager = LocalFocusManager.current
 
     var email by rememberSaveable { mutableStateOf(initialEmail) }
-    var password by rememberSaveable { mutableStateOf("") }
+    val secretState = rememberSecretViewModel { LoginSecretViewModel() }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -92,11 +96,11 @@ fun LoginScreen(
 
     fun submitLogin() {
         val trimmedEmail = email.trim()
-        if (trimmedEmail.isNotBlank() && password.isNotBlank()) {
+        if (trimmedEmail.isNotBlank() && secretState.password.isNotBlank()) {
             focusManager.clearFocus()
-            onLoginSuccess(trimmedEmail, password)
+            onLoginSuccess(trimmedEmail, secretState.password)
         } else {
-            errorText = "Please fill in all fields"
+            errorText = "Enter both your email and password."
         }
     }
 
@@ -116,196 +120,205 @@ fun LoginScreen(
                     .displayCutoutPadding()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = MaxSpacing.xxl, vertical = MaxSpacing.xxl),
+                    .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xxl),
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
+                Column(
                     modifier = Modifier
-                        .widthIn(max = MaxSpacing.readingMaxWidth)
-                        .fillMaxWidth()
-                        .adaptiveGlass(RoundedCornerShape(MaxRadii.card)),
-                    shape = RoundedCornerShape(MaxRadii.card),
-                    color = Color.Transparent
+                        .widthIn(max = 460.dp)
+                        .fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
                 ) {
                     Column(
-                        modifier = Modifier.padding(MaxSpacing.xxl),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
                     ) {
+                        MaxPrecisionMark(modifier = Modifier.size(48.dp))
+                        Spacer(Modifier.height(MaxSpacing.xs))
                         Text(
-                            text = "Welcome Back",
-                            style = MaterialTheme.typography.headlineLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textPrimary
-                            )
+                            text = "Welcome back",
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            modifier = Modifier.semantics { heading() }
                         )
-                        Spacer(modifier = Modifier.height(MaxSpacing.xs))
                         Text(
-                            text = "Sign in to your local encrypted MAX AI workspace",
+                            text = "Unlock your encrypted local MAX AI workspace",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary
                         )
+                    }
 
-                        Spacer(modifier = Modifier.height(MaxSpacing.xxxl))
-
-                        val fieldColors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.accent,
-                            unfocusedBorderColor = colors.borderStrong,
-                            focusedTextColor = colors.textPrimary,
-                            unfocusedTextColor = colors.textPrimary,
-                            focusedLabelColor = colors.accentText,
-                            unfocusedLabelColor = colors.textSecondary,
-                            cursorColor = colors.accentText
-                        )
-
-                        OutlinedTextField(
-                            value = email,
-                            onValueChange = {
-                                email = it
-                                errorText = null
-                            },
-                            label = { Text("Email Address") },
-                            modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Email,
-                                imeAction = ImeAction.Next
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                            ),
-                            singleLine = true,
-                            shape = RoundedCornerShape(MaxRadii.control),
-                            colors = fieldColors
-                        )
-
-                        Spacer(modifier = Modifier.height(MaxSpacing.lg))
-
-                        OutlinedTextField(
-                            value = password,
-                            onValueChange = {
-                                password = it
-                                errorText = null
-                            },
-                            label = { Text("Password") },
-                            modifier = Modifier.fillMaxWidth(),
-                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = { passwordVisible = !passwordVisible },
-                                    modifier = Modifier.defaultMinSize(
-                                        minWidth = MaxSpacing.touchTargetMin,
-                                        minHeight = MaxSpacing.touchTargetMin
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = if (passwordVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                        contentDescription = if (passwordVisible) "Hide password" else "Show password",
-                                        tint = colors.textSecondary
-                                    )
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = { submitLogin() }
-                            ),
-                            singleLine = true,
-                            shape = RoundedCornerShape(MaxRadii.control),
-                            colors = fieldColors
-                        )
-
-                        if (displayError != null) {
-                            Spacer(modifier = Modifier.height(MaxSpacing.sm))
-                            Text(
-                                text = displayError,
-                                color = colors.dangerText,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(MaxSpacing.xxl))
-
-                        Button(
-                            onClick = { submitLogin() },
-                            enabled = !isLoading,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                            shape = RoundedCornerShape(MaxRadii.control),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accent,
-                                contentColor = colors.onAccent
-                            )
+                    GroupedInsetContainer {
+                        Column(
+                            modifier = Modifier.padding(MaxSpacing.xl),
+                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
                         ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = colors.onAccent,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Text("Login", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(MaxSpacing.md))
-
-                        OutlinedButton(
-                            onClick = {
-                                val activity = ActivityUtils.findActivity(context)
-                                if (activity != null && BiometricAuthManager.isBiometricAvailable(activity)) {
-                                    BiometricAuthManager.showBiometricPrompt(
-                                        activity = activity,
-                                        onSuccess = {
-                                            onLoginSuccess("BIOMETRIC_AUTH", "SUCCESS")
-                                        },
-                                        onError = { errorText = it }
-                                    )
-                                } else {
-                                    errorText = "Biometric authentication unavailable on this device"
-                                }
-                            },
-                            enabled = !isLoading,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                            shape = RoundedCornerShape(MaxRadii.control),
-                            border = BorderStroke(1.dp, colors.borderStrong),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Fingerprint,
-                                contentDescription = null,
-                                tint = colors.accentText
-                            )
-                            Spacer(Modifier.width(MaxSpacing.sm))
-                            Text("Login with Biometrics", style = MaterialTheme.typography.labelLarge)
-                        }
-
-                        Spacer(modifier = Modifier.height(MaxSpacing.xl))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                        ) {
-                            Text(
-                                text = "Don't have an account?",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary
-                            )
-                            FilledTonalButton(
-                                onClick = onNavigateToSignup,
-                                modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
+                            OutlinedButton(
+                                onClick = {
+                                    val activity = ActivityUtils.findActivity(context)
+                                    if (activity != null && BiometricAuthManager.isBiometricAvailable(activity)) {
+                                        BiometricAuthManager.showBiometricPrompt(
+                                            activity = activity,
+                                            onSuccess = {
+                                                onLoginSuccess("BIOMETRIC_AUTH", "SUCCESS")
+                                            },
+                                            onError = { errorText = it }
+                                        )
+                                    } else {
+                                        errorText = "Biometric unlock isn't available on this device."
+                                    }
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 50.dp),
                                 shape = RoundedCornerShape(MaxRadii.control),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = colors.accentSubtle,
+                                border = BorderStroke(1.dp, colors.accentText.copy(alpha = 0.4f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = colors.accentSubtle.copy(alpha = 0.55f),
                                     contentColor = colors.onAccentSubtle
                                 )
                             ) {
-                                Text("Sign Up", style = MaterialTheme.typography.labelLarge)
+                                Icon(
+                                    imageVector = Icons.Rounded.Fingerprint,
+                                    contentDescription = null,
+                                    tint = colors.accentText
+                                )
+                                Spacer(Modifier.width(MaxSpacing.sm))
+                                Text(
+                                    "Unlock with Biometrics",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = colors.textPrimary
+                                )
                             }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                            ) {
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = colors.dividerInset)
+                                Text(
+                                    text = "or password",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textMuted
+                                )
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = colors.dividerInset)
+                            }
+
+                            val fieldColors = MaxAiFieldDefaults.outlinedColors(colors)
+
+                            OutlinedTextField(
+                                value = email,
+                                onValueChange = {
+                                    email = it
+                                    errorText = null
+                                },
+                                label = { Text("Email address") },
+                                modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    imeAction = ImeAction.Next
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                                ),
+                                singleLine = true,
+                                shape = RoundedCornerShape(MaxRadii.control),
+                                colors = fieldColors
+                            )
+
+                            OutlinedTextField(
+                                value = secretState.password,
+                                onValueChange = {
+                                    secretState.password = it
+                                    errorText = null
+                                },
+                                label = { Text("Password") },
+                                modifier = Modifier.fillMaxWidth(),
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { passwordVisible = !passwordVisible },
+                                        modifier = Modifier.defaultMinSize(
+                                            minWidth = MaxSpacing.touchTargetMin,
+                                            minHeight = MaxSpacing.touchTargetMin
+                                        )
+                                    ) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                            contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                            tint = colors.textSecondary
+                                        )
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { submitLogin() }
+                                ),
+                                singleLine = true,
+                                shape = RoundedCornerShape(MaxRadii.control),
+                                colors = fieldColors
+                            )
+
+                            if (displayError != null) {
+                                Text(
+                                    text = displayError,
+                                    color = colors.dangerText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            Spacer(Modifier.height(MaxSpacing.xs))
+
+                            Button(
+                                onClick = { submitLogin() },
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 50.dp),
+                                shape = RoundedCornerShape(MaxRadii.control),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.accent,
+                                    contentColor = colors.onAccent
+                                )
+                            ) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = colors.onAccent,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text("Sign in", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                    ) {
+                        Text(
+                            text = "New to MAX AI?",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary
+                        )
+                        TextButton(
+                            onClick = onNavigateToSignup,
+                            modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                        ) {
+                            Text(
+                                "Create local profile",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.accentText
+                            )
                         }
                     }
                 }

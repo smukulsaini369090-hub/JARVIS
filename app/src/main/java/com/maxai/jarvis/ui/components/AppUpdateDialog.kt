@@ -1,7 +1,7 @@
 package com.maxai.jarvis.ui.components
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -129,7 +129,7 @@ fun AppUpdateDialog(
 
     fun openReleaseInBrowser() {
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, release.htmlUrl.toUri()).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -235,7 +235,7 @@ fun AppUpdateDialog(
                         color = colors.accentSubtle
                     ) {
                         Text(
-                            text = "v${BuildConfig.VERSION_NAME} -> ${release.tagName}",
+                            text = "v${BuildConfig.VERSION_NAME} → ${release.tagName}",
                             style = MaxTypographyExtras.TabularMetric,
                             color = colors.onAccentSubtle,
                             modifier = Modifier.padding(horizontal = MaxSpacing.md, vertical = MaxSpacing.xs)
@@ -356,48 +356,94 @@ fun AppUpdateDialog(
                                 else -> colors.successContainer
                             }
                         ) {
-                            Row(
-                                modifier = Modifier.padding(MaxSpacing.md),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                            ) {
-                                Icon(
-                                    imageVector = if (isSignatureMismatch || isHardIncompatible) {
-                                        Icons.Rounded.Security
-                                    } else {
-                                        Icons.Rounded.VerifiedUser
-                                    },
-                                    contentDescription = null,
-                                    tint = when {
-                                        isHardIncompatible -> colors.onDangerContainer
-                                        isSignatureMismatch -> colors.onWarningContainer
-                                        else -> colors.onSuccessContainer
-                                    },
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = when (compat) {
-                                        ApkInstallCompatibility.Compatible -> if (canInstallNow) {
-                                            "Update verified and ready to install."
-                                        } else {
-                                            "Verified. Allow 'Install unknown apps' to apply this update."
-                                        }
-                                        ApkInstallCompatibility.SignatureMismatch ->
-                                            "One-time key switch needed (Android blocks overwriting a differently signed build with 'App not installed'):\n1. Tap Save APK below.\n2. Tap App Info → Uninstall.\n3. Open the saved APK in Files.\nFuture updates share one permanent key and install in 1 tap."
-                                        is ApkInstallCompatibility.PackageMismatch ->
-                                            "Variant mismatch (${compat.archivePackage} vs ${compat.installedPackage}). Download matching release/debug variant or reinstall cleanly."
-                                        is ApkInstallCompatibility.VersionDowngrade ->
-                                            "Already up to date — your installed build (${compat.installedVersionCode}) is newer than or equal to ${compat.archiveVersionCode}."
-                                        ApkInstallCompatibility.CorruptArchive ->
-                                            "Downloaded APK could not be parsed cleanly. Please retry."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = when {
-                                        isHardIncompatible -> colors.onDangerContainer
-                                        isSignatureMismatch -> colors.onWarningContainer
-                                        else -> colors.onSuccessContainer
+                            if (isSignatureMismatch) {
+                                Column(
+                                    modifier = Modifier.padding(MaxSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Security,
+                                            contentDescription = null,
+                                            tint = colors.onWarningContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "One-time key switch required",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.onWarningContainer
+                                        )
                                     }
-                                )
+                                    listOf(
+                                        "Tap Save APK below to keep the verified installer.",
+                                        "Tap App Info → Uninstall to clear the differently signed build.",
+                                        "Open the saved APK in Files. Future updates install in 1 tap."
+                                    ).forEachIndexed { idx, stepText ->
+                                        Row(
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                                        ) {
+                                            Surface(
+                                                modifier = Modifier.size(20.dp),
+                                                shape = RoundedCornerShape(MaxRadii.pill),
+                                                color = colors.onWarningContainer.copy(alpha = 0.16f)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = "${idx + 1}",
+                                                        style = MaxTypographyExtras.TabularLabel,
+                                                        color = colors.onWarningContainer
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = stepText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.onWarningContainer,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.padding(MaxSpacing.md),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isHardIncompatible) {
+                                            Icons.Rounded.Security
+                                        } else {
+                                            Icons.Rounded.VerifiedUser
+                                        },
+                                        contentDescription = null,
+                                        tint = if (isHardIncompatible) colors.onDangerContainer else colors.onSuccessContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = when (compat) {
+                                            ApkInstallCompatibility.Compatible -> if (canInstallNow) {
+                                                "Update verified and ready to install."
+                                            } else {
+                                                "Verified. Allow 'Install unknown apps' to apply this update."
+                                            }
+                                            ApkInstallCompatibility.SignatureMismatch -> ""
+                                            is ApkInstallCompatibility.PackageMismatch ->
+                                                "Variant mismatch (${compat.archivePackage} vs ${compat.installedPackage}). Download matching release/debug variant or reinstall cleanly."
+                                            is ApkInstallCompatibility.VersionDowngrade ->
+                                                "Already up to date — your installed build (${compat.installedVersionCode}) is newer than or equal to ${compat.archiveVersionCode}."
+                                            ApkInstallCompatibility.CorruptArchive ->
+                                                "Downloaded APK could not be parsed cleanly. Please retry."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isHardIncompatible) colors.onDangerContainer else colors.onSuccessContainer
+                                    )
+                                }
                             }
                         }
                     }

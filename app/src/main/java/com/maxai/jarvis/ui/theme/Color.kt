@@ -115,8 +115,16 @@ data class MaxColors(
     val codeComment: Color,
     val codeNumber: Color,
     val codeType: Color,
-    val scrim: Color
+    val scrim: Color,
+    val surfaceHighest: Color = ObsidianFallbackHighest,
+    val glassFillTop: Color = Color.Transparent,
+    val glassFillBottom: Color = Color.Transparent,
+    val glassRimTop: Color = borderStrong,
+    val glassRimBottom: Color = borderHairline,
+    val dividerInset: Color = borderHairline
 )
+
+private val ObsidianFallbackHighest = MaxPalette.Obsidian750
 
 val DarkMaxColors = MaxColors(
     isDark = true,
@@ -153,7 +161,13 @@ val DarkMaxColors = MaxColors(
     codeComment = MaxPalette.Slate450,
     codeNumber = MaxPalette.SyntaxDarkNumber,
     codeType = MaxPalette.SyntaxDarkType,
-    scrim = Color(0xCC020408)
+    scrim = Color(0xCC020408),
+    surfaceHighest = MaxPalette.Obsidian750,
+    glassFillTop = MaxPalette.Obsidian800.copy(alpha = 0.80f),
+    glassFillBottom = MaxPalette.Obsidian900.copy(alpha = 0.90f),
+    glassRimTop = MaxPalette.Slate50.copy(alpha = 0.22f),
+    glassRimBottom = MaxPalette.Slate50.copy(alpha = 0.05f),
+    dividerInset = MaxPalette.Slate50.copy(alpha = 0.07f)
 )
 
 val LightMaxColors = MaxColors(
@@ -191,7 +205,13 @@ val LightMaxColors = MaxColors(
     codeComment = MaxPalette.Ink600,
     codeNumber = MaxPalette.Amber800,
     codeType = MaxPalette.SyntaxLightType,
-    scrim = Color(0x990F172A)
+    scrim = Color(0x990F172A),
+    surfaceHighest = MaxPalette.Paper300,
+    glassFillTop = MaxPalette.Paper000.copy(alpha = 0.86f),
+    glassFillBottom = MaxPalette.Paper050.copy(alpha = 0.93f),
+    glassRimTop = MaxPalette.Paper000.copy(alpha = 0.95f),
+    glassRimBottom = MaxPalette.Ink900.copy(alpha = 0.11f),
+    dividerInset = MaxPalette.Ink900.copy(alpha = 0.07f)
 )
 
 /**
@@ -215,10 +235,17 @@ object MaxSpacing {
  */
 object MaxRadii {
     val inner = 6.dp
+    val iconWell = 8.dp
     val control = 10.dp
     val card = 16.dp
+    val group = 18.dp
     val sheet = 24.dp
+    val composer = 24.dp
     val pill = 28.dp
+
+    fun concentricInner(outer: androidx.compose.ui.unit.Dp, padding: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp {
+        return maxOf(inner, outer - padding)
+    }
 }
 
 val LocalMaxColors = staticCompositionLocalOf { DarkMaxColors }

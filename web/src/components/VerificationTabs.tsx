@@ -1,20 +1,34 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Terminal } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle, Check, CheckCircle2, Copy, Terminal } from "lucide-react";
 import { RELEASE_SIGNING_CERT_SHA256 } from "@/lib/releases";
 import { handleRovingTabKey } from "@/lib/tabs";
 
 interface VerificationTabsProps {
   apkFilename: string;
+  expectedSha256?: string | null;
 }
 
 type PlatformTabId = "powershell" | "posix" | "apksigner";
 
-export function VerificationTabs({ apkFilename }: VerificationTabsProps) {
+export function VerificationTabs({ apkFilename, expectedSha256 = null }: VerificationTabsProps) {
   const [activeTab, setActiveTab] = useState<PlatformTabId>("powershell");
   const [copied, setCopied] = useState(false);
+  const [userHash, setUserHash] = useState("");
+  const hashInputId = useId();
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const normalizedInput = userHash.trim().toLowerCase().replace(/\s+/g, "");
+  const normalizedExpected = expectedSha256?.trim().toLowerCase() ?? null;
+  const hashStatus: "empty" | "invalid" | "match" | "mismatch" =
+    normalizedInput.length === 0
+      ? "empty"
+      : !/^[a-f0-9]{64}$/.test(normalizedInput)
+        ? "invalid"
+        : normalizedExpected && normalizedInput === normalizedExpected
+          ? "match"
+          : "mismatch";
 
   useEffect(() => {
     return () => {
@@ -152,6 +166,57 @@ export function VerificationTabs({ apkFilename }: VerificationTabsProps) {
             )}
           </button>
         </div>
+
+        {normalizedExpected ? (
+          <div className="mt-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+            <label
+              htmlFor={hashInputId}
+              className="block text-xs font-medium text-[var(--text-secondary)]"
+            >
+              Compare your local SHA-256 output (100% client-side, never uploaded)
+            </label>
+            <input
+              id={hashInputId}
+              type="text"
+              value={userHash}
+              onChange={(event) => setUserHash(event.target.value)}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="Paste 64-character SHA-256 hex digest..."
+              className="touch-target mt-2 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:border-[var(--accent-link)] focus:outline-none"
+            />
+            {hashStatus !== "empty" ? (
+              <p
+                role="status"
+                aria-live="polite"
+                className={`mt-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+                  hashStatus === "match"
+                    ? "border-[var(--border-verified)] bg-[var(--bg-tint-verified)] text-[var(--status-verified)]"
+                    : hashStatus === "invalid"
+                      ? "border-[var(--border-warning)] bg-[var(--bg-tint-warning)] text-[var(--status-warning)]"
+                      : "border-[var(--status-danger)] bg-[var(--bg-tint-danger)] text-[var(--status-danger)]"
+                }`}
+              >
+                {hashStatus === "match" ? (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Exact match — APK digest verified.</span>
+                  </>
+                ) : hashStatus === "invalid" ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Enter all 64 hex characters (0-9, a-f).</span>
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Mismatch — do not install. Re-download the APK from above.</span>
+                  </>
+                )}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <span className="sr-only" aria-live="polite">
