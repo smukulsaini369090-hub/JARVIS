@@ -180,7 +180,20 @@ class AppUpdateRepository private constructor(
             }
 
             if (compareVersions(release.tagName, installedVersionName) <= 0) {
+                clearUpdateCache()
                 return@withContext UpdateCheckResult.UpToDate(installedVersionName)
+            }
+
+            if (isDebugBuild && !forceManual) {
+                val installedSigners = runCatching {
+                    val pm = context.packageManager ?: return@runCatching emptySet()
+                    readInstalledSignerDigests(pm, context.packageName)
+                }.getOrDefault(emptySet())
+                if (shouldSuppressAutoUpdateForLocalDevKey(isDebugBuild, forceManual, installedSigners)) {
+                    Timber.d("Suppressing auto-update prompt on locally signed debug build.")
+                    clearUpdateCache()
+                    return@withContext UpdateCheckResult.UpToDate(installedVersionName)
+                }
             }
 
             if (!forceManual) {
@@ -387,27 +400,61 @@ class AppUpdateRepository private constructor(
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+    suspend fun launchApkInstallerAsync(apkFile: File): InstallLaunchResult {
+        val prepared = withContext(Dispatchers.IO) {
+            prepareInstallLaunch(apkFile)
+        }
+        return when (prepared) {
+            is PreparedInstallLaunch.Ready -> withContext(Dispatchers.Main.immediate) {
+                startPreparedInstaller(prepared.installIntent)
+            }
+            is PreparedInstallLaunch.Immediate -> prepared.result
+        }
+    }
+
     fun launchApkInstaller(apkFile: File): InstallLaunchResult {
+        return when (val prepared = prepareInstallLaunch(apkFile)) {
+            is PreparedInstallLaunch.Ready -> startPreparedInstaller(prepared.installIntent)
+            is PreparedInstallLaunch.Immediate -> prepared.result
+        }
+    }
+
+    private sealed interface PreparedInstallLaunch {
+        data class Ready(val installIntent: Intent) : PreparedInstallLaunch
+        data class Immediate(val result: InstallLaunchResult) : PreparedInstallLaunch
+    }
+
+    private fun prepareInstallLaunch(apkFile: File): PreparedInstallLaunch {
         if (!apkFile.exists() || apkFile.length() == 0L) {
-            return InstallLaunchResult.Failed("Downloaded installer file is missing.")
+            return PreparedInstallLaunch.Immediate(
+                InstallLaunchResult.Failed("Downloaded installer file is missing.")
+            )
         }
         when (val compat = inspectApkInstallCompatibility(apkFile)) {
             ApkInstallCompatibility.CorruptArchive -> {
-                return InstallLaunchResult.Failed("Downloaded APK is corrupted. Please download again.")
+                return PreparedInstallLaunch.Immediate(
+                    InstallLaunchResult.Failed("Downloaded APK is corrupted. Please download again.")
+                )
             }
             is ApkInstallCompatibility.PackageMismatch -> {
-                return InstallLaunchResult.Failed(
-                    "Package ID mismatch (${compat.archivePackage} vs ${compat.installedPackage}). Save the APK, uninstall this build, and install manually."
+                return PreparedInstallLaunch.Immediate(
+                    InstallLaunchResult.Failed(
+                        "Package ID mismatch (${compat.archivePackage} vs ${compat.installedPackage}). Save the APK, uninstall this build, and install manually."
+                    )
                 )
             }
             is ApkInstallCompatibility.VersionDowngrade -> {
-                return InstallLaunchResult.Failed(
-                    "Cannot overwrite installed version (${compat.installedVersionCode}) with older build (${compat.archiveVersionCode})."
+                return PreparedInstallLaunch.Immediate(
+                    InstallLaunchResult.Failed(
+                        "Your installed build (${compat.installedVersionCode}) is already newer than or equal to ${compat.archiveVersionCode}."
+                    )
                 )
             }
             ApkInstallCompatibility.SignatureMismatch -> {
-                return InstallLaunchResult.Failed(
-                    "Signing certificate mismatch with installed build. Direct install is blocked; save APK and uninstall manually only if switching build keys."
+                return PreparedInstallLaunch.Immediate(
+                    InstallLaunchResult.Failed(
+                        "Signing certificate mismatch with installed build. Direct install is blocked; save APK and uninstall manually only if switching build keys."
+                    )
                 )
             }
             ApkInstallCompatibility.Compatible -> Unit
@@ -417,7 +464,9 @@ class AppUpdateRepository private constructor(
                 data = Uri.parse("package:${context.packageName}")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            return InstallLaunchResult.NeedsUnknownSourcesPermission(permIntent)
+            return PreparedInstallLaunch.Immediate(
+                InstallLaunchResult.NeedsUnknownSourcesPermission(permIntent)
+            )
         }
         return try {
             val contentUri = FileProvider.getUriForFile(
@@ -430,6 +479,17 @@ class AppUpdateRepository private constructor(
                 clipData = ClipData.newRawUri("MAX AI Update", contentUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            PreparedInstallLaunch.Ready(installIntent)
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to prepare system package installer intent")
+            PreparedInstallLaunch.Immediate(
+                InstallLaunchResult.Failed("Could not open Android installer: ${e.message}")
+            )
+        }
+    }
+
+    private fun startPreparedInstaller(installIntent: Intent): InstallLaunchResult {
+        return try {
             context.startActivity(installIntent)
             InstallLaunchResult.Launched
         } catch (e: Exception) {
@@ -520,6 +580,19 @@ class AppUpdateRepository private constructor(
         }
     }
 
+    internal fun clearUpdateCache() {
+        runCatching {
+            val dir = File(context.cacheDir, "updates")
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.name.endsWith(".part") || file.name.endsWith(".apk")) {
+                        file.delete()
+                    }
+                }
+            }
+        }
+    }
+
     private fun pruneOldDownloads(dir: File) {
         dir.listFiles()?.forEach { file ->
             if (file.name.endsWith(".part") || file.name.endsWith(".apk")) {
@@ -533,10 +606,25 @@ class AppUpdateRepository private constructor(
 
     companion object {
         const val REPO_RELEASES_WEB_URL = "https://github.com/smukulsaini369090-hub/JARVIS/releases/latest"
+        internal const val PERMANENT_RELEASE_CERT_SHA256 =
+            "65bd8241aaadea94aba32179e4d89892788ee5e3d0f794ea15e499b5686b983d"
         private const val DEFAULT_LATEST_RELEASE_URL =
             "https://api.github.com/repos/smukulsaini369090-hub/JARVIS/releases/latest"
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
         private const val MAX_REDIRECT_HOPS = 5
+
+        internal fun shouldAutoLaunchInstaller(compatibility: ApkInstallCompatibility): Boolean {
+            return compatibility == ApkInstallCompatibility.Compatible
+        }
+
+        internal fun shouldSuppressAutoUpdateForLocalDevKey(
+            isDebugBuild: Boolean,
+            forceManual: Boolean,
+            installedCertSha256s: Set<String>
+        ): Boolean {
+            if (!isDebugBuild || forceManual || installedCertSha256s.isEmpty()) return false
+            return installedCertSha256s.none { it.equals(PERMANENT_RELEASE_CERT_SHA256, ignoreCase = true) }
+        }
 
         private fun defaultClient(readTimeoutSec: Long): OkHttpClient {
             return OkHttpClient.Builder()
@@ -783,7 +871,7 @@ class AppUpdateRepository private constructor(
         }
 
         private fun readPackageArchiveInfo(pm: PackageManager, apkFile: File): PackageInfo? {
-            return runCatching {
+            val primary = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     pm.getPackageArchiveInfo(
                         apkFile.absolutePath,
@@ -794,6 +882,14 @@ class AppUpdateRepository private constructor(
                     pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
                 }
             }.getOrNull()
+            if (primary != null && extractArchiveSignerDigests(primary).isNotEmpty()) {
+                return primary
+            }
+            @Suppress("DEPRECATION")
+            val legacy = runCatching {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+            }.getOrNull()
+            return legacy ?: primary
         }
 
         private fun readInstalledPackageInfo(pm: PackageManager, packageName: String): PackageInfo? {

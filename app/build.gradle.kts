@@ -25,8 +25,8 @@ android {
         }
         val releaseVersionCode = (project.findProperty("RELEASE_VERSION_CODE") as? String)?.toIntOrNull()
             ?: derivedVersionCode
-        versionCode = releaseVersionCode ?: 1
-        versionName = releaseVersionName ?: "1.0"
+        versionCode = releaseVersionCode ?: 10100
+        versionName = releaseVersionName ?: "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

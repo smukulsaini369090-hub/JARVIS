@@ -93,6 +93,7 @@ fun AppUpdateDialog(
     var pendingUnknownSourceIntent by remember { mutableStateOf<Intent?>(null) }
     var installError by remember { mutableStateOf<String?>(null) }
     var saveNotice by remember { mutableStateOf<String?>(null) }
+    var isLaunchingInstaller by remember { mutableStateOf(false) }
     var canInstallNow by remember { mutableStateOf(updateRepository.canInstallPackages()) }
 
     val saveApkLauncher = rememberLauncherForActivityResult(
@@ -136,14 +137,22 @@ fun AppUpdateDialog(
     }
 
     fun triggerInstall(apkFile: java.io.File) {
+        if (isLaunchingInstaller) return
         installError = null
-        when (val result = updateRepository.launchApkInstaller(apkFile)) {
-            is InstallLaunchResult.Launched -> Unit
-            is InstallLaunchResult.NeedsUnknownSourcesPermission -> {
-                pendingUnknownSourceIntent = result.settingsIntent
-            }
-            is InstallLaunchResult.Failed -> {
-                installError = result.message
+        isLaunchingInstaller = true
+        scope.launch {
+            try {
+                when (val result = updateRepository.launchApkInstallerAsync(apkFile)) {
+                    is InstallLaunchResult.Launched -> Unit
+                    is InstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                        pendingUnknownSourceIntent = result.settingsIntent
+                    }
+                    is InstallLaunchResult.Failed -> {
+                        installError = result.message
+                    }
+                }
+            } finally {
+                isLaunchingInstaller = false
             }
         }
     }
@@ -374,11 +383,11 @@ fun AppUpdateDialog(
                                             "Verified. Allow 'Install unknown apps' to apply this update."
                                         }
                                         ApkInstallCompatibility.SignatureMismatch ->
-                                            "One-time reinstall needed: your current build uses a different signing key, so Android will block direct overwrite ('App not installed'). Save the APK, uninstall this build once via App Info, and install cleanly."
+                                            "One-time key switch needed (Android blocks overwriting a differently signed build with 'App not installed'):\n1. Tap Save APK below.\n2. Tap App Info → Uninstall.\n3. Open the saved APK in Files.\nFuture updates share one permanent key and install in 1 tap."
                                         is ApkInstallCompatibility.PackageMismatch ->
                                             "Variant mismatch (${compat.archivePackage} vs ${compat.installedPackage}). Download matching release/debug variant or reinstall cleanly."
                                         is ApkInstallCompatibility.VersionDowngrade ->
-                                            "Installed version (${compat.installedVersionCode}) is already newer than or equal to ${compat.archiveVersionCode}."
+                                            "Already up to date — your installed build (${compat.installedVersionCode}) is newer than or equal to ${compat.archiveVersionCode}."
                                         ApkInstallCompatibility.CorruptArchive ->
                                             "Downloaded APK could not be parsed cleanly. Please retry."
                                     },
@@ -540,6 +549,7 @@ fun AppUpdateDialog(
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         triggerInstall(state.apkFile)
                                     },
+                                    enabled = !isLaunchingInstaller,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
@@ -571,7 +581,9 @@ fun AppUpdateDialog(
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     scope.launch {
                                         val downloaded = updateRepository.downloadUpdate(release)
-                                        if (downloaded is ApkDownloadState.ReadyToInstall) {
+                                        if (downloaded is ApkDownloadState.ReadyToInstall &&
+                                            AppUpdateRepository.shouldAutoLaunchInstaller(downloaded.compatibility)
+                                        ) {
                                             triggerInstall(downloaded.apkFile)
                                         }
                                     }

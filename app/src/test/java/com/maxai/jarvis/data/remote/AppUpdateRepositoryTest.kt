@@ -434,4 +434,93 @@ class AppUpdateRepositoryTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `OTA guards suppress local dev key auto-nag, block incompatible auto-launch, and prune stale cache when up to date`() = runTest {
+        val permanent = setOf(AppUpdateRepository.PERMANENT_RELEASE_CERT_SHA256)
+        val localDev = setOf("161e26586a29ad54559cd4489dbaf30acbfb98a0c943322538cfd1d7178b1e3b")
+
+        assertTrue(
+            AppUpdateRepository.shouldSuppressAutoUpdateForLocalDevKey(
+                isDebugBuild = true,
+                forceManual = false,
+                installedCertSha256s = localDev
+            )
+        )
+        assertFalse(
+            AppUpdateRepository.shouldSuppressAutoUpdateForLocalDevKey(
+                isDebugBuild = true,
+                forceManual = true,
+                installedCertSha256s = localDev
+            )
+        )
+        assertFalse(
+            AppUpdateRepository.shouldSuppressAutoUpdateForLocalDevKey(
+                isDebugBuild = true,
+                forceManual = false,
+                installedCertSha256s = permanent
+            )
+        )
+        assertFalse(
+            AppUpdateRepository.shouldSuppressAutoUpdateForLocalDevKey(
+                isDebugBuild = false,
+                forceManual = false,
+                installedCertSha256s = localDev
+            )
+        )
+        assertFalse(
+            AppUpdateRepository.shouldSuppressAutoUpdateForLocalDevKey(
+                isDebugBuild = true,
+                forceManual = false,
+                installedCertSha256s = emptySet()
+            )
+        )
+
+        assertTrue(AppUpdateRepository.shouldAutoLaunchInstaller(ApkInstallCompatibility.Compatible))
+        assertFalse(AppUpdateRepository.shouldAutoLaunchInstaller(ApkInstallCompatibility.SignatureMismatch))
+        assertFalse(
+            AppUpdateRepository.shouldAutoLaunchInstaller(
+                ApkInstallCompatibility.PackageMismatch("com.maxai.assistant.debug", "com.maxai.assistant")
+            )
+        )
+        assertFalse(
+            AppUpdateRepository.shouldAutoLaunchInstaller(
+                ApkInstallCompatibility.VersionDowngrade(10100L, 10008L)
+            )
+        )
+        assertFalse(AppUpdateRepository.shouldAutoLaunchInstaller(ApkInstallCompatibility.CorruptArchive))
+
+        val tempDir = Files.createTempDirectory("jarvis-ota-prune").toFile()
+        try {
+            val updatesDir = File(tempDir, "updates").apply { mkdirs() }
+            val staleApk = File(updatesDir, "JARVIS-v1.0.8-arm64-v8a-debug.apk").apply { writeText("old-apk") }
+            val stalePart = File(updatesDir, "JARVIS-v1.0.8-arm64-v8a-debug.apk.part").apply { writeText("old-part") }
+            val context = mock(Context::class.java)
+            `when`(context.cacheDir).thenReturn(tempDir)
+            `when`(context.packageName).thenReturn("com.maxai.assistant.debug")
+            val prefs = mock(PreferenceManager::class.java)
+            `when`(prefs.skippedUpdateTag).thenReturn(MutableStateFlow(null))
+            `when`(prefs.getLastReleaseEtag()).thenReturn(null)
+            `when`(prefs.getCachedReleaseJson()).thenReturn(null)
+            val okHttp = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+                jsonResponse(chain.request(), 200, sampleReleaseJson(tag = "v1.0.8"))
+            }).build()
+            val repo = AppUpdateRepository(
+                context = context,
+                preferenceManager = prefs,
+                client = okHttp,
+                installedVersionName = "1.1.0",
+                isDebugBuild = true
+            )
+            val res = repo.checkForUpdates(forceManual = false)
+            assertTrue(res is UpdateCheckResult.UpToDate)
+            assertFalse(staleApk.exists())
+            assertFalse(stalePart.exists())
+
+            val launchRes = repo.launchApkInstallerAsync(File(tempDir, "missing.apk"))
+            assertTrue(launchRes is com.maxai.jarvis.data.remote.InstallLaunchResult.Failed)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }
