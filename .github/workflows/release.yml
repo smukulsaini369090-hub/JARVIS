@@ -64,7 +64,7 @@ jobs:
         run: |
           TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
           VER_NAME="${TAG#v}"
-          ./gradlew :app:testDirectDebugUnitTest :app:testPlayDebugUnitTest :app:assembleDirectDebug :app:assembleDirectRelease -PRELEASE_VERSION_NAME="${VER_NAME}" --no-daemon --console=plain
+          ./gradlew :app:testDirectDebugUnitTest :app:testPlayDebugUnitTest :app:detekt :app:lintDirectDebug :app:lintPlayDebug :app:assembleDirectDebug :app:assembleDirectRelease -PRELEASE_VERSION_NAME="${VER_NAME}" --no-daemon --console=plain
 
       - name: Sign, verify 16KB alignment, and package release assets
         env:
@@ -158,10 +158,18 @@ jobs:
           rm -f "${STAGE}"/*.idsig
 
           PREV_SIG=""
+          EXPECTED_CERT_SHA256="65bd8241aaadea94aba32179e4d89892788ee5e3d0f794ea15e499b5686b983d"
           for APK in "$DBG_ARM64_OUT" "$REL_ARM64_OUT" "$REL_ARM32_OUT"; do
             echo "=== Verifying $(basename "$APK") ==="
             SIG_LINE=$("${BUILD_TOOLS}/apksigner" verify --print-certs "$APK" | grep "Signer #1 certificate SHA-256" | head -n 1)
             echo "$SIG_LINE"
+            if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ]; then
+              ACTUAL_CERT_SHA256=$(echo "$SIG_LINE" | awk -F': ' '{print tolower($2)}' | tr -d ':[:space:]')
+              if [ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+                echo "ERROR: Signing certificate fingerprint mismatch! Expected ${EXPECTED_CERT_SHA256}, got ${ACTUAL_CERT_SHA256}."
+                exit 1
+              fi
+            fi
             if [ -n "$PREV_SIG" ] && [ "$SIG_LINE" != "$PREV_SIG" ]; then
               echo "ERROR: Signing certificate mismatch across release artifacts!"
               exit 1
@@ -251,7 +259,11 @@ jobs:
             echo "ERROR: Restricted permission leaked into playRelease merged manifest!"
             exit 1
           fi
-          echo "PASS: Verified playRelease merged manifest contains zero forbidden permissions."
+          if grep -E 'com\.maxai\.jarvis\.util\.CallReceiver' "$PLAY_MANIFEST"; then
+            echo "ERROR: CallReceiver leaked into playRelease merged manifest!"
+            exit 1
+          fi
+          echo "PASS: Verified playRelease merged manifest contains zero forbidden permissions and no CallReceiver."
 
           PLAY_STAGE="${RUNNER_TEMP}/play_assets"
           mkdir -p "$PLAY_STAGE"

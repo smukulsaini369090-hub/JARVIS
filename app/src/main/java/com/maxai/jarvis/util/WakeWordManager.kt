@@ -4,12 +4,12 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import com.google.gson.JsonParser
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -17,6 +17,7 @@ import org.vosk.android.SpeechService
 import org.vosk.android.StorageService
 import timber.log.Timber
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -26,6 +27,7 @@ class WakeWordManager @JvmOverloads constructor(
     private val context: Context,
     private val onDetected: () -> Unit,
     private val onStartupError: ((Throwable) -> Unit)? = null,
+    private val onStarted: (() -> Unit)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val nativeRuntimeProbe: () -> Unit = {
         Class.forName("org.vosk.LibVosk", true, WakeWordManager::class.java.classLoader)
@@ -40,7 +42,8 @@ class WakeWordManager @JvmOverloads constructor(
 ) : org.vosk.android.RecognitionListener {
 
     private val voskLock = Any()
-    private var managerScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val resourceCloseLock = Any()
+    private val managerScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var startupJob: Job? = null
     private var speechService: SpeechService? = null
     private var recognizer: Recognizer? = null
@@ -55,6 +58,25 @@ class WakeWordManager @JvmOverloads constructor(
 
     companion object {
         private const val TRIGGER_COOLDOWN_MS = 2000L
+        internal const val WAKE_PHRASE = "hey max"
+        internal const val VOSK_GRAMMAR = "[\"hey max\", \"[unk]\"]"
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
+        internal fun isWakeWordHypothesis(hypothesis: String?, isPartial: Boolean): Boolean {
+            if (hypothesis.isNullOrBlank()) return false
+            return runCatching {
+                val obj = JsonParser.parseString(hypothesis).asJsonObject
+                val field = if (isPartial) "partial" else "text"
+                val raw = obj.get(field)?.takeIf { it.isJsonPrimitive }?.asString ?: return@runCatching false
+                val normalized = raw.trim().lowercase(Locale.ROOT).replace(WHITESPACE_REGEX, " ")
+                normalized == WAKE_PHRASE
+            }.getOrDefault(false)
+        }
+
+        internal fun isAudioFocusAcquired(result: Int): Boolean {
+            return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ||
+                result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
+        }
 
         internal fun isCallAudioActive(audioMode: Int): Boolean {
             return audioMode == AudioManager.MODE_IN_CALL ||
@@ -69,21 +91,29 @@ class WakeWordManager @JvmOverloads constructor(
         }
     }
 
+    private data class RecognitionResources(
+        val service: SpeechService?,
+        val recognizer: Recognizer?
+    )
+
     private var unpackInFlight = false
 
     fun start() {
-        val shouldStart = synchronized(voskLock) {
+        val shouldUnpack = synchronized(voskLock) {
             if (isRunning.get()) return
             isRunning.set(true)
             if (this.model != null) {
-                startRecognitionLocked()
-                return
+                false
+            } else {
+                if (unpackInFlight) return
+                unpackInFlight = true
+                true
             }
-            if (unpackInFlight) return
-            unpackInFlight = true
-            true
         }
-        if (!shouldStart) return
+        if (!shouldUnpack) {
+            startRecognitionSafely()
+            return
+        }
 
         startupJob?.cancel()
         startupJob = managerScope.launch {
@@ -107,19 +137,25 @@ class WakeWordManager @JvmOverloads constructor(
                 modelUnpacker(
                     context,
                     { unpackedModel: Model ->
+                        var previousModel: Model? = null
+                        var shouldCloseNew = false
                         synchronized(voskLock) {
                             unpackInFlight = false
                             if (!isRunning.get()) {
-                                runCatching { unpackedModel.close() }
-                                return@modelUnpacker
+                                shouldCloseNew = true
+                            } else {
+                                if (this@WakeWordManager.model !== unpackedModel) {
+                                    previousModel = this@WakeWordManager.model
+                                }
+                                this@WakeWordManager.model = unpackedModel
                             }
-                            val previousModel = this@WakeWordManager.model
-                            if (previousModel != null && previousModel !== unpackedModel) {
-                                runCatching { previousModel.close() }
-                            }
-                            this@WakeWordManager.model = unpackedModel
-                            startRecognitionLocked()
                         }
+                        if (shouldCloseNew) {
+                            runCatching { unpackedModel.close() }
+                            return@modelUnpacker
+                        }
+                        previousModel?.let { prev -> runCatching { prev.close() } }
+                        startRecognitionSafely()
                     },
                     { exception: IOException ->
                         failStartup(exception, "Failed to unpack Vosk model")
@@ -134,56 +170,92 @@ class WakeWordManager @JvmOverloads constructor(
     }
 
     private fun failStartup(error: Throwable, logMessage: String) {
-        synchronized(voskLock) {
+        val detached = synchronized(voskLock) {
             unpackInFlight = false
-            stopRecognitionLocked()
             isRunning.set(false)
+            detachRecognitionLocked()
         }
+        closeRecognitionResources(detached)
         Timber.e(error, logMessage)
         onStartupError?.invoke(error)
     }
 
-    private fun startRecognitionLocked() {
-        val activeModel = this.model ?: return
-        stopRecognitionLocked()
+    private fun startRecognitionSafely() {
+        val previous = synchronized(voskLock) {
+            if (!isRunning.get() || this.model == null) return
+            detachRecognitionLocked()
+        }
+        closeRecognitionResources(previous)
+
+        val activeModel = synchronized(voskLock) {
+            if (!isRunning.get()) return
+            this.model ?: return
+        }
+
+        var startupError: Throwable? = null
+        var started = false
         try {
-            val nextRecognizer = Recognizer(
-                activeModel,
-                16000.0f,
-                "[\"hey max\", \"hey marks\", \"hey macs\", \"[unk]\"]"
-            )
+            val nextRecognizer = Recognizer(activeModel, 16000.0f, VOSK_GRAMMAR)
             val nextService = SpeechService(nextRecognizer, 16000.0f)
-            recognizer = nextRecognizer
-            speechService = nextService
+            var stale = false
+            synchronized(voskLock) {
+                if (!isRunning.get()) {
+                    stale = true
+                } else {
+                    recognizer = nextRecognizer
+                    speechService = nextService
+                }
+            }
+            if (stale) {
+                closeRecognitionResources(RecognitionResources(nextService, nextRecognizer))
+                return
+            }
             nextService.startListening(this)
-            Timber.i("WakeWordManager: Vosk recognition engine started with tuned grammar.")
+            started = true
+            Timber.i("WakeWordManager: Vosk recognition engine started with strict grammar.")
         } catch (e: VirtualMachineError) {
             throw e
         } catch (t: Throwable) {
             Timber.e(t, "WakeWordManager: Error starting Vosk recognition")
-            stopRecognitionLocked()
-            isRunning.set(false)
-            onStartupError?.invoke(t)
+            val detached = synchronized(voskLock) {
+                isRunning.set(false)
+                detachRecognitionLocked()
+            }
+            closeRecognitionResources(detached)
+            startupError = t
+        }
+        if (started) {
+            onStarted?.invoke()
+        } else if (startupError != null) {
+            onStartupError?.invoke(startupError)
         }
     }
 
-    private fun stopRecognitionLocked() {
-        runCatching { speechService?.stop() }
-        runCatching { speechService?.shutdown() }
+    private fun detachRecognitionLocked(): RecognitionResources {
+        val res = RecognitionResources(speechService, recognizer)
         speechService = null
-        runCatching { recognizer?.close() }
         recognizer = null
+        return res
+    }
+
+    private fun closeRecognitionResources(resources: RecognitionResources) {
+        if (resources.service == null && resources.recognizer == null) return
+        synchronized(resourceCloseLock) {
+            runCatching { resources.service?.stop() }
+            runCatching { resources.service?.shutdown() }
+            runCatching { resources.recognizer?.close() }
+        }
     }
 
     override fun onResult(hypothesis: String?) {
-        Timber.d("WakeWordManager: Result: $hypothesis")
-        if (hypothesis?.contains("hey max") == true) {
+        Timber.d("WakeWordManager: Result received")
+        if (isWakeWordHypothesis(hypothesis, isPartial = false)) {
             handleDetection()
         }
     }
 
     override fun onPartialResult(hypothesis: String?) {
-        if (hypothesis?.contains("hey max") == true) {
+        if (isWakeWordHypothesis(hypothesis, isPartial = true)) {
             Timber.i("WakeWordManager: Partial detection of 'Hey Max'.")
             handleDetection()
         }
@@ -194,7 +266,7 @@ class WakeWordManager @JvmOverloads constructor(
             Timber.d("WakeWordManager: Skipping wake-word trigger during active call/VoIP audio mode.")
             return
         }
-        val focusRequestToAcquire = synchronized(voskLock) {
+        val (detached, previousFocus, nextFocus) = synchronized(voskLock) {
             if (!isRunning.get()) return
             val currentTime = System.currentTimeMillis()
             if (currentTime - lastTriggerTime < TRIGGER_COOLDOWN_MS) {
@@ -203,12 +275,32 @@ class WakeWordManager @JvmOverloads constructor(
             }
 
             lastTriggerTime = currentTime
+            isRunning.set(false)
             Timber.i("WakeWordManager: Triggering Max AI.")
-            val nextFocus = prepareAudioFocusRequestLocked()
-            startRecognitionLocked()
-            nextFocus
+            val prevFocus = audioFocusRequest
+            val focus = buildAudioFocusRequest()
+            audioFocusRequest = focus
+            Triple(detachRecognitionLocked(), prevFocus, focus)
         }
-        audioManager.requestAudioFocus(focusRequestToAcquire)
+
+        // Dispatch teardown and audio focus off Vosk's callback thread to avoid HAL/lock deadlocks.
+        managerScope.launch {
+            previousFocus?.let { prev ->
+                runCatching { audioManager.abandonAudioFocusRequest(prev) }
+            }
+            closeRecognitionResources(detached)
+        }
+
+        val focusResult = runCatching { audioManager.requestAudioFocus(nextFocus) }
+            .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        if (!isAudioFocusAcquired(focusResult)) {
+            Timber.w("WakeWordManager: AudioFocus request returned $focusResult (not granted).")
+            synchronized(voskLock) {
+                if (audioFocusRequest === nextFocus) {
+                    audioFocusRequest = null
+                }
+            }
+        }
         onDetected()
     }
 
@@ -224,37 +316,42 @@ class WakeWordManager @JvmOverloads constructor(
         Timber.w("Vosk Recognition Timeout")
     }
 
-    private fun prepareAudioFocusRequestLocked(): AudioFocusRequest {
-        audioFocusRequest?.let { prev ->
-            runCatching { audioManager.abandonAudioFocusRequest(prev) }
-        }
+    private fun buildAudioFocusRequest(): AudioFocusRequest {
         val playbackAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
-        val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        return AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(playbackAttributes)
             .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener { }
             .build()
-        audioFocusRequest = focusReq
-        return focusReq
     }
 
     fun stop() {
         isRunning.set(false)
         startupJob?.cancel()
         startupJob = null
+        val detached: RecognitionResources
+        val modelToClose: Model?
+        val focusToAbandon: AudioFocusRequest?
         synchronized(voskLock) {
             unpackInFlight = false
-            stopRecognitionLocked()
-            runCatching { model?.close() }
+            detached = detachRecognitionLocked()
+            modelToClose = model
             model = null
-            audioFocusRequest?.let { req ->
-                runCatching { audioManager.abandonAudioFocusRequest(req) }
-            }
+            focusToAbandon = audioFocusRequest
             audioFocusRequest = null
+        }
+        synchronized(resourceCloseLock) {
+            runCatching { detached.service?.stop() }
+            runCatching { detached.service?.shutdown() }
+            runCatching { detached.recognizer?.close() }
+            runCatching { modelToClose?.close() }
+        }
+        focusToAbandon?.let { req ->
+            runCatching { audioManager.abandonAudioFocusRequest(req) }
         }
     }
 }

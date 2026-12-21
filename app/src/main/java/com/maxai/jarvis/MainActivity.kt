@@ -485,6 +485,7 @@ fun AuthNavigation(
     }
 }
 
+@android.annotation.SuppressLint("InlinedApi")
 internal fun buildRuntimePermissions(
     sdkInt: Int,
     supportsDirectTelephony: Boolean

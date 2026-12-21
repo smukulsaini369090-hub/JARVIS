@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import android.view.WindowManager
+import com.google.gson.JsonObject
 import com.maxai.jarvis.data.repository.*
 import com.maxai.jarvis.overlay.EdgeGlowOverlayManager
 import com.maxai.jarvis.overlay.MaxAiOverlayManager
@@ -73,6 +74,10 @@ class VoiceAssistantController @Inject constructor(
     @Volatile
     private var suppressAutoResumeAfterSpeech = false
     private var lastCopiedText: String? = null
+    private var lastCopiedAtMs: Long = 0L
+    private var clipboardDismissJob: Job? = null
+    @androidx.annotation.VisibleForTesting
+    internal var currentTimeMsProvider: () -> Long = System::currentTimeMillis
     private var lastMediaActionTime = 0L
     private var mediaMonitorJob: Job? = null
     private var retryListeningJob: Job? = null
@@ -93,6 +98,75 @@ class VoiceAssistantController @Inject constructor(
         private const val MAX_TRANSIENT_TIMEOUT_RETRIES = 1
         internal const val MAX_CONSECUTIVE_SPEECH_ERRORS = 5
         private const val MIC_HEARTBEAT_INTERVAL_MS = 15_000L
+        internal const val CLIPBOARD_CONTEXT_TTL_MS = 120_000L
+        internal const val CLIPBOARD_TEXT_PLACEHOLDER = "{{CLIPBOARD_TEXT}}"
+        internal const val CMD_SUMMARIZE_CLIPBOARD = "summarize copied text"
+        internal const val CMD_SAVE_MEMORY_CLIPBOARD = "save to memory: $CLIPBOARD_TEXT_PLACEHOLDER"
+        internal const val CMD_TRANSLATE_CLIPBOARD = "translate copied text"
+        internal const val CMD_ANALYZE_CLIPBOARD = "search for $CLIPBOARD_TEXT_PLACEHOLDER"
+
+        private val EMAIL_STRICT_REGEX = Regex("[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}")
+        private val ADDRESS_KEYWORD_REGEX = Regex(
+            "\\b(pincode|pin code|sector|road|street|avenue|marg|nagar)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val CLIPBOARD_REFERENCE_REGEX = Regex(
+            "\\b(copied text|clipboard|that text|this text|paste|what i copied|copy kiya)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val COPIED_TEXT_TOKEN_REGEX = Regex("\\bcopied text\\b", RegexOption.IGNORE_CASE)
+
+        internal fun shouldOfferSaveMemoryChip(text: String): Boolean {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return false
+            if (trimmed.startsWith("upi://", ignoreCase = true)) return false
+            return EMAIL_STRICT_REGEX.containsMatchIn(trimmed) ||
+                ADDRESS_KEYWORD_REGEX.containsMatchIn(trimmed)
+        }
+
+        internal fun getFreshCopiedText(text: String?, copiedAtMs: Long, nowMs: Long): String? {
+            if (text.isNullOrBlank() || copiedAtMs <= 0L) return null
+            if (nowMs < copiedAtMs) return null
+            if (nowMs - copiedAtMs > CLIPBOARD_CONTEXT_TTL_MS) return null
+            return text
+        }
+
+        internal fun promptReferencesClipboard(prompt: String): Boolean {
+            return prompt.contains(CLIPBOARD_TEXT_PLACEHOLDER) ||
+                CLIPBOARD_REFERENCE_REGEX.containsMatchIn(prompt)
+        }
+
+        internal fun expandClipboardCommand(command: String, freshClipboard: String?): Pair<String, Boolean> {
+            if (command.contains(CLIPBOARD_TEXT_PLACEHOLDER)) {
+                return if (freshClipboard != null) {
+                    command.replace(CLIPBOARD_TEXT_PLACEHOLDER, freshClipboard) to true
+                } else {
+                    "" to true
+                }
+            }
+            if (COPIED_TEXT_TOKEN_REGEX.containsMatchIn(command) && freshClipboard != null) {
+                return COPIED_TEXT_TOKEN_REGEX.replace(
+                    command,
+                    Regex.escapeReplacement(freshClipboard)
+                ) to true
+            }
+            return command to false
+        }
+
+        internal fun buildEntityContextJson(
+            accessibilityEnabled: Boolean,
+            visualContext: String,
+            prompt: String,
+            freshClipboard: String?
+        ): String {
+            return JsonObject().apply {
+                addProperty("accessibilityEnabled", accessibilityEnabled)
+                addProperty("visualContext", visualContext)
+                if (!freshClipboard.isNullOrBlank() && promptReferencesClipboard(prompt)) {
+                    addProperty("clipboard", PiiMaskingEngine.sanitize(freshClipboard).take(1000))
+                }
+            }.toString()
+        }
 
         internal fun mapSpeechErrorToUserMessage(error: Int): String = when (error) {
             android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
@@ -381,35 +455,30 @@ class VoiceAssistantController @Inject constructor(
     }
 
     fun handleClipboardChange(text: String) {
-        if (!isSessionActive) return
+        if (!isSessionActive || text.isBlank()) return
         lastCopiedText = text
-        
-        serviceScope.launch {
-            val chips = mutableListOf<com.maxai.jarvis.overlay.ClipboardChip>()
-            
-            // 1. Contextual Classification
-            val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }.size
-            if (words > 8) {
-                chips.add(com.maxai.jarvis.overlay.ClipboardChip("Summarize", "summarize copied text"))
-            }
-            
-            // Detection: Address/Name/Email/Key
-            val lower = text.lowercase()
-            if (lower.contains("@") || lower.contains("pincode") || lower.contains("sector") || lower.contains("road")) {
-                chips.add(com.maxai.jarvis.overlay.ClipboardChip("Save Memory", "save to memory: $text"))
-            }
-            
-            chips.add(com.maxai.jarvis.overlay.ClipboardChip("Translate", "translate copied text"))
-            chips.add(com.maxai.jarvis.overlay.ClipboardChip("Analyze", "search for $text"))
+        lastCopiedAtMs = currentTimeMsProvider()
+        clipboardDismissJob?.cancel()
 
-            // Never expose raw copied characters on the floating overlay pill (shoulder-surfing guard)
-            _status.value = com.maxai.jarvis.overlay.MaxAiStatus.Clipboard("Text copied", chips)
-            
-            // Auto-dismiss after 10 seconds
+        val chips = mutableListOf<com.maxai.jarvis.overlay.ClipboardChip>()
+        val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }.size
+        if (words > 8) {
+            chips.add(com.maxai.jarvis.overlay.ClipboardChip("Summarize", CMD_SUMMARIZE_CLIPBOARD))
+        }
+        if (shouldOfferSaveMemoryChip(text)) {
+            chips.add(com.maxai.jarvis.overlay.ClipboardChip("Save Memory", CMD_SAVE_MEMORY_CLIPBOARD))
+        }
+        chips.add(com.maxai.jarvis.overlay.ClipboardChip("Translate", CMD_TRANSLATE_CLIPBOARD))
+        chips.add(com.maxai.jarvis.overlay.ClipboardChip("Analyze", CMD_ANALYZE_CLIPBOARD))
+
+        // Never expose raw copied characters on the floating overlay pill (shoulder-surfing guard)
+        _status.value = com.maxai.jarvis.overlay.MaxAiStatus.Clipboard("Text copied", chips)
+
+        clipboardDismissJob = serviceScope.launch {
             delay(10.seconds)
             if (_status.value is com.maxai.jarvis.overlay.MaxAiStatus.Clipboard) {
                 _status.value = com.maxai.jarvis.overlay.MaxAiStatus.Idle
-                if (!systemRepository.isMusicActive() && !systemRepository.isMediaAppForeground()) {
+                if (isSessionActive && !systemRepository.isMusicActive() && !systemRepository.isMediaAppForeground()) {
                     startListening()
                 }
             }
@@ -417,11 +486,15 @@ class VoiceAssistantController @Inject constructor(
     }
 
     /**
-     * Side-effect-free cleanup invoked by LocalDataWiper: clears in-memory clipboard PII
+     * Side-effect-free cleanup invoked by LocalDataWiper, "clear clipboard", session stop,
+     * and service teardown: cancels pending dismiss timers, clears in-memory clipboard PII,
      * and dismisses any active Clipboard pill without starting TTS or voice sessions.
      */
     fun clearTransientClipboardState() {
+        clipboardDismissJob?.cancel()
+        clipboardDismissJob = null
         lastCopiedText = null
+        lastCopiedAtMs = 0L
         if (_status.value is com.maxai.jarvis.overlay.MaxAiStatus.Clipboard) {
             _status.value = com.maxai.jarvis.overlay.MaxAiStatus.Idle
         }
@@ -456,10 +529,13 @@ class VoiceAssistantController @Inject constructor(
         interruptActiveCommand()
         mediaMonitorJob?.cancel()
         mediaMonitorJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
         retryListeningJob?.cancel()
         retryListeningJob = null
         autoResumeJob?.cancel()
         autoResumeJob = null
+        clearTransientClipboardState()
         this.accessibilityServiceReference = null
         this.isSessionActive = false
         this.startedFromInAppUi = false
@@ -739,6 +815,7 @@ class VoiceAssistantController @Inject constructor(
         retryListeningJob = null
         autoResumeJob?.cancel()
         autoResumeJob = null
+        clearTransientClipboardState()
         interruptActiveCommand()
         isProcessingCommand = false
         speechRepository.stopSpeaking()
@@ -893,13 +970,26 @@ class VoiceAssistantController @Inject constructor(
                 .replace(Regex("^max\\s+", RegexOption.IGNORE_CASE), "")
                 .trim()
             
-            var processedCommand = accessibilityServiceReference?.preprocessSpelling(cleanCommand) ?: cleanCommand
-                
-            // Clipboard Substitution
-            val copied = lastCopiedText
-            if (processedCommand.lowercase().contains("copied text") && copied != null) {
-                processedCommand = processedCommand.lowercase().replace("copied text", copied)
+            val freshClipboard = getFreshCopiedText(lastCopiedText, lastCopiedAtMs, currentTimeMsProvider())
+            if (lastCopiedText != null && freshClipboard == null) {
+                lastCopiedText = null
+                lastCopiedAtMs = 0L
             }
+
+            if (cleanCommand.contains(CLIPBOARD_TEXT_PLACEHOLDER) && freshClipboard == null) {
+                Timber.d("VoiceAssistantController: Clipboard placeholder expired or cleared.")
+                speechRepository.speakAndWait("Clipboard text expired or was cleared.")
+                isProcessingCommand = false
+                if (activeCommandJob === coroutineContext[Job]) {
+                    activeCommandJob = null
+                }
+                return@launch
+            }
+
+            var processedCommand = accessibilityServiceReference?.preprocessSpelling(cleanCommand) ?: cleanCommand
+            val (expandedCommand, _) = expandClipboardCommand(processedCommand, freshClipboard)
+            processedCommand = expandedCommand
+            val displayCommand = PiiMaskingEngine.sanitize(cleanCommand)
 
             if (processedCommand.isEmpty()) {
                 isProcessingCommand = false
@@ -908,8 +998,8 @@ class VoiceAssistantController @Inject constructor(
             }
 
             try {
-                _status.value = MaxAiStatus.Executing("Executing $processedCommand")
-                Timber.d("VoiceAssistantController: Processing Command: '$processedCommand'")
+                _status.value = MaxAiStatus.Executing("Executing $displayCommand")
+                Timber.d("VoiceAssistantController: Processing Command: '$displayCommand'")
 
                 // 1. Try Rule-Based Fast Execution (Sync)
                 val ruleHandled = accessibilityServiceReference?.executeRuleBasedCommand(processedCommand) ?: false
@@ -934,11 +1024,12 @@ class VoiceAssistantController @Inject constructor(
                     }
                 } else "Accessibility Disabled"
 
-                val safeClipboard = PiiMaskingEngine.sanitize(lastCopiedText)
-                    .take(1000)
-                    .replace("\n", " ")
-                    .replace("\"", "'")
-                val entityCtx = """{"accessibilityEnabled": ${accessibilityServiceReference != null}, "visualContext": "${visualContext.replace("\n", " ").replace("\"", "'")}", "clipboard": "$safeClipboard"}"""
+                val entityCtx = buildEntityContextJson(
+                    accessibilityEnabled = accessibilityServiceReference != null,
+                    visualContext = visualContext,
+                    prompt = cleanCommand,
+                    freshClipboard = freshClipboard
+                )
                 
                 val aiAction = aiRepository.parseCommand(cleanCommand, history, entityCtx)
                 
@@ -952,14 +1043,14 @@ class VoiceAssistantController @Inject constructor(
                         com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.CANCELLED_BY_USER -> Unit
                         com.maxai.jarvis.MaxAiAccessibilityService.ActionExecutionOutcome.FAILED -> {
                             if (aiAction.type != "CHAT") {
-                                accessibilityServiceReference?.handleTeachingFailure(processedCommand)
+                                accessibilityServiceReference?.handleTeachingFailure(displayCommand)
                             }
                         }
                     }
                     ConversationManager.record(cleanCommand, aiAction, context)
                 } else {
                     speechRepository.speakAndWait("Sir, I didn't quite get that.")
-                    accessibilityServiceReference?.handleTeachingFailure(processedCommand)
+                    accessibilityServiceReference?.handleTeachingFailure(displayCommand)
                 }
             } catch (e: CancellationException) {
                 Timber.d("VoiceAssistantController: Command interrupted/cancelled cleanly.")
@@ -967,7 +1058,7 @@ class VoiceAssistantController @Inject constructor(
             } catch (e: Exception) {
                 Timber.e(e, "Error processing command in Controller")
                 speechRepository.speakAndWait("Sir, I encountered an error processing that.")
-                accessibilityServiceReference?.handleTeachingFailure(processedCommand)
+                accessibilityServiceReference?.handleTeachingFailure(displayCommand)
             } finally {
                 Timber.d("VoiceAssistantController: Command processing finished.")
                 if (activeCommandJob === coroutineContext[Job]) {

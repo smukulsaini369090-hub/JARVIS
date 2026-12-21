@@ -23,4 +23,11 @@
         android:name="android.permission.READ_PHONE_STATE"
         tools:node="remove" />
 
+    <!-- Play flavor omits direct phone-state access, so remove the telephony broadcast receiver (API 31+ uses audio mode callbacks). -->
+    <application>
+        <receiver
+            android:name=".util.CallReceiver"
+            tools:node="remove" />
+    </application>
+
 </manifest>

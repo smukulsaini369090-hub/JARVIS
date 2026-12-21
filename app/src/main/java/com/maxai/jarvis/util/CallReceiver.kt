@@ -29,6 +29,37 @@ class CallReceiver : BroadcastReceiver() {
             return if (candidate.any { it.isDigit() }) candidate else "Incoming caller"
         }
 
+        internal fun resolveVerifiedWakeWordCallAction(
+            action: String?,
+            extraState: String?,
+            hasReadPhoneState: Boolean,
+            systemCallState: Int?
+        ): String? {
+            if (action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return null
+            if (!hasReadPhoneState || systemCallState == null) return null
+            return when (extraState) {
+                TelephonyManager.EXTRA_STATE_RINGING ->
+                    if (systemCallState == TelephonyManager.CALL_STATE_RINGING) {
+                        "com.maxai.jarvis.CALL_STATE_ACTIVE"
+                    } else {
+                        null
+                    }
+                TelephonyManager.EXTRA_STATE_OFFHOOK ->
+                    if (systemCallState == TelephonyManager.CALL_STATE_OFFHOOK) {
+                        "com.maxai.jarvis.CALL_STATE_ACTIVE"
+                    } else {
+                        null
+                    }
+                TelephonyManager.EXTRA_STATE_IDLE ->
+                    if (systemCallState == TelephonyManager.CALL_STATE_IDLE) {
+                        "com.maxai.jarvis.CALL_STATE_IDLE"
+                    } else {
+                        null
+                    }
+                else -> null
+            }
+        }
+
         internal fun shouldDispatchIncomingCall(
             action: String?,
             extraState: String?,
@@ -58,24 +89,19 @@ class CallReceiver : BroadcastReceiver() {
 
         Timber.d("Phone State: $state (verified=$hasReadPhoneState)")
 
-        // Notify MaxWakeWordService on call start/end so wake-word suspends cleanly
-        // (and works even when EXTRA_INCOMING_NUMBER is null on Play builds).
-        if (intent.action == TelephonyManager.ACTION_PHONE_STATE_CHANGED) {
-            when (state) {
-                TelephonyManager.EXTRA_STATE_RINGING,
-                TelephonyManager.EXTRA_STATE_OFFHOOK -> {
-                    val callActiveIntent = Intent("com.maxai.jarvis.CALL_STATE_ACTIVE").apply {
-                        setPackage(context.packageName)
-                    }
-                    context.sendBroadcast(callActiveIntent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
-                }
-                TelephonyManager.EXTRA_STATE_IDLE -> {
-                    val callIdleIntent = Intent("com.maxai.jarvis.CALL_STATE_IDLE").apply {
-                        setPackage(context.packageName)
-                    }
-                    context.sendBroadcast(callIdleIntent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
-                }
+        // Gate both CALL_STATE_ACTIVE and CALL_STATE_IDLE behind READ_PHONE_STATE and live callState
+        // so untrusted apps cannot spoof PHONE_STATE broadcasts to DoS wake-word listening.
+        val verifiedWakeAction = resolveVerifiedWakeWordCallAction(
+            action = intent.action,
+            extraState = state,
+            hasReadPhoneState = hasReadPhoneState,
+            systemCallState = systemCallState
+        )
+        if (verifiedWakeAction != null) {
+            val callStateIntent = Intent(verifiedWakeAction).apply {
+                setPackage(context.packageName)
             }
+            context.sendBroadcast(callStateIntent, ServiceUtils.INTERNAL_COMMAND_PERMISSION)
         }
 
         if (!shouldDispatchIncomingCall(intent.action, state, hasReadPhoneState, systemCallState)) {

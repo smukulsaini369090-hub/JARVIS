@@ -221,7 +221,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
             
             Timber.d("MaxAI: Accessibility Service connected and Receiver registered")
             
-            // Clipboard Monitoring Setup (API 33+ EXTRA_IS_SENSITIVE skipped before ingestion)
+            // Clipboard Monitoring Setup (API 33+ EXTRA_IS_SENSITIVE and foreground financial apps skipped before cm.primaryClip)
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             clipboardListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
                 val clipDesc = cm.primaryClipDescription
@@ -230,8 +230,9 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                         android.content.ClipDescription.EXTRA_IS_SENSITIVE,
                         false
                     ) == true
-                if (isSensitiveClip) {
-                    Timber.d("MaxAI: Skipping sensitive clipboard entry (EXTRA_IS_SENSITIVE)")
+                val foregroundPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+                if (shouldSkipClipboardRead(foregroundPkg, isSensitiveClip)) {
+                    Timber.d("MaxAI: Skipping clipboard read (sensitive clip or foreground package)")
                     return@OnPrimaryClipChangedListener
                 }
                 val clip = cm.primaryClip
@@ -754,6 +755,7 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
             lower.contains("clear clipboard") || lower.contains("wipe clipboard") -> {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.clearPrimaryClip()
+                voiceAssistantController.clearTransientClipboardState()
                 speak("Sir, clipboard has been cleared for your security.")
                 return true
             }
@@ -840,9 +842,10 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
                 return true
             }
             lower.contains("save to memory") -> {
-                val content = extractTarget(command, "save to memory")
-                if (content.isNotEmpty()) {
-                    aiRepository.saveKnowledge("CLIPBOARD", content)
+                val content = extractTarget(command, "save to memory").removePrefix(":").trim()
+                val sanitized = PiiMaskingEngine.sanitize(content)
+                if (sanitized.isNotBlank()) {
+                    aiRepository.saveKnowledge("CLIPBOARD", sanitized)
                     speak("Sir, I have saved that to your knowledge base.")
                     return true
                 }
@@ -1953,4 +1956,11 @@ class MaxAiAccessibilityService : AccessibilityService(), LifecycleOwner {
         proactiveClearJob = null
         runCatching { serviceScope.cancel() }
     }
+}
+
+internal fun shouldSkipClipboardRead(
+    foregroundPackage: String?,
+    isSensitiveClipFlag: Boolean
+): Boolean {
+    return isSensitiveClipFlag || PiiMaskingEngine.isSensitivePackage(foregroundPackage)
 }

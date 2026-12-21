@@ -144,8 +144,8 @@ fun HelpScreen(
                     SetupInstructionStep(
                         stepNumber = "1",
                         icon = Icons.Rounded.AccessibilityNew,
-                        title = "Enable MAX AI Accessibility Service",
-                        description = "Allows MAX AI to inspect active screens, tap buttons, send messages, and automate workflows.",
+                        title = "Enable Accessibility Service (Optional)",
+                        description = "Only needed for hands-free screen control, tapping buttons, and automating actions inside other apps. On Android 13+, if greyed out after a direct APK install: App Info -> 3-dot menu -> Allow restricted settings.",
                         actionLabel = "Open Accessibility Settings",
                         onAction = {
                             openSystemSettings(
@@ -158,8 +158,8 @@ fun HelpScreen(
                     SetupInstructionStep(
                         stepNumber = "2",
                         icon = Icons.Rounded.Layers,
-                        title = "Allow Display Over Other Apps",
-                        description = "Enables the edge glow aura, floating quick trigger pill, and confirmation overlays above any app.",
+                        title = "Allow Display Over Other Apps (Optional)",
+                        description = "Enables the edge glow aura, floating quick trigger pill, and confirmation overlays above other apps.",
                         actionLabel = "Open Overlay Settings",
                         onAction = {
                             openSystemSettings(

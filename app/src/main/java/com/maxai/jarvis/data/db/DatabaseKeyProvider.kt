@@ -1,23 +1,69 @@
 package com.maxai.jarvis.data.db
 
 import android.content.Context
+import com.maxai.jarvis.di.StorageResetNoticeStore
 import com.maxai.jarvis.di.createResilientEncryptedPrefs
+import com.maxai.jarvis.di.isPermanentKeystoreInvalidation
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import timber.log.Timber
 import java.io.File
+import java.io.IOException
 import java.security.SecureRandom
 import java.util.Base64
 
 /**
  * Generates and stores a per-install 256-bit SQLCipher key wrapped by Android Keystore
  * ([createResilientEncryptedPrefs]), transparently upgrading legacy pre-keyed databases
- * without data loss and recovering cleanly if Keystore keys were permanently invalidated.
+ * without data loss and recovering cleanly ONLY if Keystore keys were permanently invalidated
+ * or the database header is permanently unreadable.
  */
 object DatabaseKeyProvider {
     internal const val DB_KEY_PREFS_NAME = "maxai_db_key_prefs"
     private const val KEY_DB_PASSPHRASE = "room_db_key_v2"
-    private const val DB_NAME = "maxai_secure_db"
+    internal const val DB_NAME = "maxai_secure_db"
     private const val LEGACY_PASSPHRASE = "maxai_secure_passphrase_2026"
+
+    internal enum class RekeyFailureKind {
+        PERMANENT_UNREADABLE,
+        TRANSIENT
+    }
+
+    internal sealed interface RekeyResult {
+        data object Rekeyed : RekeyResult
+        data class Failed(val kind: RekeyFailureKind, val error: Throwable) : RekeyResult
+    }
+
+    internal fun classifyRekeyFailure(error: Throwable): RekeyFailureKind {
+        if (isPermanentKeystoreInvalidation(error)) return RekeyFailureKind.PERMANENT_UNREADABLE
+        if (error is IOException) return RekeyFailureKind.TRANSIENT
+        val className = error::class.java.simpleName.lowercase()
+        if (className.contains("locked") ||
+            className.contains("busy") ||
+            className.contains("full") ||
+            className.contains("diskio") ||
+            className.contains("readonly") ||
+            className.contains("cantopen")
+        ) {
+            return RekeyFailureKind.TRANSIENT
+        }
+        val msg = error.message?.lowercase().orEmpty()
+        if (msg.contains("locked") ||
+            msg.contains("busy") ||
+            msg.contains("disk full") ||
+            msg.contains("no space") ||
+            msg.contains("read-only") ||
+            msg.contains("readonly")
+        ) {
+            return RekeyFailureKind.TRANSIENT
+        }
+        if (msg.contains("file is not a database") ||
+            msg.contains("hmac check failed") ||
+            msg.contains("database disk image is malformed")
+        ) {
+            return RekeyFailureKind.PERMANENT_UNREADABLE
+        }
+        return RekeyFailureKind.TRANSIENT
+    }
 
     internal fun generateRandomPassphrase(random: SecureRandom = SecureRandom()): String {
         val raw = ByteArray(32)
@@ -34,8 +80,8 @@ object DatabaseKeyProvider {
             context = context,
             prefsName = DB_KEY_PREFS_NAME,
             onCorrupted = {
-                // Keystore invalidation renders the old encrypted DB permanently unreadable; clean reset prevents crash loops.
-                Timber.w("Database key store invalidated; resetting orphaned database container")
+                // Verified permanent Keystore invalidation renders the old encrypted DB unreadable.
+                Timber.w("Database key store permanently invalidated; resetting orphaned database container")
                 deleteDatabaseContainer(context)
             }
         )
@@ -48,17 +94,28 @@ object DatabaseKeyProvider {
         val freshPassphrase = generateRandomPassphrase()
         val freshBytes = freshPassphrase.toByteArray(Charsets.UTF_8)
         val dbFile = context.getDatabasePath(DB_NAME)
+        var resetLegacyDb = false
 
         if (dbFile.exists()) {
-            val rekeyed = rekeyLegacyDatabase(dbFile, freshBytes)
-            if (!rekeyed) {
-                Timber.w("Legacy DB rekey failed for ${dbFile.name}; resetting container before key persist")
-                deleteDatabaseContainer(context)
+            when (val result = rekeyLegacyDatabase(dbFile, freshBytes)) {
+                RekeyResult.Rekeyed -> Unit
+                is RekeyResult.Failed -> {
+                    if (result.kind == RekeyFailureKind.TRANSIENT) {
+                        Timber.w(result.error, "Transient failure during legacy DB rekey for ${dbFile.name}; preserving database")
+                        throw result.error
+                    }
+                    Timber.w(result.error, "Legacy DB permanently unreadable for ${dbFile.name}; resetting container before key persist")
+                    deleteDatabaseContainer(context)
+                    resetLegacyDb = true
+                }
             }
         }
 
         val persisted = prefs.edit().putString(KEY_DB_PASSPHRASE, freshPassphrase).commit()
         check(persisted) { "Failed to persist database encryption key" }
+        if (resetLegacyDb) {
+            StorageResetNoticeStore.recordReset(context, DB_NAME)
+        }
         return freshBytes
     }
 
@@ -77,7 +134,7 @@ object DatabaseKeyProvider {
         }
     }
 
-    private fun rekeyLegacyDatabase(dbFile: File, freshBytes: ByteArray): Boolean {
+    private fun rekeyLegacyDatabase(dbFile: File, freshBytes: ByteArray): RekeyResult {
         val legacyBytes = LEGACY_PASSPHRASE.toByteArray(Charsets.UTF_8)
         var legacyDb: SQLiteDatabase? = null
         return try {
@@ -90,10 +147,9 @@ object DatabaseKeyProvider {
             )
             legacyDb.changePassword(freshBytes)
             Timber.i("Migrated existing Room SQLCipher DB (${freshBytes.size}B key) to Keystore-backed key")
-            true
+            RekeyResult.Rekeyed
         } catch (e: Exception) {
-            Timber.w(e, "Unable to open legacy DB for rekey: ${dbFile.name}")
-            false
+            RekeyResult.Failed(classifyRekeyFailure(e), e)
         } finally {
             legacyBytes.fill(0)
             runCatching { legacyDb?.close() }

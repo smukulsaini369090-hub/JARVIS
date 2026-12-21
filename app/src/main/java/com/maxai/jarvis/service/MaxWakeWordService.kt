@@ -1,8 +1,10 @@
 package com.maxai.jarvis.service
 
+import android.Manifest
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -53,10 +55,17 @@ class MaxWakeWordService : Service() {
         const val ACTION_CALL_STATE_ACTIVE = "com.maxai.jarvis.CALL_STATE_ACTIVE"
         const val ACTION_CALL_STATE_IDLE = "com.maxai.jarvis.CALL_STATE_IDLE"
         private const val MIC_LEASE_HARD_CAP_MS = 90_000L
+        private const val MIC_OCCUPIED_RECOVERY_TIMEOUT_MS = 2_500L
         private const val DESTROY_TEARDOWN_TIMEOUT_MS = 1_500L
         private const val CALL_MODE_RECHECK_INTERVAL_MS = 3_000L
-        private const val ACTIVE_NOTIFICATION_TEXT = "Say 'Hey Max' to activate assistant"
-        private const val PAUSED_CALL_NOTIFICATION_TEXT = "Paused during call"
+        internal const val FOREGROUND_NOTIFICATION_ID = 1001
+        internal const val FAILURE_NOTIFICATION_ID = 1002
+        internal const val ACTIVE_NOTIFICATION_TEXT = "Say 'Hey Max' to activate assistant"
+        internal const val PAUSED_CALL_NOTIFICATION_TEXT = "Paused during call"
+        internal const val PAUSED_USER_NOTIFICATION_TEXT = "Mic paused — tap Resume to listen"
+        internal const val FAILURE_NOTIFICATION_TITLE = "MAX AI Wake Word Stopped"
+        internal const val FAILURE_NOTIFICATION_TEXT =
+            "Could not start 'Hey Max' listening. Re-enable in Settings to try again."
 
         internal fun shouldIgnoreStaleRelease(incomingGen: Long, latestOccupiedGen: Long): Boolean {
             return incomingGen >= 0L && latestOccupiedGen >= 0L && incomingGen < latestOccupiedGen
@@ -66,12 +75,41 @@ class MaxWakeWordService : Service() {
             newAudioMode: Int,
             isPausedByCall: Boolean,
             isPausedByAssistant: Boolean,
-            startupFailed: Boolean
+            startupFailed: Boolean,
+            isPausedByUser: Boolean = false
         ): Boolean {
             return isPausedByCall &&
                 !startupFailed &&
                 !isPausedByAssistant &&
+                !isPausedByUser &&
                 !WakeWordManager.isCallAudioActive(newAudioMode)
+        }
+
+        internal fun shouldAutoRecoverFromMissingMicOccupied(
+            isPausedByAssistant: Boolean,
+            isPausedByCall: Boolean,
+            isPausedByUser: Boolean,
+            startupFailed: Boolean
+        ): Boolean {
+            return !isPausedByAssistant && !isPausedByCall && !isPausedByUser && !startupFailed
+        }
+
+        internal fun resolveNotificationState(
+            isPausedByCall: Boolean,
+            isPausedByUser: Boolean
+        ): Pair<String, Boolean> {
+            return when {
+                isPausedByUser -> PAUSED_USER_NOTIFICATION_TEXT to true
+                isPausedByCall -> PAUSED_CALL_NOTIFICATION_TEXT to false
+                else -> ACTIVE_NOTIFICATION_TEXT to false
+            }
+        }
+
+        internal fun canPostFailureNotification(
+            sdkInt: Int,
+            hasPostNotificationsPermission: Boolean
+        ): Boolean {
+            return sdkInt < Build.VERSION_CODES.TIRAMISU || hasPostNotificationsPermission
         }
     }
 
@@ -81,14 +119,17 @@ class MaxWakeWordService : Service() {
     }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val channelId = "wake_word_service_channel"
-    private val notificationId = 1001
+    private val notificationId = FOREGROUND_NOTIFICATION_ID
     @Volatile
     private var isPausedByAssistant = false
     @Volatile
     private var isPausedByCall = false
     @Volatile
+    private var isPausedByUser = false
+    @Volatile
     private var latestOccupiedGeneration = -1L
     private var leaseWatchdogJob: Job? = null
+    private var micOccupiedRecoveryJob: Job? = null
     private var callModeRecheckJob: Job? = null
     @Volatile
     private var startupFailed = false
@@ -111,7 +152,8 @@ class MaxWakeWordService : Service() {
             if (!isPausedByCall) {
                 Timber.d("MaxWakeWordService: Call/VoIP audio mode ($mode) active; suspending wake-word.")
                 isPausedByCall = true
-                updateNotificationText(PAUSED_CALL_NOTIFICATION_TEXT)
+                cancelMicOccupiedRecovery()
+                updateNotificationState()
                 scheduleWakeStop()
             }
             startCallModeRecheckIfNeeded()
@@ -120,7 +162,8 @@ class MaxWakeWordService : Service() {
                 newAudioMode = mode,
                 isPausedByCall = isPausedByCall,
                 isPausedByAssistant = isPausedByAssistant,
-                startupFailed = startupFailed
+                startupFailed = startupFailed,
+                isPausedByUser = isPausedByUser
             )
             isPausedByCall = false
             callModeRecheckJob?.cancel()
@@ -128,6 +171,8 @@ class MaxWakeWordService : Service() {
             if (shouldResume) {
                 Timber.d("MaxWakeWordService: Call/VoIP audio mode ended ($mode); resuming wake-word.")
                 scheduleWakeStartIfAllowed()
+            } else {
+                updateNotificationState()
             }
         }
     }
@@ -152,19 +197,45 @@ class MaxWakeWordService : Service() {
         }
     }
 
+    private fun scheduleMicOccupiedRecovery() {
+        micOccupiedRecoveryJob?.cancel()
+        micOccupiedRecoveryJob = serviceScope.launch {
+            delay(MIC_OCCUPIED_RECOVERY_TIMEOUT_MS)
+            if (shouldAutoRecoverFromMissingMicOccupied(
+                    isPausedByAssistant = isPausedByAssistant,
+                    isPausedByCall = isPausedByCall,
+                    isPausedByUser = isPausedByUser,
+                    startupFailed = startupFailed
+                )
+            ) {
+                Timber.w("MaxWakeWordService: MIC_OCCUPIED did not arrive within ${MIC_OCCUPIED_RECOVERY_TIMEOUT_MS}ms; recovering Vosk.")
+                scheduleWakeStartIfAllowed()
+            }
+        }
+    }
+
+    private fun cancelMicOccupiedRecovery() {
+        micOccupiedRecoveryJob?.cancel()
+        micOccupiedRecoveryJob = null
+    }
+
     private fun scheduleWakeStop() {
         runCatching { wakeExecutor.execute { runCatching { wakeWordManager?.stop() } } }
     }
 
     private fun scheduleWakeStartIfAllowed() {
-        if (startupFailed || isPausedByAssistant) return
+        if (startupFailed || isPausedByAssistant || isPausedByUser) {
+            updateNotificationState()
+            return
+        }
         if (isPausedByCall || WakeWordManager.isCallAudioActive(audioManager)) {
             isPausedByCall = true
-            updateNotificationText(PAUSED_CALL_NOTIFICATION_TEXT)
+            cancelMicOccupiedRecovery()
+            updateNotificationState()
             startCallModeRecheckIfNeeded()
             return
         }
-        updateNotificationText(ACTIVE_NOTIFICATION_TEXT)
+        updateNotificationState()
         runCatching { wakeExecutor.execute { runCatching { wakeWordManager?.start() } } }
     }
 
@@ -180,10 +251,17 @@ class MaxWakeWordService : Service() {
         }
     }
 
-    private fun buildNotification(contentText: String): Notification {
+    private fun buildNotification(contentText: String, showResumeAction: Boolean): Notification {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val wakeIntent = PendingIntent.getService(this, 1, Intent(this, MaxWakeWordService::class.java).apply { action = "ACTION_WAKE_MAX" }, flags)
-        val pauseIntent = PendingIntent.getService(this, 2, Intent(this, MaxWakeWordService::class.java).apply { action = "ACTION_PAUSE_MIC" }, flags)
+        val toggleIntent = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, MaxWakeWordService::class.java).apply {
+                action = if (showResumeAction) "ACTION_RESUME_MIC" else "ACTION_PAUSE_MIC"
+            },
+            flags
+        )
         val stopIntent = PendingIntent.getService(this, 3, Intent(this, MaxWakeWordService::class.java).apply { action = "ACTION_STOP_SERVICE" }, flags)
         return NotificationCompat.Builder(this, channelId)
             .setContentTitle("MAX AI Active")
@@ -192,15 +270,23 @@ class MaxWakeWordService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(android.R.drawable.ic_media_play, "Wake Max", wakeIntent)
-            .addAction(android.R.drawable.ic_media_pause, "Pause Mic", pauseIntent)
+            .addAction(
+                if (showResumeAction) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
+                if (showResumeAction) "Resume Mic" else "Pause Mic",
+                toggleIntent
+            )
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
             .build()
     }
 
-    private fun updateNotificationText(contentText: String) {
+    private fun updateNotificationState() {
+        val (text, showResume) = resolveNotificationState(
+            isPausedByCall = isPausedByCall,
+            isPausedByUser = isPausedByUser
+        )
         runCatching {
             getSystemService(NotificationManager::class.java)
-                ?.notify(notificationId, buildNotification(contentText))
+                ?.notify(notificationId, buildNotification(text, showResume))
         }
     }
 
@@ -212,6 +298,7 @@ class MaxWakeWordService : Service() {
                     if (gen >= 0L) latestOccupiedGeneration = maxOf(latestOccupiedGeneration, gen)
                     Timber.d("MaxWakeWordService: Mic occupied (gen=$gen). Pausing wake word detection.")
                     isPausedByAssistant = true
+                    cancelMicOccupiedRecovery()
                     refreshLeaseWatchdog()
                     scheduleWakeStop()
                 }
@@ -234,7 +321,8 @@ class MaxWakeWordService : Service() {
                 ACTION_CALL_STATE_ACTIVE -> {
                     Timber.d("MaxWakeWordService: Call active; suspending wake-word.")
                     isPausedByCall = true
-                    updateNotificationText(PAUSED_CALL_NOTIFICATION_TEXT)
+                    cancelMicOccupiedRecovery()
+                    updateNotificationState()
                     startCallModeRecheckIfNeeded()
                     scheduleWakeStop()
                 }
@@ -282,10 +370,16 @@ class MaxWakeWordService : Service() {
             context = this,
             onDetected = {
                 Timber.d("Wake word detected! Triggering Max AI.")
+                scheduleMicOccupiedRecovery()
                 broadcastDetection()
             },
             onStartupError = { error ->
                 handleWakeWordStartupFailure(error)
+            },
+            onStarted = {
+                runCatching {
+                    getSystemService(NotificationManager::class.java)?.cancel(FAILURE_NOTIFICATION_ID)
+                }
             }
         )
     }
@@ -298,19 +392,26 @@ class MaxWakeWordService : Service() {
         when (intent?.action) {
             "ACTION_STOP_SERVICE" -> {
                 Timber.d("MaxWakeWordService: Stop action requested.")
+                cancelMicOccupiedRecovery()
                 stopSelf()
                 return START_NOT_STICKY
             }
             "ACTION_PAUSE_MIC" -> {
                 Timber.d("MaxWakeWordService: Pause Mic requested.")
+                isPausedByUser = true
+                cancelMicOccupiedRecovery()
+                updateNotificationState()
                 scheduleWakeStop()
             }
             "ACTION_RESUME_MIC" -> {
                 Timber.d("MaxWakeWordService: Resume Mic requested.")
+                isPausedByUser = false
+                updateNotificationState()
                 scheduleWakeStartIfAllowed()
             }
             "ACTION_WAKE_MAX" -> {
                 Timber.d("MaxWakeWordService: Wake Max requested via notification.")
+                scheduleMicOccupiedRecovery()
                 broadcastDetection()
             }
             else -> {
@@ -323,10 +424,27 @@ class MaxWakeWordService : Service() {
     private fun handleWakeWordStartupFailure(error: Throwable) {
         startupFailed = true
         _isRunning.value = false
+        cancelMicOccupiedRecovery()
         Timber.e(error, "MaxWakeWordService: Wake-word initialization failed; disabling auto-start cleanly.")
         serviceScope.launch {
             withContext(NonCancellable) {
                 runCatching { preferenceManager.setWakeWordEnabled(false) }
+            }
+        }
+        val hasPostNotif = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        if (canPostFailureNotification(Build.VERSION.SDK_INT, hasPostNotif)) {
+            runCatching {
+                val failureNotification = NotificationCompat.Builder(this, channelId)
+                    .setContentTitle(FAILURE_NOTIFICATION_TITLE)
+                    .setContentText(FAILURE_NOTIFICATION_TEXT)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setAutoCancel(true)
+                    .build()
+                getSystemService(NotificationManager::class.java)
+                    ?.notify(FAILURE_NOTIFICATION_ID, failureNotification)
             }
         }
         Handler(Looper.getMainLooper()).post {
@@ -336,9 +454,11 @@ class MaxWakeWordService : Service() {
     }
 
     private fun startServiceForeground() {
-        val notification = buildNotification(
-            if (isPausedByCall) PAUSED_CALL_NOTIFICATION_TEXT else ACTIVE_NOTIFICATION_TEXT
+        val (text, showResume) = resolveNotificationState(
+            isPausedByCall = isPausedByCall,
+            isPausedByUser = isPausedByUser
         )
+        val notification = buildNotification(text, showResume)
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -396,6 +516,7 @@ class MaxWakeWordService : Service() {
     override fun onDestroy() {
         Timber.d("MaxWakeWordService being destroyed. Cleaning up...")
         leaseWatchdogJob?.cancel()
+        cancelMicOccupiedRecovery()
         callModeRecheckJob?.cancel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val listener = audioModeChangedListener as? AudioManager.OnModeChangedListener

@@ -356,6 +356,9 @@ fun SettingsListPane(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var isWiping by remember { mutableStateOf(false) }
     var exitNotice by remember { mutableStateOf<com.maxai.jarvis.util.ProcessExitNotice?>(null) }
+    var storageResetNotice by remember {
+        mutableStateOf(com.maxai.jarvis.di.StorageResetNoticeStore.readNotice(context))
+    }
     val lastSeenExitTs by preferenceManager.lastSeenExitTimestampMs.collectAsStateWithLifecycle(initialValue = 0L)
 
     androidx.compose.runtime.LaunchedEffect(lastSeenExitTs, status.isWakeWordEnabled) {
@@ -589,6 +592,34 @@ fun SettingsListPane(
 
                 item(key = "optimization_card", contentType = "status") {
                     Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                        val activeResetNotice = storageResetNotice
+                        if (activeResetNotice != null) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(MaxRadii.card),
+                                color = colors.warningContainer.copy(alpha = 0.7f),
+                                border = BorderStroke(1.dp, colors.warningText.copy(alpha = 0.35f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(MaxSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                                ) {
+                                    Text(
+                                        text = activeResetNotice,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onWarningContainer
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            storageResetNotice = null
+                                            com.maxai.jarvis.di.StorageResetNoticeStore.clear(context)
+                                        }
+                                    ) {
+                                        Text("Dismiss", color = colors.onWarningContainer)
+                                    }
+                                }
+                            }
+                        }
                         val activeExit = exitNotice
                         if (activeExit != null) {
                             Surface(
@@ -776,7 +807,7 @@ fun SettingsListPane(
                 item(key = "default_assistant", contentType = "feature") {
                     CommandLibraryCard(
                         title = "Set as default assistant",
-                        subtitle = "Enable system-level Hey Max trigger",
+                        subtitle = "Open MAX AI with your phone's assistant button or gesture",
                         icon = Icons.Rounded.ManageAccounts,
                         isExternal = true,
                         onClick = {
