@@ -1,10 +1,13 @@
 package com.maxai.jarvis.data.repository
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.maxai.jarvis.data.model.NotificationCategory
 import com.maxai.jarvis.data.remote.FallbackProviderException
 import com.maxai.jarvis.data.remote.GeminiContentTurn
+import com.maxai.jarvis.data.remote.GeminiGenerationResult
 import com.maxai.jarvis.data.remote.GeminiInvalidApiKeyException
 import com.maxai.jarvis.data.remote.GeminiModelUnavailableException
 import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
@@ -17,6 +20,7 @@ import com.maxai.jarvis.util.ContextManager
 import com.maxai.jarvis.util.ConversationBudgeter
 import com.maxai.jarvis.util.MemoryManager
 import com.maxai.jarvis.util.MessageParser
+import com.maxai.jarvis.util.PiiMaskingEngine
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.PromptVersion
 import com.maxai.jarvis.util.SystemPromptRegistry
@@ -52,7 +56,8 @@ class AiRepository private constructor(
     private val promptRegistry: SystemPromptRegistry,
     private val geminiClient: GeminiRestClient,
     private val openAiClient: OpenAiCompatibleClient,
-    private val clockMs: () -> Long
+    private val clockMs: () -> Long,
+    private val isNetworkAvailable: () -> Boolean
 ) {
     @Inject
     constructor(
@@ -73,7 +78,8 @@ class AiRepository private constructor(
         promptRegistry = promptRegistry,
         geminiClient = geminiClient,
         openAiClient = openAiClient,
-        clockMs = System::currentTimeMillis
+        clockMs = System::currentTimeMillis,
+        isNetworkAvailable = { checkDeviceNetworkAvailable(context) }
     )
 
     constructor(
@@ -92,7 +98,8 @@ class AiRepository private constructor(
         promptRegistry = promptRegistry,
         geminiClient = GeminiRestClient.shared,
         openAiClient = OpenAiCompatibleClient.shared,
-        clockMs = System::currentTimeMillis
+        clockMs = System::currentTimeMillis,
+        isNetworkAvailable = { checkDeviceNetworkAvailable(context) }
     )
 
     internal constructor(
@@ -105,7 +112,8 @@ class AiRepository private constructor(
         geminiClient: GeminiRestClient,
         openAiClient: OpenAiCompatibleClient,
         clockMs: () -> Long,
-        @Suppress("UNUSED_PARAMETER") testMarker: Boolean
+        @Suppress("UNUSED_PARAMETER") testMarker: Boolean,
+        isNetworkAvailable: () -> Boolean = { true }
     ) : this(
         context = context,
         keyManager = keyManager,
@@ -115,7 +123,8 @@ class AiRepository private constructor(
         promptRegistry = promptRegistry,
         geminiClient = geminiClient,
         openAiClient = openAiClient,
-        clockMs = clockMs
+        clockMs = clockMs,
+        isNetworkAvailable = isNetworkAvailable
     )
 
     suspend fun saveKnowledge(category: String, content: String) {
@@ -124,16 +133,21 @@ class AiRepository private constructor(
 
     suspend fun parseCommand(command: String, history: String, entityContext: String): AiAction? {
         val cloudKeys = resolveGeminiKeys()
-        val action = if (cloudKeys.isNotEmpty()) {
+        val fallbackProvider = runCatching { keyManager.getFallbackProviderConfig() }.getOrNull()
+        val hasAnyCloud = cloudKeys.isNotEmpty() || fallbackProvider != null
+        val action = if (hasAnyCloud && isNetworkAvailable()) {
             MessageParser.parseWithCloud(
                 context = context,
                 command = command,
-                apiKey = cloudKeys.first(),
+                apiKey = cloudKeys.firstOrNull().orEmpty(),
                 preferenceManager = preferenceManager,
                 history = history,
                 entityContext = entityContext,
                 keyManager = keyManager,
-                promptRegistry = promptRegistry
+                promptRegistry = promptRegistry,
+                geminiClient = geminiClient,
+                openAiClient = openAiClient,
+                isNetworkAvailable = isNetworkAvailable
             )
         } else {
             MessageParser.parseAsync(context, command, history, entityContext)
@@ -145,21 +159,79 @@ class AiRepository private constructor(
     }
 
     suspend fun streamChat(command: String, onChunkReceived: (String) -> Unit) {
-        val cloudKey = resolveGeminiKeys().firstOrNull()
-        if (!cloudKey.isNullOrBlank()) {
-            MessageParser.generateStreamWithGemini(
-                apiKey = cloudKey,
-                prompt = "You are MAX AI / JARVIS, an advanced AI Assistant. Answer concisely and conversationally for voice output: $command",
-                keyManager = keyManager,
-                onChunkReceived = onChunkReceived
-            )
+        streamChatFlow(
+            prompt = command,
+            conversationHistory = emptyList()
+        ).collect { event ->
+            if (event is ChatStreamEvent.Chunk && event.text.isNotBlank()) {
+                onChunkReceived(event.text)
+            }
         }
     }
 
     /**
-     * Streams conversational Markdown responses with token budgeting (`<= 400` memory tokens,
-     * `<= 350` turn tokens), multi-key 429 rotation, `MAX_TOKENS` auto-continue, secondary
-     * free-tier OpenAI-compatible fallback (`PiiMaskingEngine` sanitized), and offline fallback.
+     * Non-streaming resilient text completion across Tier 1/2 Gemini keys and Tier 3 PII-masked
+     * OpenAI-compatible fallback with instant offline short-circuiting.
+     */
+    suspend fun generateTextResilient(
+        prompt: String,
+        systemInstruction: String = "",
+        maxOutputTokens: Int? = null,
+        totalDeadlineMs: Long = GeminiRestClient.DEFAULT_TOTAL_DEADLINE_MS
+    ): GeminiGenerationResult {
+        if (!isNetworkAvailable()) {
+            throw java.io.IOException("Device is offline.")
+        }
+        val deadlineAtMs = clockMs() + totalDeadlineMs.coerceAtLeast(1_500L)
+        val geminiKeys = resolveGeminiKeys()
+        val fallbackProvider = runCatching { keyManager.getFallbackProviderConfig() }.getOrNull()
+            ?.takeIf { !keyManager.isFallbackCoolingDown(it, clockMs()) }
+        val hasExternalFallback = fallbackProvider != null
+        var lastError: Throwable? = null
+
+        if (geminiKeys.isNotEmpty()) {
+            val geminiBudget = if (hasExternalFallback) {
+                (deadlineAtMs - clockMs() - TIER3_RESERVED_DEADLINE_MS).coerceAtLeast(3_000L)
+            } else {
+                (deadlineAtMs - clockMs()).coerceAtLeast(1_000L)
+            }
+            try {
+                return geminiClient.generateContentResilient(
+                    apiKeys = geminiKeys,
+                    prompt = prompt,
+                    keyManager = keyManager,
+                    systemInstruction = systemInstruction.takeIf { it.isNotBlank() },
+                    maxOutputTokens = maxOutputTokens,
+                    totalDeadlineMs = geminiBudget,
+                    allowInlineQuotaWait = !hasExternalFallback,
+                    hasExternalFallback = hasExternalFallback
+                )
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+
+        if (fallbackProvider != null) {
+            return openAiClient.generateChatCompletion(
+                config = fallbackProvider,
+                systemInstruction = systemInstruction,
+                historyTurns = emptyList(),
+                userPrompt = prompt,
+                maxTokens = maxOutputTokens,
+                keyManager = keyManager
+            )
+        }
+
+        throw (lastError ?: GeminiInvalidApiKeyException("No AI API key configured."))
+    }
+
+    /**
+     * Streams conversational Markdown responses with `< 50 ms` offline short-circuit,
+     * token budgeting (`<= 400` memory tokens, `<= 350` turn tokens), multi-key 429/401 rotation,
+     * reserved Tier 3 budget, secondary OpenAI-compatible fallback (`PiiMaskingEngine` sanitized
+     * SSE + plain JSON), and clean Tier 4 on-device local model fallback with exact provenance.
      */
     fun streamChatFlow(
         prompt: String,
@@ -171,17 +243,36 @@ class AiRepository private constructor(
             return@flow
         }
 
-        val deadlineAtMs = clockMs() + GeminiRestClient.DEFAULT_TOTAL_DEADLINE_MS
-        val geminiKeys = resolveGeminiKeys()
-        val fallbackProvider = runCatching { keyManager.getFallbackProviderConfig() }.getOrNull()
-
-        if (geminiKeys.isEmpty() && fallbackProvider == null) {
+        // Fast Airplane Mode / Offline short-circuit (< 50 ms) — never stall on DNS/cloud timeouts.
+        if (!isNetworkAvailable()) {
             if (tryEmitOfflineChatFallback(trimmed, summaryHint = "None") { emit(it) }) {
                 return@flow
             }
             emit(
                 ChatStreamEvent.Error(
-                    message = "No AI API key configured and no offline chat model is downloaded. Open Cloud Key setup to add a Gemini key or free backup provider.",
+                    message = OFFLINE_NO_LOCAL_MODEL_MESSAGE,
+                    recoverable = true
+                )
+            )
+            return@flow
+        }
+
+        val now = clockMs()
+        val deadlineAtMs = now + GeminiRestClient.DEFAULT_TOTAL_DEADLINE_MS
+        val geminiKeys = resolveGeminiKeys()
+        val rawFallbackProvider = runCatching { keyManager.getFallbackProviderConfig() }.getOrNull()
+        val fallbackCoolingDown = rawFallbackProvider != null &&
+            runCatching { keyManager.isFallbackCoolingDown(rawFallbackProvider, now) }.getOrDefault(false)
+        val activeFallback = rawFallbackProvider?.takeIf { !fallbackCoolingDown }
+        val hasLocalModel = runCatching { MessageParser.hasReadyLocalModel(context) }.getOrDefault(false)
+
+        if (geminiKeys.isEmpty() && rawFallbackProvider == null) {
+            if (tryEmitOfflineChatFallback(trimmed, summaryHint = "None") { emit(it) }) {
+                return@flow
+            }
+            emit(
+                ChatStreamEvent.Error(
+                    message = "No AI API key configured and no offline chat model is downloaded. Open Cloud Key setup to add a Gemini key, free backup provider, or download SmolLM 135M.",
                     recoverable = true
                 )
             )
@@ -236,26 +327,32 @@ class AiRepository private constructor(
         )
 
         val startedAt = clockMs()
-        var activeModelName = runCatching { keyManager.getWorkingModel() }.getOrNull()
-            ?: GeminiKeyManager.GEMINI_MODEL_PIPELINE.first()
         var lastCloudError: Throwable? = null
         var streamedFromCloud = false
+        val hasExternalFallback = activeFallback != null || hasLocalModel
 
         if (geminiKeys.isNotEmpty()) {
             val buffer = StringBuilder()
             try {
-                val remainingMs = (deadlineAtMs - clockMs()).coerceAtLeast(1_000L)
+                val totalRemaining = (deadlineAtMs - clockMs()).coerceAtLeast(1_000L)
+                // Reserve dedicated budget so Tier 1/2 Gemini can never starve Tier 3 fallback.
+                val geminiDeadlineMs = if (activeFallback != null) {
+                    (totalRemaining - TIER3_RESERVED_DEADLINE_MS).coerceAtLeast(3_000L)
+                } else {
+                    totalRemaining
+                }
                 geminiClient.streamGenerateContentResilientFlow(
                     apiKeys = geminiKeys,
                     prompt = trimmed,
                     keyManager = keyManager,
                     systemInstruction = systemInstruction,
                     turns = geminiTurns,
-                    totalDeadlineMs = remainingMs
+                    totalDeadlineMs = geminiDeadlineMs,
+                    allowInlineQuotaWait = !hasExternalFallback,
+                    hasExternalFallback = hasExternalFallback
                 ).collect { event ->
                     when (event) {
                         is GeminiStreamEvent.Started -> {
-                            activeModelName = event.modelName
                             emit(ChatStreamEvent.Started(event.modelName))
                         }
                         is GeminiStreamEvent.Chunk -> {
@@ -293,21 +390,21 @@ class AiRepository private constructor(
             }
         }
 
-        // Secondary free-tier OpenAI-compatible provider fallback (strictly PII-masked)
-        val remainingAfterGeminiMs = deadlineAtMs - clockMs()
-        if (fallbackProvider != null && remainingAfterGeminiMs > 1_200L) {
+        // Tier 3: Secondary free-tier OpenAI-compatible provider fallback (strictly PII-masked)
+        val remainingAfterGeminiMs = (deadlineAtMs - clockMs()).coerceAtLeast(MIN_TIER3_ATTEMPT_MS)
+        if (activeFallback != null) {
             val fallbackBuffer = StringBuilder()
             try {
                 openAiClient.streamChatCompletion(
-                    config = fallbackProvider,
+                    config = activeFallback,
                     systemInstruction = systemInstruction,
                     historyTurns = budgeted.turnsForRepository,
                     userPrompt = trimmed,
-                    deadlineMs = remainingAfterGeminiMs
+                    deadlineMs = remainingAfterGeminiMs,
+                    keyManager = keyManager
                 ).collect { event ->
                     when (event) {
                         is GeminiStreamEvent.Started -> {
-                            activeModelName = event.modelName
                             emit(ChatStreamEvent.Started(event.modelName))
                         }
                         is GeminiStreamEvent.Chunk -> {
@@ -327,16 +424,24 @@ class AiRepository private constructor(
                 if (streamedFromCloud || fallbackBuffer.isNotEmpty()) return@flow
             } catch (c: CancellationException) {
                 throw c
+            } catch (e: GeminiRestClient.StreamAwareException) {
+                lastCloudError = e.original
+                if (e.hadEmittedOutput) {
+                    emit(ChatStreamEvent.Error(message = "Response interrupted from backup provider. Tap Retry to try again.", recoverable = true))
+                    return@flow
+                }
             } catch (e: FallbackProviderException) {
-                Timber.w(e, "Secondary provider fallback failed: ${e.message}")
-                if (lastCloudError == null) lastCloudError = e
+                Timber.w(e, "Secondary provider fallback failed: ${PiiMaskingEngine.sanitizeDiagnostics(e.message)}")
+                lastCloudError = e
             } catch (e: Exception) {
-                Timber.w(e, "Secondary provider unexpected error: ${e.message}")
+                Timber.w(e, "Secondary provider unexpected error: ${PiiMaskingEngine.sanitizeDiagnostics(e.message)}")
                 if (lastCloudError == null) lastCloudError = e
             }
+        } else if (rawFallbackProvider != null && fallbackCoolingDown && lastCloudError == null) {
+            lastCloudError = FallbackProviderException("Secondary backup provider is cooling down after a recent error.")
         }
 
-        // Final tier: offline rule / downloaded local LLM fallback when cloud failed pre-token
+        // Tier 4: On-device local model fallback when all cloud tiers fail pre-token
         val offlineSummaryHint = budgeted.rollingSummary.ifBlank { "None" }
         if (tryEmitOfflineChatFallback(trimmed, summaryHint = offlineSummaryHint) { emit(it) }) {
             return@flow
@@ -350,38 +455,55 @@ class AiRepository private constructor(
         summaryHint: String,
         emitEvent: suspend (ChatStreamEvent) -> Unit
     ): Boolean {
-        val offlineAction = runCatching {
-            MessageParser.parseAsync(context, trimmedPrompt, history = summaryHint)
-        }.getOrNull() ?: return false
-        val reply = offlineAction.response?.takeIf { offlineAction.type == "CHAT" && it.isNotBlank() }
-            ?: return false
-        emitEvent(ChatStreamEvent.Started("on-device"))
-        emitEvent(ChatStreamEvent.Chunk(reply))
-        emitEvent(ChatStreamEvent.Completed(reply, "on-device"))
+        val localReply = runCatching {
+            MessageParser.generateLocalChatReply(context, trimmedPrompt, historySummary = summaryHint)
+        }.onFailure { if (it is CancellationException) throw it }
+            .getOrNull() ?: return false
+        if (localReply.text.isBlank()) return false
+        val modelBadge = "local/${localReply.modelId}"
+        emitEvent(ChatStreamEvent.Started(modelBadge))
+        emitEvent(ChatStreamEvent.Chunk(localReply.text))
+        emitEvent(ChatStreamEvent.Completed(localReply.text, modelBadge))
         return true
     }
 
-    private fun resolveGeminiKeys(): List<String> {
-        val pool = runCatching { keyManager.getAllApiKeys(clockMs()) }.getOrNull().orEmpty()
-        val legacySingle = runCatching { keyManager.getApiKey() }.getOrNull()
-        return (pool + listOfNotNull(legacySingle))
+    private fun resolveGeminiKeys(): List<String> =
+        runCatching { keyManager.getAllApiKeys(clockMs()) }.getOrNull().orEmpty()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-    }
 
     suspend fun analyzeShoppingContext(screenDescription: String): Pair<String, String>? {
+        if (!isNetworkAvailable()) return null
         val cloudKey = resolveGeminiKeys().firstOrNull() ?: return null
         return MessageParser.analyzeShopping(screenDescription, cloudKey, keyManager)
     }
 
     suspend fun classifyNotification(appName: String, title: String, content: String): NotificationCategory {
+        if (!isNetworkAvailable()) return NotificationCategory.UNCERTAIN
         val cloudKey = resolveGeminiKeys().firstOrNull() ?: return NotificationCategory.UNCERTAIN
         return MessageParser.classifyNotification(appName, title, content, cloudKey, keyManager)
     }
 
     fun forceUnload() {
         MessageParser.forceUnload()
+    }
+
+    companion object {
+        internal const val TIER3_RESERVED_DEADLINE_MS = 6_000L
+        private const val MIN_TIER3_ATTEMPT_MS = 4_000L
+        internal const val OFFLINE_NO_LOCAL_MODEL_MESSAGE =
+            "You're offline and no local AI model is ready. Reconnect to the internet or download SmolLM 135M in AI Model Setup."
+
+        internal fun checkDeviceNetworkAvailable(context: Context): Boolean {
+            return runCatching {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    ?: return true
+                val activeNetwork = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }.getOrDefault(true)
+        }
     }
 }
 

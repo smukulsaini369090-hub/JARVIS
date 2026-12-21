@@ -54,7 +54,7 @@ Designed to exceed the rigorous standards of elite AI companies, MAX AI implemen
 * **Real-Time Telemetry**: The A/B Eval Dashboard tracks precise network execution latency (ms) and estimated token overhead per command, demonstrating an obsession with LLM efficiency.
 
 ### 🧠 Advanced Contextual Memory System
-* **Long-Term Fact Store**: SQLCipher encrypted Room DB (v5) persists user habits, relationships (e.g., "Dad = Suresh"), and preferences.
+* **Long-Term Fact Store**: SQLCipher encrypted Room DB (v7) persists multi-session chat transcripts, user habits, relationships (e.g., "Dad = Suresh"), and preferences.
 * **Short-Term Sliding Window**: A coroutine-based session manager caches the last 5 conversation turns to seamlessly resolve pronouns and cross-app context.
 
 ### ⚡ Agentic Self-Healing UI Automation
@@ -105,14 +105,15 @@ graph TD
 </details>
 
 <details>
-<summary><b>🧠 Prompt Engineering & LLM Pipeline</b></summary>
+<summary><b>🧠 6-Tier Resilient AI Failover &amp; Prompt Pipeline</b></summary>
 <br>
 <ul>
-    <li>Multi-Model Auto-Fallback Pipeline (13 Ranked Gemini Models)</li>
-    <li>Multi-Step Chain of Thought (CoT) Prompting</li>
-    <li>Conversational Chat Auto-Wrapper</li>
-    <li>Shopping Context Analyzer (Find better deals based on screen)</li>
-    <li>Notification AI Classifier</li>
+    <li>Tier 0 instant on-device direct command routing (zero network)</li>
+    <li>Tier 1 &amp; 2 primary + backup Gemini keys with immediate 429 rotation and 401/403 quarantine</li>
+    <li>Tier 3 optional OpenAI-compatible backup cloud (Groq / Cerebras / OpenRouter / custom HTTPS) with PII redaction, SSE + plain JSON support, circuit breaker, and reserved deadline budget</li>
+    <li>Tier 4 optional SHA-256 verified LiteRT/MediaPipe local model catalog with offline short-circuit, thread-safe mutex lifecycle, and failure quarantine</li>
+    <li>Tier 5 honest, actionable recovery errors with exact model provenance badges</li>
+    <li>Multi-Step Chain of Thought (CoT) prompting, Shopping Context Analyzer, and Notification AI Classifier</li>
 </ul>
 </details>
 
@@ -145,10 +146,10 @@ graph TD
 * **Language**: 100% Kotlin
 * **Architecture**: MVI / MVVM / SRP (Clean Architecture)
 * **Concurrency**: Kotlin Coroutines & StateFlow
-* **Database**: Room (v5) with SQLCipher
+* **Database**: Room (v7) with SQLCipher
 * **Dependency Injection**: Dagger Hilt
-* **UI**: Jetpack Compose (Material Design 3 & Glassmorphism)
-* **AI Provider**: Google Generative AI (Gemini Flash/Pro Series)
+* **UI**: Jetpack Compose (Material Design 3 & Apple-calibrated Liquid Glass)
+* **AI Pipeline**: 6-Tier Failover (Gemini REST/SSE multi-key pool + PII-masked OpenAI-compatible SSE/JSON fallback + optional LiteRT/MediaPipe local catalog)
 * **Web Distribution Portal**: Next.js 16 (`16.5.1`) + React 19 + Tailwind CSS v4 on Vercel (`web/`, live at [jarvis-maxai.vercel.app](https://jarvis-maxai.vercel.app))
 
 ---
@@ -172,7 +173,7 @@ JARVIS/
 │       └── java/com/maxai/jarvis/
 │           ├── MaxAiAccessibilityService.kt  # Live UI tree observer, banking/PII short-circuit & gesture execution entry
 │           ├── core/security/            # RaspManager, SecurityVault & AES-GCM SecureStorage
-│           ├── data/{db,model,remote,repository,security}/ # Room v5 + SQLCipher DB, GeminiRestClient, AppUpdateRepository & GeminiKeyManager
+│           ├── data/{db,model,remote,repository,security}/ # Room v7 + SQLCipher DB, GeminiRestClient, OpenAiCompatibleClient, AiRepository, AppUpdateRepository & GeminiKeyManager
 │           ├── di/                       # Hilt AppModule, DatabaseModule & DistributionPolicy (`direct` vs `play`)
 │           ├── service/                  # MaxWakeWordService, MaxVoiceInteractionService, MaxTileService, MaxRecognitionService
 │           ├── ui/                       # Compose Material 3 screens, AuroraEdgeShader, EvalDashboard, GeminiSetup & ViewModels

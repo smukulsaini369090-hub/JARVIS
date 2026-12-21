@@ -209,6 +209,9 @@ object ModelDownloader {
             }
         }
         _activeModelId.value = clean
+        if (clean != null) {
+            MessageParser.clearModelQuarantine(clean)
+        }
     }
 
     /**
@@ -242,6 +245,7 @@ object ModelDownloader {
             cancelDownload(context, entry.id)
         }
         val deleted = deleteModelFiles(context.filesDir, entry)
+        MessageParser.clearModelQuarantine(entry.id)
         if (getActiveModelId(context) == entry.id) {
             setActiveModelId(context, null)
         }
@@ -534,6 +538,7 @@ object ModelDownloader {
             runCatching { metaFile.delete() }
             _downloadProgress.value = 1f
             _isDownloading.value = false
+            MessageParser.clearModelQuarantine(entry.id)
             _downloadState.value = ModelDownloadState.Completed(entry.id)
             true
         } catch (e: CancellationException) {

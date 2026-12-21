@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.VisibleForTesting
 import com.maxai.jarvis.data.model.CustomStep
 import com.maxai.jarvis.data.remote.GeminiRestClient
+import com.maxai.jarvis.data.remote.OpenAiCompatibleClient
 import com.maxai.jarvis.data.repository.AccessibilityRepository
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.overlay.MaxAiStatus
@@ -26,13 +27,20 @@ import javax.inject.Singleton
 class NodeTreeParser @Inject constructor(
     private val accessibilityRepository: AccessibilityRepository,
     private val keyManager: GeminiKeyManager,
-    private val geminiClient: GeminiRestClient
+    private val geminiClient: GeminiRestClient,
+    private val openAiClient: OpenAiCompatibleClient
 ) {
 
     constructor(
         accessibilityRepository: AccessibilityRepository,
         keyManager: GeminiKeyManager
-    ) : this(accessibilityRepository, keyManager, GeminiRestClient.shared)
+    ) : this(accessibilityRepository, keyManager, GeminiRestClient.shared, OpenAiCompatibleClient.shared)
+
+    constructor(
+        accessibilityRepository: AccessibilityRepository,
+        keyManager: GeminiKeyManager,
+        geminiClient: GeminiRestClient
+    ) : this(accessibilityRepository, keyManager, geminiClient, OpenAiCompatibleClient.shared)
 
     internal data class NodeBounds(
         val left: Int,
@@ -501,8 +509,10 @@ class NodeTreeParser @Inject constructor(
         queryText: String,
         servicePackageName: String
     ): AccessibilityNodeInfo? {
-        val cloudKey = keyManager.getApiKey()
-        if (cloudKey.isNullOrBlank() || queryText.isEmpty()) return null
+        val geminiKeys = runCatching { keyManager.getAllApiKeys() }.getOrDefault(emptyList())
+        val fallbackCfg = runCatching { keyManager.getFallbackProviderConfig() }.getOrNull()
+            ?.takeIf { !keyManager.isFallbackCoolingDown(it) }
+        if ((geminiKeys.isEmpty() && fallbackCfg == null) || queryText.isEmpty()) return null
 
         var screenDesc = ""
         accessibilityRepository.useRootNode { root ->
@@ -523,18 +533,40 @@ class NodeTreeParser @Inject constructor(
 
         val suggestedLabel = withContext(Dispatchers.IO) {
             withTimeoutOrNull(AI_REPAIR_TIMEOUT_MS) {
-                try {
-                    geminiClient.generateContent(
-                        apiKey = cloudKey,
-                        prompt = prompt,
-                        keyManager = keyManager
-                    ).text.trim()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Timber.w("NodeTreeParser Self-Healing: Cloud repair failed: ${e.message}")
-                    null
+                var text: String? = null
+                if (geminiKeys.isNotEmpty()) {
+                    text = try {
+                        geminiClient.generateContentResilient(
+                            apiKeys = geminiKeys,
+                            prompt = prompt,
+                            keyManager = keyManager,
+                            allowInlineQuotaWait = false,
+                            hasExternalFallback = (fallbackCfg != null),
+                            totalDeadlineMs = if (fallbackCfg != null) 4_500L else AI_REPAIR_TIMEOUT_MS
+                        ).text.trim()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w("NodeTreeParser Self-Healing: Gemini repair failed: ${PiiMaskingEngine.sanitizeDiagnostics(e.message)}")
+                        null
+                    }
                 }
+                if (text.isNullOrBlank() && fallbackCfg != null) {
+                    text = try {
+                        openAiClient.generateChatCompletion(
+                            config = fallbackCfg,
+                            systemInstruction = "Respond ONLY with the exact UI label or NONE.",
+                            userPrompt = prompt,
+                            keyManager = keyManager
+                        ).text.trim()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w("NodeTreeParser Self-Healing: Secondary repair failed: ${PiiMaskingEngine.sanitizeDiagnostics(e.message)}")
+                        null
+                    }
+                }
+                text
             }
         }
         if (suggestedLabel.isNullOrBlank() || suggestedLabel.contains("NONE") || suggestedLabel.length >= MAX_AI_SUGGESTION_CHARS) {

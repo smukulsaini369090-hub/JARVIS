@@ -3,6 +3,7 @@ package com.maxai.jarvis.util
 
 import android.content.Context
 import android.app.ActivityManager
+import androidx.annotation.VisibleForTesting
 import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.tasks.await
 import com.google.gson.JsonArray
@@ -13,12 +14,14 @@ import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.maxai.jarvis.data.model.NotificationCategory
 import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
 import com.maxai.jarvis.data.remote.GeminiRestClient
+import com.maxai.jarvis.data.remote.OpenAiCompatibleClient
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 
@@ -37,14 +40,70 @@ data class AiAction(
     val payloadKey: String? = null, // Key to store/retrieve data in a session
 )
 
+data class LocalChatReply(
+    val text: String,
+    val modelId: String,
+    val displayName: String
+)
+
 object MessageParser {
 
     @Suppress("DEPRECATION")
+    @Volatile
     private var llmInference: LlmInference? = null
+    @Volatile
     private var loadedModelId: String? = null
+    @Volatile
+    private var unloadPending: Boolean = false
+    private val generationEpoch = AtomicLong(0L)
+    private val quarantinedModelReasons = ConcurrentHashMap<String, String>()
     private val llmMutex = Mutex()
     private var idleReleaseJob: Job? = null
-    private val parserScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    // Native MediaPipe/LiteRT init and close must always stay off the main thread.
+    private val parserScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    @VisibleForTesting
+    internal var localChatRunnerOverride: (suspend (Context, String, String) -> LocalChatReply?)? = null
+
+    @VisibleForTesting
+    internal var localReadyOverride: ((Context) -> Boolean)? = null
+
+    fun clearModelQuarantine(modelId: String? = null) {
+        if (modelId.isNullOrBlank()) {
+            quarantinedModelReasons.clear()
+        } else {
+            quarantinedModelReasons.remove(modelId.trim())
+        }
+    }
+
+    fun isModelQuarantined(modelId: String): Boolean =
+        quarantinedModelReasons.containsKey(modelId.trim())
+
+    fun hasReadyLocalModel(context: Context): Boolean {
+        localReadyOverride?.let { return it(context) }
+        if (!CompatibilityManager.isLlmSupported(context)) return false
+        val ready = runCatching { ModelDownloader.resolveReadyModel(context) }.getOrNull() ?: return false
+        val (entry, _) = ready
+        if (isModelQuarantined(entry.id)) return false
+        val availMb = readAvailableRamMb(context)
+        return availMb >= maxOf(LocalModelCatalog.MIN_RUNTIME_AVAILABLE_RAM_MB.toLong(), entry.minAvailableRamMb.toLong())
+    }
+
+    private fun readAvailableRamMb(context: Context): Long = runCatching {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 0L
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        info.availMem / (1024L * 1024L)
+    }.getOrDefault(0L)
+
+    @VisibleForTesting
+    internal fun resetLocalLlmForTest() {
+        quarantinedModelReasons.clear()
+        localChatRunnerOverride = null
+        localReadyOverride = null
+        unloadPending = false
+        generationEpoch.incrementAndGet()
+    }
 
     internal fun parseAiActionJson(rawJson: String): AiAction? {
         val el = runCatching { JsonParser.parseString(rawJson) }.getOrNull() ?: return null
@@ -105,46 +164,100 @@ object MessageParser {
         return if (el.isJsonPrimitive) runCatching { el.asBoolean }.getOrDefault(default) else default
     }
 
-    private suspend fun ensureLlmInitialized(context: Context) {
-        if (!CompatibilityManager.isLlmSupported(context)) return
+    private fun ensureLlmInitializedLocked(context: Context): Pair<LocalModelEntry, LlmInference>? {
+        if (!CompatibilityManager.isLlmSupported(context)) return null
 
-        val readyModel = ModelDownloader.resolveReadyModel(context) ?: return
+        val readyModel = runCatching { ModelDownloader.resolveReadyModel(context) }.getOrNull() ?: return null
         val (entry, modelFile) = readyModel
+        if (isModelQuarantined(entry.id)) return null
 
-        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(memInfo)
-        val availMb = memInfo.availMem / (1024L * 1024L)
+        val availMb = readAvailableRamMb(context)
         if (availMb < maxOf(LocalModelCatalog.MIN_RUNTIME_AVAILABLE_RAM_MB.toLong(), entry.minAvailableRamMb.toLong())) {
-            return
+            return null
         }
 
-        if (llmInference != null && loadedModelId == entry.id) {
+        val current = llmInference
+        if (current != null && loadedModelId == entry.id) {
             resetIdleTimer()
-            return
+            return entry to current
         }
 
+        if (current != null && loadedModelId != entry.id) {
+            runCatching { current.close() }
+            llmInference = null
+            loadedModelId = null
+        }
+
+        if (!modelFile.exists() || modelFile.length() != entry.sizeBytes) {
+            quarantinedModelReasons[entry.id] = "Model file missing or size mismatch"
+            return null
+        }
+
+        return try {
+            val options = LlmInference.LlmInferenceOptions.builder()
+                .setModelPath(modelFile.absolutePath)
+                .setMaxTokens(512)
+                .build()
+            val instance = LlmInference.createFromOptions(context, options)
+            llmInference = instance
+            loadedModelId = entry.id
+            unloadPending = false
+            resetIdleTimer()
+            entry to instance
+        } catch (oom: OutOfMemoryError) {
+            Timber.e(oom, "LLM Init OOM for ${entry.id}; quarantining until switched or re-downloaded")
+            quarantinedModelReasons[entry.id] = "Out of memory loading ${entry.displayName}"
+            closeLlmUnlocked()
+            null
+        } catch (e: Exception) {
+            Timber.e(e, "LLM Init Error for ${entry.id}; quarantining until switched or re-downloaded")
+            quarantinedModelReasons[entry.id] = e.message ?: "Failed to load ${entry.displayName}"
+            closeLlmUnlocked()
+            null
+        }
+    }
+
+    private fun closeLlmUnlocked() {
+        runCatching { llmInference?.close() }
+        llmInference = null
+        loadedModelId = null
+        unloadPending = false
+    }
+
+    private suspend fun runLocalInferenceSafely(
+        context: Context,
+        prompt: String,
+        timeoutMs: Long = 15_000L
+    ): Pair<LocalModelEntry, String>? = withContext(Dispatchers.IO) {
+        val myEpoch = generationEpoch.get()
         llmMutex.withLock {
-            if (llmInference != null && loadedModelId == entry.id) return@withLock
-            withContext(Dispatchers.IO) {
-                if (llmInference != null && loadedModelId != entry.id) {
-                    runCatching { llmInference?.close() }
-                    llmInference = null
-                    loadedModelId = null
+            if (myEpoch != generationEpoch.get()) return@withLock null
+            val (entry, llm) = ensureLlmInitializedLocked(context) ?: return@withLock null
+            try {
+                val reply = withTimeoutOrNull(timeoutMs) {
+                    llm.generateResponse(prompt)
                 }
-                if (modelFile.exists() && modelFile.length() == entry.sizeBytes) {
-                    try {
-                        val options = LlmInference.LlmInferenceOptions.builder()
-                            .setModelPath(modelFile.absolutePath)
-                            .setMaxTokens(512)
-                            .build()
-                        llmInference = LlmInference.createFromOptions(context, options)
-                        loadedModelId = entry.id
-                        resetIdleTimer()
-                    } catch (e: Exception) {
-                        Timber.e(e, "LLM Init Error for ${entry.id}")
-                    }
+                if (myEpoch != generationEpoch.get() || unloadPending) {
+                    closeLlmUnlocked()
+                    return@withLock null
                 }
+                if (reply.isNullOrBlank()) return@withLock null
+                resetIdleTimer()
+                entry to reply.trim()
+            } catch (c: CancellationException) {
+                generationEpoch.incrementAndGet()
+                if (unloadPending) closeLlmUnlocked()
+                throw c
+            } catch (oom: OutOfMemoryError) {
+                Timber.e(oom, "Local LLM inference OOM for ${entry.id}; quarantining safely")
+                quarantinedModelReasons[entry.id] = "Out of memory during generation"
+                closeLlmUnlocked()
+                null
+            } catch (e: Exception) {
+                Timber.e(e, "Local LLM inference failed for ${entry.id}; quarantining safely")
+                quarantinedModelReasons[entry.id] = e.message ?: "Inference error"
+                closeLlmUnlocked()
+                null
             }
         }
     }
@@ -158,41 +271,104 @@ object MessageParser {
     }
 
     fun forceUnload() {
+        generationEpoch.incrementAndGet()
+        unloadPending = true
         parserScope.launch {
-            llmMutex.withLock {
+            if (!llmMutex.tryLock()) {
+                // Active inference will observe unloadPending/epoch change and close safely on exit.
+                return@launch
+            }
+            try {
                 if (llmInference != null) {
                     Timber.i("System Resource Release: Unloading LLM Model")
-                    llmInference?.close()
-                    llmInference = null
-                    loadedModelId = null
+                    closeLlmUnlocked()
+                } else {
+                    unloadPending = false
                 }
+            } finally {
+                llmMutex.unlock()
             }
         }
     }
-    
-    private suspend fun generateWithGemini(apiKey: String, prompt: String, keyManager: GeminiKeyManager? = null): String? {
-        // Enforce Firebase App Check before making LLM requests (Security Requirement)
-        try {
+
+    /**
+     * Dedicated conversational Tier 4 local LLM reply generator with clean chat framing
+     * (no JSON action-extraction overhead and no naive "my X is Y" auto-memory hijack).
+     */
+    suspend fun generateLocalChatReply(
+        context: Context,
+        userPrompt: String,
+        historySummary: String = "None"
+    ): LocalChatReply? = withContext(Dispatchers.IO) {
+        localChatRunnerOverride?.let { override ->
+            return@withContext override(context, userPrompt, historySummary)
+        }
+        val cleanPrompt = userPrompt.trim()
+        if (cleanPrompt.isEmpty()) return@withContext null
+
+        val safeHistory = historySummary.trim()
+            .takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }
+            ?.take(600)
+        val chatPrompt = buildString {
+            appendLine("You are MAX AI, a concise, helpful offline Android assistant.")
+            appendLine("Answer naturally in plain Markdown. Do not output JSON schemas.")
+            if (safeHistory != null) {
+                appendLine()
+                appendLine("Recent context: $safeHistory")
+            }
+            appendLine()
+            appendLine("User: $cleanPrompt")
+            append("Assistant:")
+        }
+        val (entry, reply) = runLocalInferenceSafely(context, chatPrompt, timeoutMs = 15_000L)
+            ?: return@withContext null
+        val sanitized = ContextLeakageSanitizer.sanitizeQuery(reply) ?: return@withContext null
+        LocalChatReply(
+            text = sanitized.trim(),
+            modelId = entry.id,
+            displayName = entry.displayName
+        )
+    }
+
+    private suspend fun generateWithGemini(
+        apiKey: String,
+        prompt: String,
+        keyManager: GeminiKeyManager? = null,
+        geminiClient: GeminiRestClient = GeminiRestClient.shared,
+        allowInlineQuotaWait: Boolean = true,
+        hasExternalFallback: Boolean = false
+    ): String? {
+        // Acquire Firebase App Check best-effort so non-Firebase debug/test environments stay functional.
+        runCatching {
             val appCheckToken = FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
             if (appCheckToken.token.isNotEmpty()) {
                 Timber.d("Firebase App Check Token successfully acquired for API Pipeline.")
             }
-        } catch (e: Exception) {
-            Timber.w("Failed to acquire Firebase App Check Token: ${e.message}")
+        }.onFailure { e ->
+            if (e is CancellationException) throw e
+            Timber.d("Proceeding without App Check token: ${e.message}")
         }
 
+        val keys = buildList {
+            keyManager?.getAllApiKeys()?.let { addAll(it) }
+            if (apiKey.isNotBlank()) add(apiKey.trim())
+        }.distinct()
+        if (keys.isEmpty()) return null
+
         return try {
-            GeminiRestClient.shared.generateContent(
-                apiKey = apiKey,
+            geminiClient.generateContentResilient(
+                apiKeys = keys,
                 prompt = prompt,
-                keyManager = keyManager
+                keyManager = keyManager,
+                allowInlineQuotaWait = allowInlineQuotaWait,
+                hasExternalFallback = hasExternalFallback
             ).text.takeIf { it.isNotBlank() }
         } catch (c: CancellationException) {
             throw c
         } catch (q: GeminiQuotaExceededException) {
             throw q
         } catch (e: Exception) {
-            Timber.w("Gemini generation pipeline failed: ${e.message}")
+            Timber.w("Gemini generation pipeline failed: ${PiiMaskingEngine.sanitizeDiagnostics(e.message)}")
             null
         }
     }
@@ -205,10 +381,11 @@ object MessageParser {
         apiKey: String,
         prompt: String,
         keyManager: GeminiKeyManager? = null,
+        geminiClient: GeminiRestClient = GeminiRestClient.shared,
         onChunkReceived: (String) -> Unit
     ) {
         try {
-            GeminiRestClient.shared.streamGenerateContent(
+            geminiClient.streamGenerateContent(
                 apiKey = apiKey,
                 prompt = prompt,
                 keyManager = keyManager
@@ -220,7 +397,7 @@ object MessageParser {
         } catch (c: CancellationException) {
             throw c
         } catch (e: Exception) {
-            Timber.w("Gemini Streaming pipeline failed: ${e.message}")
+            Timber.w("Gemini Streaming pipeline failed: ${PiiMaskingEngine.sanitizeDiagnostics(e.message)}")
         }
     }
 
@@ -232,7 +409,10 @@ object MessageParser {
         history: String = "None",
         entityContext: String = "{}",
         keyManager: GeminiKeyManager? = null,
-        promptRegistry: SystemPromptRegistry? = null
+        promptRegistry: SystemPromptRegistry? = null,
+        geminiClient: GeminiRestClient = GeminiRestClient.shared,
+        openAiClient: OpenAiCompatibleClient = OpenAiCompatibleClient.shared,
+        isNetworkAvailable: () -> Boolean = { true }
     ): AiAction? = withContext(Dispatchers.IO) {
         val cleanCommand = command.lowercase()
             .replace(Regex("^max ai\\s+", RegexOption.IGNORE_CASE), "")
@@ -241,9 +421,18 @@ object MessageParser {
         // 1. Fast Rule-based first (Saves Cloud Tokens)
         parse(cleanCommand)?.let { return@withContext it }
 
-        val injectedCommand = command // Keep it separate
+        // 1b. Instant offline short-circuit (< 50 ms) straight to Tier 4 local runtime
+        if (!isNetworkAvailable()) {
+            return@withContext parseAsync(context, command, history, entityContext)
+        }
 
-        // 2. Cloud LLM (Gemini with multi-key rotation & token-budgeted context)
+        val injectedCommand = command // Keep it separate
+        val fallbackCfg = runCatching { keyManager?.getFallbackProviderConfig() }.getOrNull()
+            ?.takeIf { cfg -> keyManager?.isFallbackCoolingDown(cfg) != true }
+        val hasLocalModel = runCatching { hasReadyLocalModel(context) }.getOrDefault(false)
+        val hasExternalFallback = fallbackCfg != null || hasLocalModel
+
+        // 2. Cloud LLM (Gemini key pool -> Tier 3 PII-masked OpenAI-compatible fallback)
         try {
             val memory = ConversationBudgeter.capMemorySummary(MemoryManager.getAllFactsSummary(context))
             val cappedHistory = if (history.isBlank() || history == "None") {
@@ -256,8 +445,8 @@ object MessageParser {
             } else {
                 ConversationBudgeter.capToTokenBudget(entityContext, ConversationBudgeter.MAX_TURN_TOKENS)
             }
-            val isJarvisActive = preferenceManager.isJarvisVoiceEnabled.first()
-            
+            val isJarvisActive = runCatching { preferenceManager.isJarvisVoiceEnabled.first() }.getOrDefault(false)
+
             val personaPrompt = if (isJarvisActive) {
                 "You are JARVIS, the sophisticated AI from the Iron Man movies. Your tone is extremely polite, British, and calm. Address the user as 'Sir'. Be slightly witty but always helpful."
             } else {
@@ -319,34 +508,63 @@ object MessageParser {
             """.trimIndent()
 
             val startTime = System.currentTimeMillis()
-            val rawResponse = generateWithGemini(apiKey, prompt, keyManager) ?: return@withContext null
-            val latency = System.currentTimeMillis() - startTime
-            
-            // Record A/B Testing Evaluation Metrics
-            promptRegistry?.updateMetrics(latencyMs = latency, promptLength = prompt.length)
+            var rawResponse = if (apiKey.isNotBlank() || keyManager?.getAllApiKeys()?.isNotEmpty() == true) {
+                runCatching {
+                    generateWithGemini(
+                        apiKey = apiKey,
+                        prompt = prompt,
+                        keyManager = keyManager,
+                        geminiClient = geminiClient,
+                        allowInlineQuotaWait = !hasExternalFallback,
+                        hasExternalFallback = hasExternalFallback
+                    )
+                }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+            } else {
+                null
+            }
 
-            val jsonStart = rawResponse.indexOf("{")
-            val jsonEnd = rawResponse.lastIndexOf("}")
-            
-            if (jsonStart != -1 && jsonEnd != -1) {
-                try {
-                    val action = parseAiActionJson(rawResponse.substring(jsonStart, jsonEnd + 1))
-                    if (action != null) {
-                        return@withContext ContextLeakageSanitizer.validateAndSanitize(action)
+            if (rawResponse.isNullOrBlank() && fallbackCfg != null) {
+                rawResponse = runCatching {
+                    openAiClient.generateChatCompletion(
+                        config = fallbackCfg,
+                        systemInstruction = personaPrompt,
+                        historyTurns = emptyList(),
+                        userPrompt = prompt,
+                        keyManager = keyManager
+                    ).text.takeIf { it.isNotBlank() }
+                }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    Timber.w("Secondary provider command parse failed: ${PiiMaskingEngine.sanitizeDiagnostics(e.message)}")
+                }.getOrNull()
+            }
+
+            if (!rawResponse.isNullOrBlank()) {
+                val latency = System.currentTimeMillis() - startTime
+                // Record A/B Testing Evaluation Metrics
+                promptRegistry?.updateMetrics(latencyMs = latency, promptLength = prompt.length)
+
+                val jsonStart = rawResponse.indexOf("{")
+                val jsonEnd = rawResponse.lastIndexOf("}")
+                if (jsonStart != -1 && jsonEnd > jsonStart) {
+                    try {
+                        val action = parseAiActionJson(rawResponse.substring(jsonStart, jsonEnd + 1))
+                        if (action != null) {
+                            return@withContext ContextLeakageSanitizer.validateAndSanitize(action)
+                        }
+                    } catch (e: Exception) {
+                        Timber.w("JSON parsing failed, falling back to CHAT wrapper: ${e.message}")
                     }
-                } catch (e: Exception) {
-                    Timber.w("JSON parsing failed, falling back to CHAT wrapper: ${e.message}")
                 }
+                return@withContext ContextLeakageSanitizer.validateAndSanitize(
+                    AiAction(type = "CHAT", response = rawResponse.trim())
+                )
             }
-
-            // Conversational fallback
-            if (rawResponse.isNotBlank()) {
-                return@withContext ContextLeakageSanitizer.validateAndSanitize(AiAction(type = "CHAT", response = rawResponse.trim()))
-            }
+        } catch (c: CancellationException) {
+            throw c
         } catch (_: GeminiQuotaExceededException) {
             Timber.w("Gemini Quota Exceeded (Parsing). Falling back to local.")
         } catch (e: Exception) {
-            Timber.w("Cloud AI Parsing Failed: ${e.message}. Falling back to local.")
+            Timber.w("Cloud AI Parsing Failed: ${PiiMaskingEngine.sanitizeDiagnostics(e.message)}. Falling back to local.")
         }
 
         // 3. Fallback to Local LLM if cloud fails
@@ -487,12 +705,10 @@ object MessageParser {
         val enhanced = parseEnhanced(context, cleanCommand)
         if ((enhanced != null) && (enhanced.type == "AUTOMATION")) return enhanced
 
-        // 2. Local LLM (Brain)
+        // 2. Local LLM (Brain) — serialized under llmMutex for thread safety against forceUnload()
         try {
-            ensureLlmInitialized(context)
-            llmInference?.let { llm ->
-                val memory = MemoryManager.getAllFactsSummary(context)
-                val prompt = """
+            val memory = MemoryManager.getAllFactsSummary(context)
+            val prompt = """
                     You are MAX AI, an advanced AI system for Android. Your goal is to extract structured intents from user commands with high precision, especially in Hinglish (Hindi + English).
 
                     USER MEMORY:
@@ -549,27 +765,25 @@ object MessageParser {
                     USER COMMAND: "$command"
                     OUTPUT (JSON ONLY):
                 """.trimIndent()
-                
-                val response = withContext(Dispatchers.Default) {
-                    withTimeoutOrNull(15.seconds) { llm.generateResponse(prompt) }
+
+            val inferenceResult = runLocalInferenceSafely(context, prompt, timeoutMs = 15_000L)
+            inferenceResult?.let { (_, rawLocalReply) ->
+                val jsonStart = rawLocalReply.indexOf("{")
+                val jsonEnd = rawLocalReply.lastIndexOf("}")
+                if ((jsonStart != -1) && (jsonEnd > jsonStart)) {
+                    val action = parseAiActionJson(rawLocalReply.substring(jsonStart, jsonEnd + 1))
+                    if (action != null) {
+                        return ContextLeakageSanitizer.validateAndSanitize(action)
+                    }
                 }
-                
-                response?.let { rawLocalReply ->
-                    val jsonStart = rawLocalReply.indexOf("{")
-                    val jsonEnd = rawLocalReply.lastIndexOf("}")
-                    if ((jsonStart != -1) && (jsonEnd > jsonStart)) {
-                        val action = parseAiActionJson(rawLocalReply.substring(jsonStart, jsonEnd + 1))
-                        if (action != null) {
-                            return ContextLeakageSanitizer.validateAndSanitize(action)
-                        }
-                    }
-                    if (rawLocalReply.isNotBlank()) {
-                        return ContextLeakageSanitizer.validateAndSanitize(
-                            AiAction(type = "CHAT", response = rawLocalReply.trim())
-                        )
-                    }
+                if (rawLocalReply.isNotBlank()) {
+                    return ContextLeakageSanitizer.validateAndSanitize(
+                        AiAction(type = "CHAT", response = rawLocalReply.trim())
+                    )
                 }
             }
+        } catch (c: CancellationException) {
+            throw c
         } catch (e: Exception) {
             Timber.e(e, "LLM Inference Failed")
         }

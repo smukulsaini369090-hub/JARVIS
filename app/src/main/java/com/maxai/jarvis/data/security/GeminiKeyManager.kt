@@ -86,6 +86,10 @@ class GeminiKeyManager @VisibleForTesting internal constructor(
         private const val KEY_FALLBACK_MODEL = "fallback_provider_model"
         internal const val MAX_BACKUP_KEYS = 5
         internal const val MODEL_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+        internal const val DEFAULT_INVALID_KEY_COOLDOWN_MS = 5L * 60L * 1000L
+        internal const val DEFAULT_FALLBACK_QUOTA_COOLDOWN_MS = 60_000L
+        internal const val DEFAULT_FALLBACK_INVALID_COOLDOWN_MS = 5L * 60L * 1000L
+        internal const val DEFAULT_FALLBACK_TRANSIENT_COOLDOWN_MS = 15_000L
 
         val GEMINI_MODEL_PIPELINE = listOf(
             "gemini-3.5-flash-lite",
@@ -112,7 +116,12 @@ class GeminiKeyManager @VisibleForTesting internal constructor(
         }
     }
 
-    private val keyCooldowns = ConcurrentHashMap<String, Long>()
+    private data class KeyCooldownEntry(
+        val expiresAtMs: Long,
+        val isInvalid: Boolean
+    )
+
+    private val keyCooldowns = ConcurrentHashMap<String, KeyCooldownEntry>()
     private val _hasValidKeyFlow = MutableStateFlow(hasValidKey())
     val hasValidKeyFlow: StateFlow<Boolean> = _hasValidKeyFlow.asStateFlow()
 
@@ -176,6 +185,7 @@ class GeminiKeyManager @VisibleForTesting internal constructor(
     }
 
     fun clearBackupApiKeys() {
+        getBackupApiKeys().forEach { keyCooldowns.remove(keyFingerprint(it)) }
         sharedPreferences.edit().remove(KEY_BACKUP_GEMINI_KEYS).apply()
         _hasValidKeyFlow.value = hasValidKey()
     }
@@ -183,8 +193,21 @@ class GeminiKeyManager @VisibleForTesting internal constructor(
     fun getMaskedBackupApiKeys(): List<String> = getBackupApiKeys().map { maskSecret(it) }
 
     /**
+     * Returns 0 for primary key, 1..N for backup key slot, or -1 if not found.
+     * Preserves stable backup-slot numbering even when cooldown ordering moves keys.
+     */
+    fun getKeyIndexLabel(apiKey: String): Int {
+        val clean = apiKey.trim()
+        if (clean.isEmpty()) return -1
+        val primary = getApiKey()?.trim()
+        if (!primary.isNullOrEmpty() && clean == primary) return 0
+        val backupIdx = getBackupApiKeys().indexOf(clean)
+        return if (backupIdx >= 0) backupIdx + 1 else -1
+    }
+
+    /**
      * Returns distinct configured Gemini keys (`primary` followed by encrypted backup keys),
-     * prioritizing keys that are not currently in a 429 cooldown window.
+     * prioritizing healthy keys ahead of rate-limited keys, and quarantined invalid keys last.
      */
     fun getAllApiKeys(nowMs: Long = System.currentTimeMillis()): List<String> {
         val ordered = buildList {
@@ -194,8 +217,9 @@ class GeminiKeyManager @VisibleForTesting internal constructor(
         if (ordered.size <= 1) return ordered
 
         val healthy = ordered.filter { !isKeyCoolingDown(it, nowMs) }
-        val cooling = ordered.filter { isKeyCoolingDown(it, nowMs) }
-        return healthy + cooling
+        val rateLimited = ordered.filter { isKeyRateLimited(it, nowMs) }
+        val invalid = ordered.filter { isKeyInvalid(it, nowMs) }
+        return healthy + rateLimited + invalid
     }
 
     fun markKeyRateLimited(
@@ -204,7 +228,39 @@ class GeminiKeyManager @VisibleForTesting internal constructor(
         nowMs: Long = System.currentTimeMillis()
     ) {
         if (apiKey.isBlank() || cooldownMs <= 0L) return
-        keyCooldowns[keyFingerprint(apiKey)] = nowMs + cooldownMs
+        val fp = keyFingerprint(apiKey)
+        val existing = keyCooldowns[fp]
+        // Do not downgrade an active invalid-key quarantine into a shorter rate-limit cooldown.
+        if (existing != null && existing.isInvalid && nowMs < existing.expiresAtMs) return
+        keyCooldowns[fp] = KeyCooldownEntry(expiresAtMs = nowMs + cooldownMs, isInvalid = false)
+    }
+
+    fun markKeyInvalid(
+        apiKey: String,
+        cooldownMs: Long = DEFAULT_INVALID_KEY_COOLDOWN_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (apiKey.isBlank() || cooldownMs <= 0L) return
+        keyCooldowns[keyFingerprint(apiKey)] = KeyCooldownEntry(
+            expiresAtMs = nowMs + cooldownMs,
+            isInvalid = true
+        )
+    }
+
+    fun isKeyInvalid(
+        apiKey: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val entry = readActiveCooldown(keyFingerprint(apiKey), nowMs) ?: return false
+        return entry.isInvalid
+    }
+
+    fun isKeyRateLimited(
+        apiKey: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val entry = readActiveCooldown(keyFingerprint(apiKey), nowMs) ?: return false
+        return !entry.isInvalid
     }
 
     fun isKeyCoolingDown(
@@ -212,18 +268,87 @@ class GeminiKeyManager @VisibleForTesting internal constructor(
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         if (apiKey.isBlank()) return false
-        val fp = keyFingerprint(apiKey)
-        val expiresAt = keyCooldowns[fp] ?: return false
-        if (nowMs >= expiresAt) {
-            keyCooldowns.remove(fp, expiresAt)
-            return false
+        return readActiveCooldown(keyFingerprint(apiKey), nowMs) != null
+    }
+
+    private fun readActiveCooldown(fp: String, nowMs: Long): KeyCooldownEntry? {
+        val entry = keyCooldowns[fp] ?: return null
+        if (nowMs >= entry.expiresAtMs) {
+            keyCooldowns.remove(fp, entry)
+            return null
         }
-        return true
+        return entry
     }
 
     fun clearKeyCooldown(apiKey: String) {
         if (apiKey.isBlank()) return
         keyCooldowns.remove(keyFingerprint(apiKey))
+    }
+
+    private fun fallbackCooldownTag(config: FallbackProviderConfig): String =
+        "fallback:${keyFingerprint("${config.presetId}|${config.baseUrl}|${config.modelName}|${config.apiKey}")}"
+
+    fun markFallbackRateLimited(
+        config: FallbackProviderConfig? = getFallbackProviderConfig(),
+        cooldownMs: Long = DEFAULT_FALLBACK_QUOTA_COOLDOWN_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val cfg = config ?: return
+        if (cooldownMs <= 0L) return
+        val tag = fallbackCooldownTag(cfg)
+        val existing = keyCooldowns[tag]
+        if (existing != null && existing.isInvalid && nowMs < existing.expiresAtMs) return
+        keyCooldowns[tag] = KeyCooldownEntry(expiresAtMs = nowMs + cooldownMs, isInvalid = false)
+    }
+
+    fun markFallbackInvalid(
+        config: FallbackProviderConfig? = getFallbackProviderConfig(),
+        cooldownMs: Long = DEFAULT_FALLBACK_INVALID_COOLDOWN_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val cfg = config ?: return
+        if (cooldownMs <= 0L) return
+        keyCooldowns[fallbackCooldownTag(cfg)] = KeyCooldownEntry(
+            expiresAtMs = nowMs + cooldownMs,
+            isInvalid = true
+        )
+    }
+
+    fun markFallbackTransientFailure(
+        config: FallbackProviderConfig? = getFallbackProviderConfig(),
+        cooldownMs: Long = DEFAULT_FALLBACK_TRANSIENT_COOLDOWN_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val cfg = config ?: return
+        if (cooldownMs <= 0L) return
+        val tag = fallbackCooldownTag(cfg)
+        val existing = readActiveCooldown(tag, nowMs)
+        if (existing != null && nowMs < existing.expiresAtMs) return
+        keyCooldowns[tag] = KeyCooldownEntry(expiresAtMs = nowMs + cooldownMs, isInvalid = false)
+    }
+
+    fun isFallbackCoolingDown(
+        config: FallbackProviderConfig? = getFallbackProviderConfig(),
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val cfg = config ?: return false
+        return readActiveCooldown(fallbackCooldownTag(cfg), nowMs) != null
+    }
+
+    fun isFallbackInvalid(
+        config: FallbackProviderConfig? = getFallbackProviderConfig(),
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val cfg = config ?: return false
+        return readActiveCooldown(fallbackCooldownTag(cfg), nowMs)?.isInvalid == true
+    }
+
+    fun clearFallbackCooldown(config: FallbackProviderConfig? = getFallbackProviderConfig()) {
+        if (config != null) {
+            keyCooldowns.remove(fallbackCooldownTag(config))
+        } else {
+            keyCooldowns.keys.removeIf { it.startsWith("fallback:") }
+        }
     }
 
     fun saveFallbackProvider(
@@ -235,6 +360,7 @@ class GeminiKeyManager @VisibleForTesting internal constructor(
         val cleanUrl = baseUrl.trim().trimEnd('/')
         val cleanKey = apiKey.trim()
         val cleanModel = modelName.trim()
+        clearFallbackCooldown(null)
         sharedPreferences.edit()
             .putString(KEY_FALLBACK_PRESET_ID, SecondaryProviderPreset.fromId(presetId).id)
             .putString(KEY_FALLBACK_BASE_URL, cleanUrl)
@@ -264,6 +390,7 @@ class GeminiKeyManager @VisibleForTesting internal constructor(
     fun getMaskedFallbackApiKey(): String = maskSecret(getFallbackProviderConfig()?.apiKey)
 
     fun clearFallbackProvider() {
+        clearFallbackCooldown(null)
         sharedPreferences.edit()
             .remove(KEY_FALLBACK_PRESET_ID)
             .remove(KEY_FALLBACK_BASE_URL)
@@ -274,6 +401,7 @@ class GeminiKeyManager @VisibleForTesting internal constructor(
     }
 
     fun clearApiKey() {
+        getApiKey()?.let { clearKeyCooldown(it) }
         sharedPreferences.edit()
             .remove(KEY_GEMINI_API)
             .remove(KEY_LAST_WORKING_MODEL)

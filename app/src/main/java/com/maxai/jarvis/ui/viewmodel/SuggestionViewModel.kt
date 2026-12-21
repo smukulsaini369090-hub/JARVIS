@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.maxai.jarvis.data.remote.GeminiInvalidApiKeyException
 import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
 import com.maxai.jarvis.data.remote.GeminiRestClient
+import com.maxai.jarvis.data.remote.OpenAiCompatibleClient
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -31,12 +32,39 @@ internal fun parseModerationVerdict(rawResponse: String?): ModerationDecision {
 }
 
 @HiltViewModel
-class SuggestionViewModel @Inject constructor(
+class SuggestionViewModel private constructor(
     private val keyManager: GeminiKeyManager,
-    private val geminiClient: GeminiRestClient
+    private val geminiClient: GeminiRestClient,
+    private val openAiClient: OpenAiCompatibleClient,
+    private val isNetworkAvailable: () -> Boolean
 ) : ViewModel() {
 
-    constructor(keyManager: GeminiKeyManager) : this(keyManager, GeminiRestClient.shared)
+    @Inject
+    constructor(
+        keyManager: GeminiKeyManager,
+        geminiClient: GeminiRestClient,
+        openAiClient: OpenAiCompatibleClient
+    ) : this(keyManager, geminiClient, openAiClient, isNetworkAvailable = { true })
+
+    constructor(
+        keyManager: GeminiKeyManager,
+        geminiClient: GeminiRestClient
+    ) : this(keyManager, geminiClient, OpenAiCompatibleClient.shared, isNetworkAvailable = { true })
+
+    constructor(keyManager: GeminiKeyManager) : this(
+        keyManager,
+        GeminiRestClient.shared,
+        OpenAiCompatibleClient.shared,
+        isNetworkAvailable = { true }
+    )
+
+    internal constructor(
+        keyManager: GeminiKeyManager,
+        geminiClient: GeminiRestClient,
+        openAiClient: OpenAiCompatibleClient,
+        isNetworkAvailable: () -> Boolean,
+        @Suppress("UNUSED_PARAMETER") testMarker: Boolean
+    ) : this(keyManager, geminiClient, openAiClient, isNetworkAvailable)
 
     private val _uiState = MutableStateFlow<SuggestionUiState>(SuggestionUiState.Idle)
     val uiState = _uiState.asStateFlow()
@@ -48,10 +76,22 @@ class SuggestionViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = SuggestionUiState.Submitting
 
-            val apiKey = withContext(Dispatchers.IO) { keyManager.getApiKey() }
-            if (apiKey.isNullOrBlank()) {
+            if (!isNetworkAvailable()) {
                 _uiState.value = SuggestionUiState.Error(
-                    "Set up your Gemini API key first in AI Model & API Setup, or send directly via email."
+                    "You're offline. Reconnect to the internet or send feedback directly via email."
+                )
+                return@launch
+            }
+
+            val (geminiKeys, fallbackCfg) = withContext(Dispatchers.IO) {
+                val keys = runCatching { keyManager.getAllApiKeys() }.getOrDefault(emptyList())
+                val fallback = runCatching { keyManager.getFallbackProviderConfig() }.getOrNull()
+                    ?.takeIf { !keyManager.isFallbackCoolingDown(it) }
+                keys to fallback
+            }
+            if (geminiKeys.isEmpty() && fallbackCfg == null) {
+                _uiState.value = SuggestionUiState.Error(
+                    "Set up your Gemini API key or backup provider in AI Model & API Setup, or send directly via email."
                 )
                 return@launch
             }
@@ -68,34 +108,55 @@ class SuggestionViewModel @Inject constructor(
             var invalidKey = false
             var firstFailure: Throwable? = null
             val verdict = withContext(Dispatchers.IO) {
-                try {
-                    val result = withTimeout(15_000L) {
-                        geminiClient.generateContent(
-                            apiKey = apiKey,
-                            prompt = prompt,
-                            keyManager = keyManager
-                        )
+                var rawText: String? = null
+                if (geminiKeys.isNotEmpty()) {
+                    try {
+                        val result = withTimeout(if (fallbackCfg != null) 9_000L else 15_000L) {
+                            geminiClient.generateContentResilient(
+                                apiKeys = geminiKeys,
+                                prompt = prompt,
+                                keyManager = keyManager,
+                                allowInlineQuotaWait = (fallbackCfg == null),
+                                hasExternalFallback = (fallbackCfg != null)
+                            )
+                        }
+                        rawText = result.text
+                    } catch (t: TimeoutCancellationException) {
+                        firstFailure = t
+                        Timber.w(t, "Suggestion moderation timed out on Gemini")
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (k: GeminiInvalidApiKeyException) {
+                        invalidKey = true
+                        firstFailure = k
+                    } catch (q: GeminiQuotaExceededException) {
+                        quotaHit = true
+                        firstFailure = q
+                    } catch (e: Exception) {
+                        firstFailure = e
+                        Timber.w(e, "Suggestion moderation failed on Gemini")
                     }
-                    parseModerationVerdict(result.text)
-                } catch (t: TimeoutCancellationException) {
-                    firstFailure = t
-                    Timber.w(t, "Suggestion moderation timed out")
-                    null
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (k: GeminiInvalidApiKeyException) {
-                    invalidKey = true
-                    firstFailure = k
-                    null
-                } catch (q: GeminiQuotaExceededException) {
-                    quotaHit = true
-                    firstFailure = q
-                    null
-                } catch (e: Exception) {
-                    firstFailure = e
-                    Timber.w(e, "Suggestion moderation failed")
-                    null
                 }
+
+                if (rawText.isNullOrBlank() && fallbackCfg != null) {
+                    try {
+                        rawText = withTimeout(6_000L) {
+                            openAiClient.generateChatCompletion(
+                                config = fallbackCfg,
+                                systemInstruction = "Respond strictly with SAFE or BLOCKED.",
+                                userPrompt = prompt,
+                                keyManager = keyManager
+                            ).text
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (e: Exception) {
+                        if (firstFailure == null) firstFailure = e
+                        Timber.w(e, "Suggestion moderation fallback failed")
+                    }
+                }
+
+                rawText?.takeIf { it.isNotBlank() }?.let { parseModerationVerdict(it) }
             }
 
             _uiState.value = when (verdict) {
@@ -108,7 +169,7 @@ class SuggestionViewModel @Inject constructor(
                     quotaHit -> SuggestionUiState.Error("Gemini quota exceeded. Try again shortly.")
                     else -> {
                         Timber.e(firstFailure, "Suggestion moderation pipeline failed")
-                        SuggestionUiState.Error("Unable to reach Gemini safety check right now. Check connection or API key.")
+                        SuggestionUiState.Error("Unable to reach AI safety check right now. Check connection or API keys.")
                     }
                 }
             }
