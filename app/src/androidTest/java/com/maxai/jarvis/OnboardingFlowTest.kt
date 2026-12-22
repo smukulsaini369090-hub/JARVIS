@@ -51,6 +51,7 @@ class OnboardingFlowTest {
         waitUntilNodeExists("signup_screen")
         composeTestRule.onNodeWithText("Create Account").assertIsDisplayed()
         composeTestRule.onNodeWithText("Initialize account").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Continue with Google").assertIsDisplayed()
 
         composeTestRule.onNodeWithText("Full Name").performTextInput("Test User")
         composeTestRule.onNodeWithText("Email Address").performTextInput("onboarding@test.com")
@@ -78,6 +79,7 @@ class OnboardingFlowTest {
         waitUntilNodeExists("login_screen")
         
         composeTestRule.onNodeWithText("Welcome back").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Continue with Google").assertIsDisplayed()
         composeTestRule.onNodeWithText("Email Address").assertTextContains("existing@test.com")
 
         composeTestRule.onNodeWithText("Password").performTextInput("pass123")

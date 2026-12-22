@@ -66,6 +66,8 @@ import com.maxai.jarvis.data.remote.UpdateCheckResult
 import com.maxai.jarvis.data.repository.AuthRepository
 import com.maxai.jarvis.data.repository.AuthResult
 import com.maxai.jarvis.data.security.GeminiKeyManager
+import com.maxai.jarvis.data.security.GoogleSignInHelper
+import com.maxai.jarvis.data.security.GoogleSignInResult
 import com.maxai.jarvis.navigation.Route
 import com.maxai.jarvis.service.MaxWakeWordService
 import com.maxai.jarvis.ui.components.AppUpdateDialog
@@ -91,6 +93,7 @@ import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxThemeMode
 import com.maxai.jarvis.ui.theme.MotionSpecs
+import com.maxai.jarvis.util.ActivityUtils
 import com.maxai.jarvis.util.PreferenceManager
 import com.maxai.jarvis.util.ScreenRecordingService
 import com.maxai.jarvis.util.ServiceUtils
@@ -388,13 +391,16 @@ fun AuthNavigation(
     authRepository: AuthRepository,
     savedEmail: String?
 ) {
+    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var authError by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
+    var isGoogleLoading by remember { mutableStateOf(false) }
 
     JarvisAuthScreen(
         initialStep = if (savedEmail.isNullOrBlank()) AuthStep.SIGN_UP else AuthStep.SIGN_IN,
         isLoading = isLoading,
+        isGoogleLoading = isGoogleLoading,
         errorMessage = authError,
         initialEmail = savedEmail.orEmpty(),
         onSignInSubmit = { email, pass ->
@@ -428,6 +434,39 @@ fun AuthNavigation(
                     authError = result.message
                 }
                 isLoading = false
+            }
+        },
+        onGoogleSignInClick = {
+            val activity = ActivityUtils.findActivity(context)
+            if (activity == null) {
+                authError = "Unable to open Google Sign-In right now."
+                return@JarvisAuthScreen
+            }
+            coroutineScope.launch {
+                authError = null
+                isGoogleLoading = true
+                try {
+                    when (val result = GoogleSignInHelper.requestGoogleSignIn(activity, BuildConfig.GOOGLE_WEB_CLIENT_ID)) {
+                        is GoogleSignInResult.Success -> {
+                            val authResult = authRepository.signInWithGoogle(
+                                name = result.displayName,
+                                email = result.email,
+                                googleIdToken = result.idToken
+                            )
+                            if (authResult is AuthResult.Error) {
+                                authError = authResult.message
+                            }
+                        }
+                        is GoogleSignInResult.Cancelled -> {
+                            authError = result.message
+                        }
+                        is GoogleSignInResult.Error -> {
+                            authError = result.message
+                        }
+                    }
+                } finally {
+                    isGoogleLoading = false
+                }
             }
         },
         onClearError = { authError = null }
