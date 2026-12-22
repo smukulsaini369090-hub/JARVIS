@@ -3,9 +3,9 @@
 > Privacy-first Android 10+ autonomous Accessibility RPA assistant (MAX AI) engineered in 100% Kotlin with Jetpack Compose, Dagger Hilt, encrypted SQLCipher Room DB, C++ NDK/Vosk offline speech, and a companion Next.js 16 APK release portal. Enforces zero-latency regex PII redaction, banking app no-go zones, and suspended coroutine HITL overlays before dispatching screen gestures.
 
 ## Core Architecture & Logic
-- **On-Device RPA & Privacy Pipeline:** `MaxAiAccessibilityService` observes live Android window node trees via `NodeTreeParser`; `PiiMaskingEngine` immediately blocks sensitive banking packages (`isSensitivePackage()`) and scrubs credentials/cards/phones/emails (`sanitize()`, `sanitizeNodeText()`) before prompts ever reach `GeminiRestClient` (`verifyAndDiscoverModel()`, `generateContent()`, `streamGenerateContentFlow()`).
+- **On-Device RPA & Privacy Pipeline:** `MaxAiAccessibilityService` observes live Android window node trees via `NodeTreeParser`; `PiiMaskingEngine` immediately blocks sensitive banking packages (`isSensitivePackage()`) and scrubs credentials/cards/UPI VPAs/OTPs/phones/emails/secrets (`sanitize()`, `sanitizeNodeText()`) for Accessibility screen context, Tier 3 secondary fallback providers, and diagnostic reports. Direct BYOK Gemini chat sends the active user prompt and budgeted context over HTTPS to Google's API using the user's own key.
 - **HITL Safety & Execution:** Parsed intents pass through `HitlSafetyInterceptor.requiresConfirmation()`; sensitive actions pause coroutine dispatch behind a confirmation overlay before `GestureExecutor` (`clickAt()`, `performSwipe()`, `performGlobalAction()`) acts on the screen.
-- **Native Security & Offline Voice:** `CMakeLists.txt` compiles `native-lib.cpp` into 16KB page-aligned `jarvis_security` alongside `RaspManager`, `SecurityVault`, `GeminiKeyManager`, Room v7 + SQLCipher (`4.21.0`), and bundled `vosk-model-small-en-in` for offline wake-word listening via `VoiceAssistantController`.
+- **Native Security & Offline Voice:** `CMakeLists.txt` compiles `native-lib.cpp` (fail-closed JNI security scaffolding verified by `SecurityAuditRegressionTest`) into 16KB page-aligned `jarvis_security` alongside `RaspManager`, `SecurityVault`, `GeminiKeyManager`, Room v7 + SQLCipher (`4.21.0`), and bundled `vosk-model-small-en-in` for offline wake-word listening via `VoiceAssistantController`.
 - **Web Release Portal (`web/`):** Next.js `16.5.1` + React `19.3.1` app serving ABI guidance (`arm64-v8a`, `armeabi-v7a`, `x86_64`), QR phone transfer, and GitHub Releases checksums at `jarvis-maxai.vercel.app`.
 
 ## Key Files Index
@@ -50,5 +50,5 @@ npm --prefix web run dev
 ```bash
 # Android Device Install (via ADB)
 adb devices
-adb install -r JARVIS-v1.0.7-arm64-v8a-release.apk
+adb install -r JARVIS-v1.1.1-arm64-v8a-release.apk
 ```

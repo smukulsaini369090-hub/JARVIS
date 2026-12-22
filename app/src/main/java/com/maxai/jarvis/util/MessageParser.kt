@@ -4,8 +4,6 @@ package com.maxai.jarvis.util
 import android.content.Context
 import android.app.ActivityManager
 import androidx.annotation.VisibleForTesting
-import com.google.firebase.appcheck.FirebaseAppCheck
-import kotlinx.coroutines.tasks.await
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -399,17 +397,6 @@ object MessageParser {
         allowInlineQuotaWait: Boolean = true,
         hasExternalFallback: Boolean = false
     ): String? {
-        // Acquire Firebase App Check best-effort so non-Firebase debug/test environments stay functional.
-        runCatching {
-            val appCheckToken = FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
-            if (appCheckToken.token.isNotEmpty()) {
-                Timber.d("Firebase App Check Token successfully acquired for API Pipeline.")
-            }
-        }.onFailure { e ->
-            if (e is CancellationException) throw e
-            Timber.d("Proceeding without App Check token: ${e.message}")
-        }
-
         val keys = buildList {
             keyManager?.getAllApiKeys()?.let { addAll(it) }
             if (apiKey.isNotBlank()) add(apiKey.trim())

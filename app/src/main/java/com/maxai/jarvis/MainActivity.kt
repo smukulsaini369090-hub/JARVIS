@@ -13,6 +13,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -438,7 +440,6 @@ internal fun buildRuntimePermissions(
     supportsDirectTelephony: Boolean
 ): List<String> = buildList {
     add(Manifest.permission.RECORD_AUDIO)
-    add(Manifest.permission.CAMERA)
     add(Manifest.permission.READ_CONTACTS)
     if (supportsDirectTelephony) {
         add(Manifest.permission.SEND_SMS)
@@ -628,6 +629,13 @@ fun MainContent(
         )
     }
 
+    val noTransition: ContentTransform = EnterTransition.None togetherWith ExitTransition.None
+    val chatEntryMetadata = remember {
+        NavDisplay.transitionSpec { noTransition } +
+            NavDisplay.popTransitionSpec { noTransition } +
+            NavDisplay.predictivePopTransitionSpec { _ -> noTransition }
+    }
+
     val popTransition: AnimatedContentTransitionScope<*>.() -> ContentTransform = {
         if (reducedMotion) {
             fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
@@ -678,7 +686,10 @@ fun MainContent(
         popTransitionSpec = popTransition,
         predictivePopTransitionSpec = { _ -> popTransition(this) }
     ) { route ->
-        NavEntry(key = route) {
+        NavEntry(
+            key = route,
+            metadata = if (route is Route.Chat) chatEntryMetadata else emptyMap()
+        ) {
             when (route) {
                 is Route.Chat -> {
                     ChatScreen(
