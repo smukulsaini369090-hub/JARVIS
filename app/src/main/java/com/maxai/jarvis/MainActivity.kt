@@ -75,15 +75,15 @@ import com.maxai.jarvis.ui.EvalDashboardScreen
 import com.maxai.jarvis.ui.GeminiSetupScreen
 import com.maxai.jarvis.ui.HelpScreen
 import com.maxai.jarvis.ui.KnowledgeBaseScreen
-import com.maxai.jarvis.ui.LoginScreen
 import com.maxai.jarvis.ui.PersonalDetailsScreen
 import com.maxai.jarvis.ui.PrivacyPolicyScreen
 import com.maxai.jarvis.ui.ProfileScreen
 import com.maxai.jarvis.ui.ReportIssueScreen
-import com.maxai.jarvis.ui.SignupScreen
 import com.maxai.jarvis.ui.SplashScreen
 import com.maxai.jarvis.ui.SuggestionScreen
 import com.maxai.jarvis.ui.TermsOfServiceScreen
+import com.maxai.jarvis.ui.auth.AuthStep
+import com.maxai.jarvis.ui.auth.JarvisAuthScreen
 import com.maxai.jarvis.ui.theme.MAXAITheme
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxTheme
@@ -386,105 +386,50 @@ fun AuthNavigation(
     authRepository: AuthRepository,
     savedEmail: String?
 ) {
-    val backStack = rememberNavBackStack(if (savedEmail.isNullOrBlank()) Route.Signup else Route.Login)
     val coroutineScope = rememberCoroutineScope()
     var authError by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
-    val reducedMotion = MaxTheme.reducedMotion
 
-    fun replaceTop(target: Route) {
-        authError = null
-        if (backStack.lastOrNull() != target) {
-            if (backStack.isNotEmpty()) {
-                backStack[backStack.lastIndex] = target
-            } else {
-                backStack.add(target)
-            }
-        }
-    }
-
-    NavDisplay(
-        backStack = backStack,
-        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator()
-        ),
-        transitionSpec = {
-            if (reducedMotion) {
-                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
-            } else {
-                slideInHorizontally(
-                    animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
-                    initialOffsetX = { fullWidth -> fullWidth }
-                ) + fadeIn(animationSpec = MotionSpecs.standardTween(MotionSpecs.TransitionDurationMs, reducedMotion)) togetherWith
-                    slideOutHorizontally(
-                        animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
-                        targetOffsetX = { fullWidth -> -(fullWidth * 0.24f).toInt() }
-                    ) + fadeOut(animationSpec = MotionSpecs.standardTween(MotionSpecs.TransitionDurationMs, reducedMotion))
+    JarvisAuthScreen(
+        initialStep = if (savedEmail.isNullOrBlank()) AuthStep.SIGN_UP else AuthStep.SIGN_IN,
+        isLoading = isLoading,
+        errorMessage = authError,
+        initialEmail = savedEmail.orEmpty(),
+        onSignInSubmit = { email, pass ->
+            coroutineScope.launch {
+                authError = null
+                isLoading = true
+                val result = authRepository.login(email, pass)
+                if (result is AuthResult.Error) {
+                    authError = result.message
+                }
+                isLoading = false
             }
         },
-        popTransitionSpec = {
-            if (reducedMotion) {
-                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
-            } else {
-                slideInHorizontally(
-                    animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
-                    initialOffsetX = { fullWidth -> -(fullWidth * 0.24f).toInt() }
-                ) + fadeIn(animationSpec = MotionSpecs.standardTween(MotionSpecs.TransitionDurationMs, reducedMotion)) togetherWith
-                    slideOutHorizontally(
-                        animationSpec = MotionSpecs.iosPushSpring(reducedMotion),
-                        targetOffsetX = { fullWidth -> fullWidth }
-                    ) + fadeOut(animationSpec = MotionSpecs.standardTween(MotionSpecs.TransitionDurationMs, reducedMotion))
-            }
-        }
-    ) { route ->
-        NavEntry(key = route) {
-            when (route) {
-                is Route.Login -> {
-                    LoginScreen(
-                        isLoading = isLoading,
-                        errorMessage = authError,
-                        initialEmail = savedEmail.orEmpty(),
-                        onLoginSuccess = { email, pass ->
-                            coroutineScope.launch {
-                                authError = null
-                                isLoading = true
-                                val result = if (email == "BIOMETRIC_AUTH") {
-                                    authRepository.biometricLogin()
-                                } else {
-                                    authRepository.login(email, pass)
-                                }
-                                if (result is AuthResult.Error) {
-                                    authError = result.message
-                                }
-                                isLoading = false
-                            }
-                        },
-                        onNavigateToSignup = { replaceTop(Route.Signup) }
-                    )
+        onSignUpSubmit = { name, email, pass ->
+            coroutineScope.launch {
+                authError = null
+                isLoading = true
+                val result = authRepository.signup(name, email, pass)
+                if (result is AuthResult.Error) {
+                    authError = result.message
                 }
-                is Route.Signup -> {
-                    SignupScreen(
-                        isLoading = isLoading,
-                        errorMessage = authError,
-                        onSignupSuccess = { name, email, pass ->
-                            coroutineScope.launch {
-                                authError = null
-                                isLoading = true
-                                val result = authRepository.signup(name, email, pass)
-                                if (result is AuthResult.Error) {
-                                    authError = result.message
-                                }
-                                isLoading = false
-                            }
-                        },
-                        onNavigateToLogin = { replaceTop(Route.Login) }
-                    )
-                }
+                isLoading = false
             }
-        }
-    }
+        },
+        onBiometricSuccess = {
+            coroutineScope.launch {
+                authError = null
+                isLoading = true
+                val result = authRepository.biometricLogin()
+                if (result is AuthResult.Error) {
+                    authError = result.message
+                }
+                isLoading = false
+            }
+        },
+        onClearError = { authError = null }
+    )
 }
 
 @android.annotation.SuppressLint("InlinedApi")
