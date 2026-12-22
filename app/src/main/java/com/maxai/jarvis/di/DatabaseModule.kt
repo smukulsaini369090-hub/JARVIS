@@ -36,6 +36,7 @@ object DatabaseModule {
         )
             .openHelperFactory(factory)
             .addMigrations(AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
+            .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2, 3, 4)
 
         if (BuildConfig.DEBUG) {
             builder.fallbackToDestructiveMigration(dropAllTables = true)

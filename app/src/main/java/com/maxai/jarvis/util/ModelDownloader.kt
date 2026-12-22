@@ -156,6 +156,9 @@ object ModelDownloader {
     internal fun getMetaFile(baseDir: File, entry: LocalModelEntry): File =
         File(baseDir, entry.metaFileName)
 
+    internal fun getPartFile(baseDir: File, entry: LocalModelEntry): File =
+        File(baseDir, "${entry.localFileName}.part")
+
     fun isModelDownloaded(context: Context, type: ModelType): Boolean {
         val entry = LocalModelCatalog.findById(type.catalogId) ?: return false
         return isModelDownloaded(context.filesDir, entry)
@@ -167,7 +170,8 @@ object ModelDownloader {
     internal fun isModelDownloaded(baseDir: File, entry: LocalModelEntry): Boolean {
         val file = getModelFile(baseDir, entry)
         val meta = getMetaFile(baseDir, entry)
-        return file.exists() && !meta.exists() && file.length() == entry.sizeBytes
+        val part = getPartFile(baseDir, entry)
+        return file.exists() && !meta.exists() && !part.exists() && file.length() == entry.sizeBytes
     }
 
     fun getPartialDownloadBytes(context: Context, entry: LocalModelEntry): Long =
@@ -175,8 +179,8 @@ object ModelDownloader {
 
     internal fun getPartialDownloadBytes(baseDir: File, entry: LocalModelEntry): Long {
         val meta = getMetaFile(baseDir, entry)
-        val file = getModelFile(baseDir, entry)
-        if (!meta.exists() || !file.exists()) return 0L
+        val part = getPartFile(baseDir, entry)
+        if (!meta.exists() || !part.exists()) return 0L
         val parsed = runCatching { parseResumableMeta(meta.readText(), entry.id, entry.sizeBytes) }.getOrNull()
         return parsed?.downloadedBytes?.coerceIn(0L, entry.sizeBytes) ?: 0L
     }
@@ -260,14 +264,16 @@ object ModelDownloader {
 
     internal fun deleteModelFiles(baseDir: File, entry: LocalModelEntry): Boolean {
         val modelFile = getModelFile(baseDir, entry)
+        val partFile = getPartFile(baseDir, entry)
         val metaFile = getMetaFile(baseDir, entry)
         val deletedMain = runCatching { !modelFile.exists() || modelFile.delete() }.getOrDefault(false)
+        runCatching { if (partFile.exists()) partFile.delete() }
         runCatching { if (metaFile.exists()) metaFile.delete() }
         return deletedMain
     }
 
     /**
-     * Deletes ONLY incomplete/resumable model artifacts (those with a `.meta` file present).
+     * Deletes ONLY incomplete/resumable model artifacts (`.part` files or those with a `.meta` file).
      * Safe to invoke unconditionally during `LocalDataWiper.wipeAll()`.
      */
     fun clearPartialDownloads(context: Context): Int = clearPartialDownloads(context.filesDir)
@@ -276,6 +282,8 @@ object ModelDownloader {
         var removed = 0
         for (entry in LocalModelCatalog.ENTRIES) {
             val metaFile = getMetaFile(baseDir, entry)
+            val partFile = getPartFile(baseDir, entry)
+            if (partFile.exists() && runCatching { partFile.delete() }.getOrDefault(false)) removed++
             if (metaFile.exists()) {
                 val modelFile = getModelFile(baseDir, entry)
                 if (runCatching { metaFile.delete() }.getOrDefault(false)) removed++
@@ -291,7 +299,7 @@ object ModelDownloader {
     }
 
     /**
-     * Deletes ALL catalog models, partial `.meta` artifacts, and active model preference.
+     * Deletes ALL catalog models, partial `.part`/`.meta` artifacts, and active model preference.
      */
     fun deleteAllModels(context: Context): Int {
         stopDownload()
@@ -306,8 +314,10 @@ object ModelDownloader {
         var removed = 0
         for (entry in LocalModelCatalog.ENTRIES) {
             val modelFile = getModelFile(baseDir, entry)
+            val partFile = getPartFile(baseDir, entry)
             val metaFile = getMetaFile(baseDir, entry)
             if (modelFile.exists() && runCatching { modelFile.delete() }.getOrDefault(false)) removed++
+            if (partFile.exists() && runCatching { partFile.delete() }.getOrDefault(false)) removed++
             if (metaFile.exists() && runCatching { metaFile.delete() }.getOrDefault(false)) removed++
         }
         return removed
@@ -458,6 +468,7 @@ object ModelDownloader {
 
         _isDownloading.value = true
         val destinationFile = getModelFile(baseDir, entry)
+        val partFile = getPartFile(baseDir, entry)
         val metaFile = getMetaFile(baseDir, entry)
         var resumedBytes = 0L
         var totalSize = entry.sizeBytes
@@ -480,13 +491,16 @@ object ModelDownloader {
             } else {
                 null
             }
-            val chunkProgress = if (existingMeta != null && destinationFile.exists() && destinationFile.length() == totalSize) {
+            val chunkProgress = if (existingMeta != null && partFile.exists() && partFile.length() == totalSize) {
                 resumedBytes = existingMeta.downloadedBytes
                 existingMeta.chunkProgress.copyOf()
             } else {
-                if (metaFile.exists()) runCatching { metaFile.delete() }
-                if (!destinationFile.exists() || destinationFile.length() != totalSize) {
-                    RandomAccessFile(destinationFile, "rw").use { raf -> raf.setLength(totalSize) }
+                val initialMeta = serializeResumableMeta(
+                    ResumableDownloadMeta(modelId = entry.id, totalSize = totalSize, chunkProgress = LongArray(NUM_CHUNKS))
+                )
+                metaFile.writeText(initialMeta)
+                if (!partFile.exists() || partFile.length() != totalSize) {
+                    RandomAccessFile(partFile, "rw").use { raf -> raf.setLength(totalSize) }
                 }
                 LongArray(NUM_CHUNKS)
             }
@@ -512,7 +526,7 @@ object ModelDownloader {
                             httpClient = httpClient,
                             url = entry.downloadUrl,
                             modelId = entry.id,
-                            file = destinationFile,
+                            file = partFile,
                             metaFile = metaFile,
                             chunkIndex = i,
                             chunkBase = chunkBase,
@@ -527,12 +541,24 @@ object ModelDownloader {
             }
             jobs.awaitAll()
 
-            if (destinationFile.length() != totalSize) {
-                throw IllegalStateException("Downloaded file size mismatch: expected $totalSize got ${destinationFile.length()}")
+            if (partFile.length() != totalSize) {
+                throw IllegalStateException("Downloaded file size mismatch: expected $totalSize got ${partFile.length()}")
             }
 
             _downloadState.value = ModelDownloadState.Verifying(entry.id)
-            val digestHex = verifySha256(destinationFile, expectedSha256, metaFile)
+            val digestHex = verifySha256(partFile, expectedSha256, metaFile)
+            if (destinationFile.exists()) {
+                runCatching { destinationFile.delete() }
+            }
+            if (!partFile.renameTo(destinationFile)) {
+                runCatching { partFile.copyTo(destinationFile, overwrite = true) }
+                runCatching { partFile.delete() }
+            }
+            if (!destinationFile.exists() || destinationFile.length() != totalSize) {
+                runCatching { destinationFile.delete() }
+                runCatching { metaFile.delete() }
+                throw IOException("Failed to finalize verified model file ${entry.id}")
+            }
             Timber.i("Model download verified (${entry.id}, ${destinationFile.length()} bytes, sha256=${digestHex.take(12)}...)")
 
             runCatching { metaFile.delete() }

@@ -259,14 +259,16 @@ class LocalModelCatalogAndDownloaderTest {
                 )
             )
 
-            // Seed pre-existing partial bytes for chunk 0 & first 40 bytes of chunk 1
+            // Seed pre-existing partial bytes inside .part for chunk 0 & first 40 bytes of chunk 1
             val modelFile = ModelDownloader.getModelFile(tempDir, entry)
+            val partFile = ModelDownloader.getPartFile(tempDir, entry)
             val metaFile = ModelDownloader.getMetaFile(tempDir, entry)
             val seeded = ByteArray(payload.size)
             System.arraycopy(payload, 0, seeded, 0, 140)
-            modelFile.writeBytes(seeded)
+            partFile.writeBytes(seeded)
             metaFile.writeText(raw)
             assertEquals(140L, ModelDownloader.getPartialDownloadBytes(tempDir, entry))
+            assertFalse("Incomplete .part download must never appear ready", ModelDownloader.isModelDownloaded(tempDir, entry))
 
             val seenRanges = CopyOnWriteArrayList<String>()
             val ok = ModelDownloader.downloadModelInternal(
@@ -278,11 +280,49 @@ class LocalModelCatalogAndDownloaderTest {
             assertTrue("Expected resumed download to succeed", ok)
             assertTrue(ModelDownloader.downloadState.value is ModelDownloadState.Completed)
             assertFalse("Completed download must remove .meta", metaFile.exists())
+            assertFalse("Completed download must remove .part after atomic rename", partFile.exists())
             assertTrue(ModelDownloader.isModelDownloaded(tempDir, entry))
             assertEquals(entry.sha256, ModelDownloader.computeSha256(modelFile))
             // Chunk 0 (0-99) must NOT be re-requested; chunk 1 must resume at byte 140
             assertFalse("Chunk 0 should have been skipped on resume", seenRanges.any { it.startsWith("bytes=0-") })
             assertTrue("Chunk 1 should resume at bytes=140-199", seenRanges.contains("bytes=140-199"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `crash recovery treats full-size part file as NOT downloaded until SHA-256 verified and renamed`() = runTest {
+        val tempDir = Files.createTempDirectory("model_dl_crash_recovery").toFile()
+        try {
+            val payload = ByteArray(1024) { (it % 89).toByte() }
+            val entry = makeTestEntry(payload, id = "crash_recovery_model")
+            val partFile = ModelDownloader.getPartFile(tempDir, entry)
+            val modelFile = ModelDownloader.getModelFile(tempDir, entry)
+
+            // Simulate process crash right after pre-allocation before .meta delete or rename
+            partFile.writeBytes(ByteArray(payload.size))
+            assertFalse(
+                "Zero-filled .part matching exact size must never be reported downloaded",
+                ModelDownloader.isModelDownloaded(tempDir, entry)
+            )
+            assertFalse(modelFile.exists())
+
+            // Simulate stale full-size modelFile coexisting with leftover .part artifact
+            modelFile.writeBytes(payload)
+            assertFalse(
+                "Leftover .part must keep isModelDownloaded false until finalized",
+                ModelDownloader.isModelDownloaded(tempDir, entry)
+            )
+
+            // Verify clearPartialDownloads removes real catalog .part artifacts while preserving verified model files
+            val catalogEntry = LocalModelCatalog.findById(LocalModelCatalog.DEFAULT_MODEL_ID)!!
+            val catalogPart = ModelDownloader.getPartFile(tempDir, catalogEntry).apply { writeBytes(ByteArray(32)) }
+            val catalogModel = ModelDownloader.getModelFile(tempDir, catalogEntry).apply { writeBytes(ByteArray(64)) }
+            assertFalse(ModelDownloader.isModelDownloaded(tempDir, catalogEntry))
+            ModelDownloader.clearPartialDownloads(tempDir)
+            assertFalse(catalogPart.exists())
+            assertTrue(catalogModel.exists())
         } finally {
             tempDir.deleteRecursively()
         }
