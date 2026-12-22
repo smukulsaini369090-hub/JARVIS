@@ -5,8 +5,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -116,8 +116,8 @@ fun OverlayMaxTheme(
     content: @Composable () -> Unit
 ) {
     if (preferenceManager != null) {
-        val rawMode by preferenceManager.themeMode.collectAsState(initial = MaxThemeMode.SYSTEM.storageValue)
-        val dynamicColor by preferenceManager.isDynamicColorEnabled.collectAsState(initial = false)
+        val rawMode by preferenceManager.themeMode.collectAsStateWithLifecycle(initialValue = MaxThemeMode.SYSTEM.storageValue)
+        val dynamicColor by preferenceManager.isDynamicColorEnabled.collectAsStateWithLifecycle(initialValue = false)
         MAXAITheme(
             themeMode = MaxThemeMode.fromStorage(rawMode),
             dynamicColor = dynamicColor,

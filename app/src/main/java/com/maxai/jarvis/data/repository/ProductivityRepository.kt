@@ -9,6 +9,7 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import com.maxai.jarvis.data.db.NoteDao
 import com.maxai.jarvis.data.model.Note
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.tasks.await
@@ -136,6 +137,8 @@ class ProductivityRepository @Inject constructor(
                 val result = translator.translate(text).await()
                 translator.close()
                 result
+            } catch (c: CancellationException) {
+                throw c
             } catch (e: Exception) {
                 Timber.e(e, "Translation Error")
                 "Translation failed. Please check your internet for the first-time model download."

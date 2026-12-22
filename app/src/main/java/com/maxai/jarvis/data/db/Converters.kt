@@ -4,6 +4,7 @@ import androidx.room.TypeConverter
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.maxai.jarvis.data.model.CustomStep
+import timber.log.Timber
 import java.lang.reflect.Type
 
 class Converters {
@@ -21,6 +22,10 @@ class Converters {
     @TypeConverter
     fun toCustomStepList(value: String?): List<CustomStep>? {
         if (value.isNullOrBlank()) return null
-        return gson.fromJson(value, customStepListType)
+        return runCatching {
+            gson.fromJson<List<CustomStep>?>(value, customStepListType)
+        }.onFailure { error ->
+            Timber.w(error, "Corrupt CustomStep JSON; returning empty list")
+        }.getOrElse { emptyList() }
     }
 }

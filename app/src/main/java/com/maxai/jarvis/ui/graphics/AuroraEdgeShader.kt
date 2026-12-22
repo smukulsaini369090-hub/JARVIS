@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -208,7 +208,7 @@ fun resolveAuraRenderMode(
 fun rememberAuraRenderMode(status: MaxAiStatus): AuraRenderMode {
     val context = LocalContext.current
     val systemReducedMotion = rememberSystemReducedMotion()
-    val isThrottling by ThermalMonitor.isThrottling.collectAsState()
+    val isThrottling by ThermalMonitor.isThrottling.collectAsStateWithLifecycle()
     val tier = remember(context) { CompatibilityManager.getPerformanceTier(context) }
 
     return remember(status::class, systemReducedMotion, isThrottling, tier) {

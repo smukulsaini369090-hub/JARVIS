@@ -22,6 +22,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 
@@ -56,6 +58,10 @@ object MessageParser {
     @Volatile
     private var unloadPending: Boolean = false
     private val generationEpoch = AtomicLong(0L)
+    private val isNativeInferenceInFlight = AtomicBoolean(false)
+    private val llmExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "MaxAi-LocalLlm").apply { isDaemon = true }
+    }
     private val quarantinedModelReasons = ConcurrentHashMap<String, String>()
     private val llmMutex = Mutex()
     private var idleReleaseJob: Job? = null
@@ -217,7 +223,52 @@ object MessageParser {
         }
     }
 
+    @VisibleForTesting
+    internal suspend fun <T> runOnBoundedExecutorWithTimeout(
+        timeoutMs: Long,
+        onFinallyOnWorker: () -> Unit = {},
+        block: () -> T
+    ): T? {
+        if (!isNativeInferenceInFlight.compareAndSet(false, true)) {
+            return null
+        }
+        return withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine<T?> { cont ->
+                val future = try {
+                    llmExecutor.submit {
+                        try {
+                            val result = block()
+                            if (cont.isActive) {
+                                cont.resumeWith(Result.success(result))
+                            }
+                        } catch (t: Throwable) {
+                            if (cont.isActive) {
+                                cont.resumeWith(Result.failure(t))
+                            }
+                        } finally {
+                            runCatching { onFinallyOnWorker() }
+                            isNativeInferenceInFlight.set(false)
+                        }
+                    }
+                } catch (e: Exception) {
+                    isNativeInferenceInFlight.set(false)
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.failure(e))
+                    }
+                    return@suspendCancellableCoroutine
+                }
+                cont.invokeOnCancellation {
+                    future.cancel(true)
+                }
+            }
+        }
+    }
+
     private fun closeLlmUnlocked() {
+        if (isNativeInferenceInFlight.get()) {
+            unloadPending = true
+            return
+        }
         runCatching { llmInference?.close() }
         llmInference = null
         loadedModelId = null
@@ -231,10 +282,20 @@ object MessageParser {
     ): Pair<LocalModelEntry, String>? = withContext(Dispatchers.IO) {
         val myEpoch = generationEpoch.get()
         llmMutex.withLock {
-            if (myEpoch != generationEpoch.get()) return@withLock null
+            if (myEpoch != generationEpoch.get() || isNativeInferenceInFlight.get()) return@withLock null
             val (entry, llm) = ensureLlmInitializedLocked(context) ?: return@withLock null
             try {
-                val reply = withTimeoutOrNull(timeoutMs) {
+                val reply = runOnBoundedExecutorWithTimeout(
+                    timeoutMs = timeoutMs,
+                    onFinallyOnWorker = {
+                        if (myEpoch != generationEpoch.get() || unloadPending) {
+                            runCatching { llmInference?.close() }
+                            llmInference = null
+                            loadedModelId = null
+                            unloadPending = false
+                        }
+                    }
+                ) {
                     llm.generateResponse(prompt)
                 }
                 if (myEpoch != generationEpoch.get() || unloadPending) {
@@ -602,6 +663,8 @@ object MessageParser {
             if (suggestion != null && action != null) {
                 return@withContext Pair(suggestion, action)
             }
+        } catch (c: CancellationException) {
+            throw c
         } catch (_: GeminiQuotaExceededException) {
             Timber.w("Gemini Quota Exceeded (Shopping). Cooling down.")
             nextRetryTime.set(System.currentTimeMillis() + 60000L)
@@ -666,6 +729,8 @@ object MessageParser {
                 response.contains("SYSTEM") -> NotificationCategory.SYSTEM
                 else -> NotificationCategory.UNCERTAIN
             }
+        } catch (c: CancellationException) {
+            throw c
         } catch (_: GeminiQuotaExceededException) {
             Timber.w("Gemini Quota Exceeded (Classification). Cooling down for 60s.")
             nextRetryTime.set(System.currentTimeMillis() + 60000L)

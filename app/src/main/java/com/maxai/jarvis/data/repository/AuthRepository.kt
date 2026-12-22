@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import com.maxai.jarvis.data.db.UserDao
 import com.maxai.jarvis.data.model.User
 import com.maxai.jarvis.util.PreferenceManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -54,6 +55,8 @@ class AuthRepository @Inject constructor(
             userDao.insertUser(newUser)
             preferenceManager.signupUser(name.trim(), normalizedEmail, "SECURE_STORAGE_MANAGED")
             AuthResult.Success
+        } catch (c: CancellationException) {
+            throw c
         } catch (e: Exception) {
             AuthResult.Error(e.message ?: "Signup failed")
         }
@@ -107,6 +110,8 @@ class AuthRepository @Inject constructor(
                 preferenceManager.recordAuthFailure(normalizedEmail, updatedAttempts, currentTime)
                 AuthResult.Error("Invalid password")
             }
+        } catch (c: CancellationException) {
+            throw c
         } catch (e: Exception) {
             AuthResult.Error(e.message ?: "Login failed")
         }
@@ -128,6 +133,8 @@ class AuthRepository @Inject constructor(
             preferenceManager.setLoggedIn(false)
             preferenceManager.setActiveUser("", "")
             AuthResult.Success
+        } catch (c: CancellationException) {
+            throw c
         } catch (e: Exception) {
             AuthResult.Error(e.message ?: "Failed to delete account")
         }

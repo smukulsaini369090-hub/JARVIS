@@ -14,7 +14,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -154,7 +154,7 @@ fun rememberSystemReducedMotion(): Boolean {
 fun rememberReducedMotion(): Boolean {
     if (LocalInspectionMode.current) return false
     val systemReduced = rememberSystemReducedMotion()
-    val isThrottling by ThermalMonitor.isThrottling.collectAsState()
+    val isThrottling by ThermalMonitor.isThrottling.collectAsStateWithLifecycle()
     return systemReduced || isThrottling
 }
 
