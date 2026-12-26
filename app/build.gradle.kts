@@ -204,7 +204,7 @@ dependencies {
     implementation(libs.hilt.navigation.compose)
     "ksp"(libs.hilt.compiler)
     implementation(libs.okhttp)
-    implementation("androidx.work:work-runtime-ktx:2.11.2")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation(libs.gdt.runtime)
 
     testImplementation(libs.androidx.core)
