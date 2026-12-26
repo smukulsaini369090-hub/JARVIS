@@ -71,6 +71,14 @@ object PiiMaskingEngine {
         "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}"
     )
 
+    private val UPI_VPA_PATTERN = Regex(
+        "(?i)\\b[a-z0-9._-]{2,}@(?:okaxis|okhdfcbank|okicici|oksbi|ybl|ibl|axl|paytm|upi|apl|icici|sbi|hdfcbank)\\b"
+    )
+
+    private val OTP_PATTERN = Regex(
+        "(?i)(?:\\b(?:otp|one[-\\s]?time(?:\\s+password|\\s+passcode)?|verification\\s+code|security\\s+code|auth(?:entication)?\\s+code|login\\s+code)\\b[^\\d\\n]{0,20})(\\d{4,8})\\b|\\b(\\d{4,8})(?=[^\\d\\n]{0,16}\\b(?:is\\s+your\\s+)?(?:otp|verification\\s+code|security\\s+code|one[-\\s]?time)\\b)"
+    )
+
     private val PHONE_PATTERN = Regex(
         "(?:\\+?\\d{1,3}[-.\\s]?)?\\(?\\d{3}\\)?[-.\\s]?\\d{3}[-.\\s]?\\d{4}|\\b[6-9]\\d{9}\\b"
     )
@@ -114,9 +122,22 @@ object PiiMaskingEngine {
         if (text.isNullOrBlank()) return ""
 
         return text
+            .replace(AUTH_HEADER_PATTERN) { match ->
+                val prefix = match.groupValues[1].ifEmpty { match.groupValues[2] }
+                "${prefix}[REDACTED_SECRET]"
+            }
+            .replace(BEARER_TOKEN_PATTERN, "Bearer [REDACTED_SECRET]")
+            .replace(QUERY_SECRET_PATTERN) { match -> "${match.groupValues[1]}[REDACTED_SECRET]" }
+            .replace(SECRET_KEY_PATTERN, "[REDACTED_API_KEY]")
             .replace(CARD_PATTERN, "[REDACTED_CARD]")
+            .replace(UPI_VPA_PATTERN, "[REDACTED_UPI]")
             .replace(EMAIL_PATTERN, "[REDACTED_EMAIL]")
             .replace(GOVT_ID_PATTERN, "[REDACTED_GOVT_ID]")
+            .replace(OTP_PATTERN) { match ->
+                val full = match.value
+                val digits = match.groupValues[1].ifEmpty { match.groupValues[2] }
+                if (digits.isNotEmpty()) full.replace(digits, "[REDACTED_OTP]") else "[REDACTED_OTP]"
+            }
             .replace(PHONE_PATTERN, "[REDACTED_PHONE]")
     }
 

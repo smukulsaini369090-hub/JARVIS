@@ -3,7 +3,6 @@ package com.maxai.jarvis.data.repository
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import com.google.firebase.appcheck.FirebaseAppCheck
 import com.maxai.jarvis.data.model.NotificationCategory
 import com.maxai.jarvis.data.remote.FallbackProviderException
 import com.maxai.jarvis.data.remote.GeminiContentTurn
@@ -31,7 +30,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.tasks.await
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -277,14 +275,6 @@ class AiRepository private constructor(
                 )
             )
             return@flow
-        }
-
-        // Acquire App Check best-effort so non-Firebase debug/test environments stay functional.
-        runCatching {
-            FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
-        }.onFailure { e ->
-            if (e is CancellationException) throw e
-            Timber.d("Chat stream proceeding without App Check token: ${e.message}")
         }
 
         val isJarvis = runCatching { preferenceManager.isJarvisVoiceEnabled.first() }.getOrDefault(false)

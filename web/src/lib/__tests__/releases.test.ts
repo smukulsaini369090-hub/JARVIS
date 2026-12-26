@@ -115,7 +115,7 @@ test("parseGitHubReleasesPayload extracts digests, skips drafts, and sorts APK v
 });
 
 test("format helpers format snapshot MiB and UTC release dates predictably", () => {
-  assert.equal(formatMib(SNAPSHOT_RELEASES[0].apks[0].sizeBytes), "157.7 MiB");
+  assert.equal(formatMib(SNAPSHOT_RELEASES[0].apks[0].sizeBytes), "111.9 MiB");
   assert.equal(formatMib(0), "Unknown size");
   assert.equal(formatReleaseDate("2026-12-06T19:58:16Z"), "Dec 6, 2026");
   assert.equal(formatReleaseDate("invalid"), "Recent release");

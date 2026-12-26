@@ -71,9 +71,9 @@ private fun rememberOrbPalette(status: MaxAiStatus): OrbPalette {
     return remember(status::class, themeColors) {
         when (status) {
             is MaxAiStatus.Listening -> OrbPalette(
-                inner = MaxPalette.AuroraCyan,
-                outer = MaxPalette.AuroraBlue,
-                ring = MaxPalette.AuroraCyan.copy(alpha = 0.7f)
+                inner = MaxPalette.AuroraSky,
+                outer = MaxPalette.AuroraIndigo,
+                ring = MaxPalette.AuroraSky.copy(alpha = 0.72f)
             )
             is MaxAiStatus.Dictating -> OrbPalette(
                 inner = MaxPalette.AuroraCyan,
@@ -81,9 +81,9 @@ private fun rememberOrbPalette(status: MaxAiStatus): OrbPalette {
                 ring = MaxPalette.Emerald400.copy(alpha = 0.7f)
             )
             is MaxAiStatus.Processing, is MaxAiStatus.Executing -> OrbPalette(
-                inner = MaxPalette.AuroraBlue,
-                outer = MaxPalette.AuroraIndigo,
-                ring = MaxPalette.AuroraBlue.copy(alpha = 0.65f)
+                inner = MaxPalette.AuroraIndigo,
+                outer = MaxPalette.AuroraSky,
+                ring = MaxPalette.AuroraIndigo.copy(alpha = 0.68f)
             )
             is MaxAiStatus.Error -> OrbPalette(
                 inner = MaxPalette.AuroraCoral,
@@ -91,9 +91,9 @@ private fun rememberOrbPalette(status: MaxAiStatus): OrbPalette {
                 ring = MaxPalette.AuroraCoral.copy(alpha = 0.7f)
             )
             else -> OrbPalette(
-                inner = themeColors.accent,
-                outer = themeColors.accentSubtle,
-                ring = themeColors.borderStrong
+                inner = MaxPalette.AuroraIndigo,
+                outer = MaxPalette.AuroraSky.copy(alpha = 0.65f),
+                ring = themeColors.accentText.copy(alpha = 0.42f)
             )
         }
     }

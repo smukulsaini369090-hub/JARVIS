@@ -13,27 +13,27 @@ Powered by advanced Prompt Engineering and the Gemini API, it seamlessly parses 
 
 ---
 
-## 📦 Download & Install Latest Android App (`v1.0.7`)
+## 📦 Download & Install Latest Android App (`v1.1.1`)
 
 > **Official Download & QR Verification Portal:** **[jarvis-maxai.vercel.app](https://jarvis-maxai.vercel.app)** — pick your device ABI, scan the desktop-to-phone QR code, verify SHA-256 checksums, and follow guided fresh or upgrade steps.
 
-Installable APKs are published in **[GitHub Releases (`v1.0.7`)](https://github.com/smukulsaini369090-hub/JARVIS/releases/latest)** with **per-ABI splits** so modern 64-bit Android phones only download `111.6 MiB` instead of `451 MiB`. All APKs are signed with **one permanent repository signing key** (`apksigner`, seamless in-place OTA updates from `v1.0.4+`), **16KB page-aligned** (`zipalign -P 16`), contain zero baked-in API keys (`DEFAULT_GEMINI_KEY=""`), and include **pre-install signature mismatch guard + Save APK / App Info flow**, **zero-lag Compose + ART Baseline Profiles (`ProfileInstaller`)**, **Apple iOS-calibrated spring parallax transitions**, **32ms SSE stream coalescing**, and **self-healing Direct Gemini REST API (`gemini-3.5-flash-lite` + dynamic `/v1beta/models` failover)** for **Android 10+ (API 29+)**.
+Installable APKs are published in **[GitHub Releases (`v1.1.1`)](https://github.com/smukulsaini369090-hub/JARVIS/releases/latest)** with **per-ABI splits** so modern 64-bit Android phones only download `111.9 MiB` instead of `451 MiB`. All APKs are signed with **one permanent repository signing key** (`apksigner`, seamless in-place OTA updates from `v1.0.4+`), **16KB page-aligned** (`zipalign -P 16`), contain zero baked-in API keys (`DEFAULT_GEMINI_KEY=""`), and include the **Apple iOS Liquid Glass & HIG redesign**, **dual-theme `JarvisAuthScreen`**, **6-Tier AI Failover**, **pre-install signature mismatch guard + Save APK / App Info flow**, **ART Baseline Profiles (`ProfileInstaller`)**, and **32ms SSE stream coalescing** for **Android 10+ (API 29+)**.
 
 | Variant | Application ID | Size | Notes | Download |
 | :--- | :--- | :--- | :--- | :--- |
-| **ARM64 Release** *(Recommended for 99% of Android phones)* | `com.maxai.assistant` | `111.6 MiB` | Permanent signing key, R8 minified + shrunk, `isDebuggable=false`, ART profile | **[Download `JARVIS-v1.0.7-arm64-v8a-release.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.7/JARVIS-v1.0.7-arm64-v8a-release.apk)** |
-| **ARMv7 32-bit Release** | `com.maxai.assistant` | `93.4 MiB` | Permanent signing key, R8 minified + shrunk for 32-bit ARM devices | **[Download `JARVIS-v1.0.7-armeabi-v7a-release.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.7/JARVIS-v1.0.7-armeabi-v7a-release.apk)** |
-| **ARM64 Debug** *(Safest fallback if R8 is untested on your OEM)* | `com.maxai.assistant.debug` | `195.2 MiB` | Signed with the same permanent repository key, `isDebuggable=true`, zero R8 stripping | **[Download `JARVIS-v1.0.7-arm64-v8a-debug.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.7/JARVIS-v1.0.7-arm64-v8a-debug.apk)** |
-| **Checksums** | — | — | CI-verified SHA-256 checksums for every release asset | **[Download `SHA256SUMS.txt`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.7/SHA256SUMS.txt)** |
+| **ARM64 Release** *(Recommended for 99% of Android phones)* | `com.maxai.assistant` | `111.9 MiB` | Permanent signing key, R8 minified + shrunk, `isDebuggable=false`, ART profile | **[Download `JARVIS-v1.1.1-arm64-v8a-release.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.1.1/JARVIS-v1.1.1-arm64-v8a-release.apk)** |
+| **ARMv7 32-bit Release** | `com.maxai.assistant` | `93.7 MiB` | Permanent signing key, R8 minified + shrunk for 32-bit ARM devices | **[Download `JARVIS-v1.1.1-armeabi-v7a-release.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.1.1/JARVIS-v1.1.1-armeabi-v7a-release.apk)** |
+| **ARM64 Debug** *(Safest fallback if R8 is untested on your OEM)* | `com.maxai.assistant.debug` | `196.3 MiB` | Signed with the same permanent repository key, `isDebuggable=true`, zero R8 stripping | **[Download `JARVIS-v1.1.1-arm64-v8a-debug.apk`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.1.1/JARVIS-v1.1.1-arm64-v8a-debug.apk)** |
+| **Checksums** | — | — | CI-verified SHA-256 checksums for every release asset | **[Download `SHA256SUMS.txt`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.1.1/SHA256SUMS.txt)** |
 
 ### Quick Install Steps
-1. **Upgrading from `v1.0.3` or earlier?** Because `v1.0.0–v1.0.3` used ephemeral per-build certificates, **uninstall that earlier build once** before installing `v1.0.7`. Starting with `v1.0.4`, every release uses the same permanent certificate so `v1.0.7+` installs seamlessly in-place inside the app.
+1. **Upgrading from `v1.0.3` or earlier?** Because `v1.0.0–v1.0.3` used ephemeral per-build certificates, **uninstall that earlier build once** before installing `v1.1.1`. Starting with `v1.0.4`, every release uses the same permanent certificate so `v1.0.4+` installs seamlessly in-place inside the app.
 2. Download the matching APK above onto your Android 10+ device (most modern phones use `arm64-v8a`, or browse the [Releases page](https://github.com/smukulsaini369090-hub/JARVIS/releases)).
 3. Allow **Install unknown apps** for your browser or file manager when prompted, then tap **Install**.
 4. Open **MAX AI Assistant**, complete onboarding permissions (Accessibility, Overlay, Microphone as needed), and enter your own Gemini API key in **Settings / Onboarding** (BYOK). Future releases notify automatically inside the app with ABI-matched 1-tap SHA-256 verified install.
-5. Verify integrity against [`SHA256SUMS.txt`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.0.7/SHA256SUMS.txt) attached to the release.
+5. Verify integrity against [`SHA256SUMS.txt`](https://github.com/smukulsaini369090-hub/JARVIS/releases/download/v1.1.1/SHA256SUMS.txt) attached to the release.
 
-> Note: If you encounter any OEM-specific R8 issue with `JARVIS-v1.0.7-arm64-v8a-release.apk`, install `JARVIS-v1.0.7-arm64-v8a-debug.apk` instead; both variants carry consistent permanent certificates across future updates.
+> Note: If you encounter any OEM-specific R8 issue with `JARVIS-v1.1.1-arm64-v8a-release.apk`, install `JARVIS-v1.1.1-arm64-v8a-debug.apk` instead; both variants carry consistent permanent certificates across future updates.
 
 ---
 
@@ -42,8 +42,8 @@ Installable APKs are published in **[GitHub Releases (`v1.0.7`)](https://github.
 Designed to exceed the rigorous standards of elite AI companies, MAX AI implements crucial safety, optimization, and evaluation pipelines natively on-device.
 
 ### 🛡️ Zero-Latency PII Masking & Privacy Halts
-* **Compiled Regex Engine**: Runs on the main Accessibility thread without jank. Instantly detects and masks Credit Cards, Emails, Phone Numbers, and Passwords (`[REDACTED_PASSWORD]`) before payloads reach the LLM.
-* **Financial No-Go Zones**: Hardcoded interception halts parsing entirely if sensitive banking packages (e.g., GPay, PayPal) are detected in the foreground.
+* **Compiled Regex Engine (`PiiMaskingEngine`)**: Accessibility screen context, Tier 3 secondary cloud fallback prompts/history, and exported diagnostic logs pass through pre-compiled regex redaction covering Credit Cards, UPI VPAs, contextual OTPs, Emails, Phone Numbers, Government IDs, Passwords (`[REDACTED_PASSWORD]`), and API/Bearer secrets. Direct BYOK Gemini chat sends the active user prompt and budgeted context directly over HTTPS using your own Gemini key (see `PrivacyPolicyScreen.kt`).
+* **Financial No-Go Zones**: Hardcoded interception halts parsing entirely if sensitive banking packages (e.g., GPay, PayPal, PhonePe, Paytm, BHIM) are detected in the foreground.
 
 ### 🛑 Human-In-The-Loop (HITL) Safety Guardrails
 * **Action Interception**: All intent payloads generated by the LLM are evaluated locally before execution.
@@ -166,7 +166,7 @@ JARVIS/
 │       ├── AndroidManifest.xml           # Accessibility, NotificationListener, VoiceInteraction, Foreground & Tile services
 │       ├── cpp/
 │       │   ├── CMakeLists.txt            # Native `jarvis_security` shared library with 16KB page-size alignment
-│       │   └── native-lib.cpp            # Native JNI RASP / security helper implementation
+│       │   └── native-lib.cpp            # Fail-closed native JNI security scaffolding (retained for SecurityAuditRegressionTest & 16KB ELF verification)
 │       ├── assets/
 │       │   ├── command_catalog.json      # Built-in voice/automation command catalog
 │       │   └── vosk-model-small-en-in/   # Offline Indian-English Vosk speech recognition acoustic/graph model
@@ -209,8 +209,8 @@ JARVIS/
 # Verify device connection via Android Platform Tools (ADB)
 adb devices
 
-# Install matched release APK from GitHub Releases v1.0.7
-adb install -r JARVIS-v1.0.7-arm64-v8a-release.apk
+# Install matched release APK from GitHub Releases v1.1.1
+adb install -r JARVIS-v1.1.1-arm64-v8a-release.apk
 ```
 On Android 13+ after sideloading an APK, if **Accessibility** shows *"Restricted setting"*: open **Settings -> Apps -> MAX AI Assistant -> `⋮` (top-right menu) -> Allow restricted settings**, then enable Accessibility and Display Over Other Apps.
 
@@ -256,7 +256,7 @@ npm --prefix web run dev
   - `direct` (`CAN_SELF_UPDATE=true`): Enables in-app GitHub Release OTA update checks via `AppUpdateRepository` with SHA-256 verification.
   - `play` (`CAN_SELF_UPDATE=false`): Play Store compliant flavor disabling external APK self-updates.
 - **API Key Security (`GeminiKeyManager`):** Keys entered by the user in `GeminiSetupScreen` are encrypted via hardware-backed `EncryptedSharedPreferences` / AES-256 GCM. Local `DEFAULT_GEMINI_KEY` injection in `app/build.gradle.kts` applies only to `debug` builds; `release` always compiles `DEFAULT_GEMINI_KEY=""`.
-- **Database Encryption (`DatabaseModule` + `DatabaseKeyProvider`):** Room v5 database is encrypted at rest using SQLCipher (`4.21.0`).
+- **Database Encryption (`DatabaseModule` + `DatabaseKeyProvider`):** Room v7 database is encrypted at rest using SQLCipher (`4.21.0`). Legacy v1–v4 upgrades fall back cleanly; v5→v6→v7 migrations are strictly non-destructive.
 
 ---
 
@@ -265,7 +265,7 @@ npm --prefix web run dev
 - **"App not installed as package appears to be invalid / conflicts with existing package":** Releases `v1.0.0–v1.0.3` used ephemeral keys; uninstall the old app once, then install `v1.0.4+` cleanly.
 - **Gradle NDK / CMake failure (`CMake '3.22.1' was not found`):** Open Android Studio **SDK Manager -> SDK Tools** and install **CMake 3.22.1**, **NDK 28.2.13676358**, and **Android SDK Platform 37**.
 - **Accessibility permission toggles off or restricted on Android 13+:** Open System Settings -> Apps -> MAX AI Assistant -> `⋮` -> **Allow restricted settings**, then re-enable **Accessibility Service**.
-- **R8 crash on specific OEM ROMs:** Install `JARVIS-v1.0.7-arm64-v8a-debug.apk` (`isDebuggable=true`, un-shrunk) which shares the same permanent release signing compatibility behavior across updates.
+- **R8 crash on specific OEM ROMs:** Install `JARVIS-v1.1.1-arm64-v8a-debug.apk` (`isDebuggable=true`, un-shrunk) which shares the same permanent release signing compatibility behavior across updates.
 
 ---
 

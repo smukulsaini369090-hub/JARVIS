@@ -4,6 +4,13 @@ import {
   RELEASE_SIGNING_CERT_SHA256,
 } from "./releases.ts";
 
+export function sanitizeMarkdownPath(rawPathname: string): string {
+  return rawPathname
+    .replace(/[`\r\n]/g, "")
+    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .slice(0, 200);
+}
+
 export function prefersMarkdown(
   acceptHeader: string | null | undefined
 ): boolean {

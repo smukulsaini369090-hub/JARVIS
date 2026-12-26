@@ -266,7 +266,7 @@ class MaxWakeWordService : Service() {
         return NotificationCompat.Builder(this, channelId)
             .setContentTitle("MAX AI Active")
             .setContentText(contentText)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_qs_max_ai)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(android.R.drawable.ic_media_play, "Wake Max", wakeIntent)
@@ -439,7 +439,7 @@ class MaxWakeWordService : Service() {
                 val failureNotification = NotificationCompat.Builder(this, channelId)
                     .setContentTitle(FAILURE_NOTIFICATION_TITLE)
                     .setContentText(FAILURE_NOTIFICATION_TEXT)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_qs_max_ai)
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setAutoCancel(true)
                     .build()
@@ -469,22 +469,16 @@ class MaxWakeWordService : Service() {
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
                     )
                 } else {
-                    Timber.e("MaxWakeWordService: Cannot start foreground with microphone type - RECORD_AUDIO not granted")
-                    startForeground(notificationId, notification)
+                    val error = SecurityException("RECORD_AUDIO permission not granted for microphone foreground service")
+                    Timber.e(error, "MaxWakeWordService: Cannot start foreground without RECORD_AUDIO")
+                    handleWakeWordStartupFailure(error)
                 }
             } else {
                 startForeground(notificationId, notification)
             }
         } catch (e: SecurityException) {
-            Timber.e(e, "MaxWakeWordService: SecurityException while starting foreground service. Falling back to standard notification.")
-            // Fallback: Try starting without the microphone type if allowed by system, 
-            // but Vosk will likely fail later when opening the mic.
-            try {
-                startForeground(notificationId, notification)
-            } catch (e2: Exception) {
-                Timber.e(e2, "MaxWakeWordService: Critical failure starting foreground service.")
-                stopSelf()
-            }
+            Timber.e(e, "MaxWakeWordService: SecurityException while starting microphone foreground service.")
+            handleWakeWordStartupFailure(e)
         }
     }
 

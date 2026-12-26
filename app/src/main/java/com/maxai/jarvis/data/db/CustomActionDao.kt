@@ -9,7 +9,7 @@ interface CustomActionDao {
     @Query("SELECT * FROM custom_actions")
     fun getAllCustomActions(): Flow<List<CustomAction>>
 
-    @Query("SELECT * FROM custom_actions WHERE command LIKE :command LIMIT 1")
+    @Query("SELECT * FROM custom_actions WHERE LOWER(command) = LOWER(:command) LIMIT 1")
     suspend fun findActionByCommand(command: String): CustomAction?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

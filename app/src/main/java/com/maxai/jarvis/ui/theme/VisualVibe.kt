@@ -22,9 +22,10 @@ import com.maxai.jarvis.util.CompatibilityManager
 import com.maxai.jarvis.util.PerformanceTier
 
 /**
- * Apple-calibrated OLED / Daylight backdrop and Liquid Glass material primitives.
- * Separates translucent floating chrome (`floatingChromeGlass`) from opaque grouped
- * content surfaces (`groupedInsetCard`) while respecting device performance tier.
+ * Spatial v2.0 material physics:
+ * - Translucent `floatingChromeGlass` strictly for floating chrome (top bars, composer, pills, overlays).
+ * - Opaque anti-smear `spatialCard` / `groupedInsetCard` strictly for prose, forms, and bento tiles.
+ * - Tier-gated gracefully across HIGH_END, MID_RANGE, and LOW_END devices.
  */
 object VisualVibe {
 
@@ -44,41 +45,45 @@ object VisualVibe {
                 .drawWithCache {
                     val height = size.height.coerceAtLeast(1f)
                     val width = size.width.coerceAtLeast(1f)
-                    val baseBrush = Brush.verticalGradient(
-                        colors = listOf(
-                            colors.background,
-                            colors.surface,
-                            colors.background
-                        ),
-                        startY = 0f,
-                        endY = height
-                    )
-                    val ambientGlow = if (tier != PerformanceTier.LOW_END) {
+                    val baseBrush = if (colors.isOled) {
+                        Brush.verticalGradient(listOf(colors.background, colors.background))
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(colors.background, colors.surface, colors.background),
+                            startY = 0f,
+                            endY = height
+                        )
+                    }
+                    val primaryOrb = if (tier != PerformanceTier.LOW_END) {
                         Brush.radialGradient(
                             colors = listOf(
-                                colors.accent.copy(alpha = if (colors.isDark) 0.08f else 0.045f),
+                                colors.accent.copy(alpha = if (colors.isDark) (if (colors.isOled) 0.06f else 0.09f) else 0.045f),
                                 Color.Transparent
                             ),
-                            center = Offset(width * 0.22f, height * 0.04f),
-                            radius = width * 0.95f
+                            center = Offset(width * 0.14f, height * 0.02f),
+                            radius = width * 0.92f
                         )
-                    } else {
-                        null
-                    }
+                    } else null
+                    val secondaryOrb = if (tier == PerformanceTier.HIGH_END && !colors.isOled) {
+                        Brush.radialGradient(
+                            colors = listOf(
+                                colors.accentSecondary.copy(alpha = if (colors.isDark) 0.045f else 0.03f),
+                                Color.Transparent
+                            ),
+                            center = Offset(width * 0.92f, height * 0.18f),
+                            radius = width * 0.72f
+                        )
+                    } else null
+
                     onDrawBehind {
                         drawRect(brush = baseBrush)
-                        if (ambientGlow != null) {
-                            drawRect(brush = ambientGlow)
-                        }
+                        if (primaryOrb != null) drawRect(brush = primaryOrb)
+                        if (secondaryOrb != null) drawRect(brush = secondaryOrb)
                     }
                 }
         )
     }
 
-    /**
-     * Floating Liquid Glass chrome for navigation bars, bottom composer capsules,
-     * Dynamic-Island voice pills, and sheet overlays — never behind dense prose.
-     */
     @Composable
     fun Modifier.floatingChromeGlass(
         shape: Shape = RoundedCornerShape(MaxRadii.pill),
@@ -88,11 +93,7 @@ object VisualVibe {
         val colors = MaxTheme.colors
         val specularRim = remember(colors.glassRimTop, colors.glassRimBottom, colors.borderHairline) {
             Brush.verticalGradient(
-                colors = listOf(
-                    colors.glassRimTop,
-                    colors.borderHairline,
-                    colors.glassRimBottom
-                )
+                colors = listOf(colors.glassRimTop, colors.borderHairline, colors.glassRimBottom)
             )
         }
 
@@ -103,22 +104,18 @@ object VisualVibe {
                     startY = 0f,
                     endY = size.height.coerceAtLeast(1f)
                 )
-            } else {
-                null
-            }
+            } else null
             val sheenBrush = if (tier == PerformanceTier.HIGH_END) {
                 Brush.verticalGradient(
                     colors = listOf(
-                        colors.glassRimTop.copy(alpha = if (colors.isDark) 0.12f else 0.45f),
+                        colors.glassRimTop.copy(alpha = if (colors.isDark) 0.10f else 0.42f),
                         Color.Transparent
                     ),
                     startY = 0f,
-                    endY = (size.height * 0.35f).coerceAtLeast(1f)
+                    endY = (size.height * 0.36f).coerceAtLeast(1f)
                 )
-            } else {
-                null
-            }
-            val midColor = colors.surfaceRaised.copy(alpha = 0.94f)
+            } else null
+            val midColor = colors.surfaceRaised.copy(alpha = 0.95f)
             val lowColor = colors.surfaceRaised
 
             onDrawBehind {
@@ -145,9 +142,6 @@ object VisualVibe {
             .border(border = borderStroke, shape = shape)
     }
 
-    /**
-     * Calm opaque iOS-style grouped inset container for readable cards, forms, and settings rows.
-     */
     @Composable
     fun Modifier.groupedInsetCard(
         shape: Shape = RoundedCornerShape(MaxRadii.group),
@@ -155,7 +149,7 @@ object VisualVibe {
         containerColor: Color = if (MaxTheme.colors.isDark) {
             MaxTheme.colors.surfaceRaised
         } else {
-            MaxTheme.colors.background
+            MaxTheme.colors.surface
         }
     ): Modifier {
         val colors = MaxTheme.colors
@@ -165,61 +159,28 @@ object VisualVibe {
             .border(width = borderWidth, color = colors.borderHairline, shape = shape)
     }
 
-    /**
-     * Backward-compatible adaptive glass surface with curved specular rim and tier gating.
-     */
+    @Composable
+    fun Modifier.spatialCard(
+        shape: Shape = RoundedCornerShape(MaxRadii.bento),
+        borderWidth: Dp = 0.75.dp,
+        containerColor: Color = if (MaxTheme.colors.isDark) {
+            MaxTheme.colors.surface
+        } else {
+            MaxTheme.colors.surface
+        },
+        highlightBorder: Color? = null
+    ): Modifier {
+        val colors = MaxTheme.colors
+        val rim = highlightBorder ?: colors.borderHairline
+        return this
+            .clip(shape)
+            .background(color = containerColor, shape = shape)
+            .border(width = borderWidth, color = rim, shape = shape)
+    }
+
     @Composable
     fun Modifier.adaptiveGlass(
         shape: RoundedCornerShape = RoundedCornerShape(MaxRadii.card),
-        borderWidth: Dp = 1.dp
-    ): Modifier {
-        val tier = getTier()
-        val colors = MaxTheme.colors
-        val specularRim = remember(colors.glassRimTop, colors.glassRimBottom, colors.borderHairline) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    colors.glassRimTop,
-                    colors.borderHairline,
-                    colors.glassRimBottom
-                )
-            )
-        }
-
-        val fillModifier = Modifier.drawWithCache {
-            val fillBrush = when (tier) {
-                PerformanceTier.HIGH_END -> Brush.verticalGradient(
-                    colors = listOf(colors.glassFillTop, colors.glassFillBottom),
-                    startY = 0f,
-                    endY = size.height.coerceAtLeast(1f)
-                )
-                PerformanceTier.MID_RANGE -> null
-                PerformanceTier.LOW_END -> null
-            }
-            val midColor = colors.surfaceRaised.copy(alpha = 0.94f)
-            val lowColor = colors.surface
-
-            onDrawBehind {
-                when (tier) {
-                    PerformanceTier.HIGH_END -> {
-                        if (fillBrush != null) {
-                            drawRect(brush = fillBrush)
-                        }
-                    }
-                    PerformanceTier.MID_RANGE -> drawRect(color = midColor)
-                    PerformanceTier.LOW_END -> drawRect(color = lowColor)
-                }
-            }
-        }
-
-        val borderStroke = if (tier == PerformanceTier.HIGH_END) {
-            BorderStroke(width = borderWidth, brush = specularRim)
-        } else {
-            BorderStroke(width = borderWidth, color = colors.borderHairline)
-        }
-
-        return this
-            .clip(shape)
-            .then(fillModifier)
-            .border(border = borderStroke, shape = shape)
-    }
+        borderWidth: Dp = 0.75.dp
+    ): Modifier = floatingChromeGlass(shape = shape, borderWidth = borderWidth)
 }

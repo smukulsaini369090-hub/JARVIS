@@ -134,3 +134,11 @@
 -dontwarn kotlinx.coroutines.**
 -keepclassmembers class kotlinx.coroutines.** { *; }
 
+# 17. Android Credential Manager & Google Identity (`googleid`)
+-keep class androidx.credentials.** { *; }
+-keep interface androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep interface com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn androidx.credentials.**
+
+

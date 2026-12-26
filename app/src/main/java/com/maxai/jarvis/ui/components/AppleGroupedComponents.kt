@@ -59,10 +59,9 @@ import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxThemeMode
 import com.maxai.jarvis.ui.theme.MaxTypographyExtras
 import com.maxai.jarvis.ui.theme.VisualVibe.groupedInsetCard
+import kotlin.math.PI
+import kotlin.math.sin
 
-/**
- * Quiet iOS-style eyebrow header placed above grouped inset containers.
- */
 @Composable
 fun GroupedSectionHeader(
     title: String,
@@ -73,19 +72,11 @@ fun GroupedSectionHeader(
         style = MaxTypographyExtras.SectionEyebrow,
         color = MaxTheme.colors.textMuted,
         modifier = modifier
-            .padding(
-                start = MaxSpacing.sm,
-                end = MaxSpacing.sm,
-                top = MaxSpacing.md,
-                bottom = MaxSpacing.xs
-            )
+            .padding(start = MaxSpacing.sm, end = MaxSpacing.sm, top = MaxSpacing.md, bottom = MaxSpacing.xs)
             .semantics { heading() }
     )
 }
 
-/**
- * Quiet explanatory footer below an iOS grouped inset section.
- */
 @Composable
 fun GroupedSectionFooter(
     text: String,
@@ -95,45 +86,31 @@ fun GroupedSectionFooter(
         text = text,
         style = MaterialTheme.typography.bodySmall,
         color = MaxTheme.colors.textMuted,
-        modifier = modifier.padding(
-            start = MaxSpacing.sm,
-            end = MaxSpacing.sm,
-            top = MaxSpacing.xs
-        )
+        modifier = modifier.padding(start = MaxSpacing.sm, end = MaxSpacing.sm, top = MaxSpacing.xs)
     )
 }
 
-/**
- * Opaque grouped inset rounded container (`18dp` radius) keeping dense rows razor-sharp
- * without blurry backgrounds behind body text.
- */
 @Composable
 fun GroupedInsetContainer(
     modifier: Modifier = Modifier,
     containerColor: Color = if (MaxTheme.colors.isDark) {
         MaxTheme.colors.surfaceRaised
     } else {
-        MaxTheme.colors.background
+        MaxTheme.colors.surface
     },
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .groupedInsetCard(
-                shape = RoundedCornerShape(MaxRadii.group),
-                containerColor = containerColor
-            ),
+            .groupedInsetCard(shape = RoundedCornerShape(MaxRadii.group), containerColor = containerColor),
         content = content
     )
 }
 
-/**
- * Inset hairline separator aligned neatly after a 32dp leading icon well.
- */
 @Composable
 fun GroupedInsetDivider(
-    startInset: Dp = 60.dp,
+    startInset: Dp = 64.dp,
     modifier: Modifier = Modifier
 ) {
     HorizontalDivider(
@@ -143,16 +120,13 @@ fun GroupedInsetDivider(
     )
 }
 
-/**
- * Soft concentric rounded icon well matching Apple Settings row rhythm.
- */
 @Composable
 fun IconWell(
     icon: ImageVector,
     containerColor: Color,
     tint: Color,
-    size: Dp = 32.dp,
-    iconSize: Dp = 18.dp,
+    size: Dp = 36.dp,
+    iconSize: Dp = 19.dp,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -172,8 +146,7 @@ fun IconWell(
 }
 
 /**
- * Visual 3-card Apple-style Theme Swatch Picker (`Match system`, `OLED dark`, `Daylight`).
- * Drawn with pure Compose shapes (zero raster bloat).
+ * 4-card visual Theme Swatch Picker (`System`, `True OLED`, `Obsidian`, `Daylight`).
  */
 @Composable
 fun ThemeSwatchPicker(
@@ -213,15 +186,15 @@ fun ThemeSwatchPicker(
                         .iosPressScale(interactionSource)
                         .padding(vertical = MaxSpacing.xs),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(64.dp)
+                            .height(60.dp)
                             .clip(RoundedCornerShape(MaxRadii.control))
                             .border(
-                                width = if (isSelected) 2.dp else 1.dp,
+                                width = if (isSelected) 2.dp else 0.75.dp,
                                 color = if (isSelected) colors.accent else colors.borderHairline,
                                 shape = RoundedCornerShape(MaxRadii.control)
                             )
@@ -235,12 +208,17 @@ fun ThemeSwatchPicker(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(4.dp)
-                                    .size(16.dp)
+                                    .size(15.dp)
                             )
                         }
                     }
                     Text(
-                        text = mode.label,
+                        text = when (mode) {
+                            MaxThemeMode.SYSTEM -> "System"
+                            MaxThemeMode.OLED -> "OLED"
+                            MaxThemeMode.DARK -> "Obsidian"
+                            MaxThemeMode.LIGHT -> "Daylight"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (isSelected) colors.accentText else colors.textSecondary,
@@ -256,33 +234,39 @@ fun ThemeSwatchPicker(
 @Composable
 private fun ThemeMiniPreview(mode: MaxThemeMode) {
     when (mode) {
-        MaxThemeMode.DARK -> MiniPhoneCanvas(
-            bg = MaxPalette.Obsidian950,
-            card = MaxPalette.Obsidian850,
-            bar = MaxPalette.Cobalt600,
+        MaxThemeMode.OLED -> MiniCanvas(
+            bg = MaxPalette.Oled000,
+            card = MaxPalette.Oled200,
+            bar = MaxPalette.Indigo500,
             ink = MaxPalette.Slate300
         )
-        MaxThemeMode.LIGHT -> MiniPhoneCanvas(
+        MaxThemeMode.DARK -> MiniCanvas(
+            bg = MaxPalette.Obsidian950,
+            card = MaxPalette.Obsidian850,
+            bar = MaxPalette.Indigo500,
+            ink = MaxPalette.Slate300
+        )
+        MaxThemeMode.LIGHT -> MiniCanvas(
             bg = MaxPalette.Paper050,
             card = MaxPalette.Paper000,
-            bar = MaxPalette.Cobalt600,
+            bar = MaxPalette.Indigo600,
             ink = MaxPalette.Ink600
         )
         MaxThemeMode.SYSTEM -> {
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    MiniPhoneCanvas(
+                    MiniCanvas(
                         bg = MaxPalette.Obsidian950,
                         card = MaxPalette.Obsidian850,
-                        bar = MaxPalette.Cobalt600,
+                        bar = MaxPalette.Indigo500,
                         ink = MaxPalette.Slate300
                     )
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    MiniPhoneCanvas(
+                    MiniCanvas(
                         bg = MaxPalette.Paper050,
                         card = MaxPalette.Paper000,
-                        bar = MaxPalette.Cobalt600,
+                        bar = MaxPalette.Indigo600,
                         ink = MaxPalette.Ink600
                     )
                 }
@@ -292,69 +276,46 @@ private fun ThemeMiniPreview(mode: MaxThemeMode) {
 }
 
 @Composable
-private fun MiniPhoneCanvas(
-    bg: Color,
-    card: Color,
-    bar: Color,
-    ink: Color
-) {
+private fun MiniCanvas(bg: Color, card: Color, bar: Color, ink: Color) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(bg)
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.55f)
-                .height(6.dp)
+                .fillMaxWidth(0.58f)
+                .height(5.dp)
                 .clip(CircleShape)
                 .background(ink.copy(alpha = 0.55f))
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(22.dp)
-                .clip(RoundedCornerShape(5.dp))
+                .height(20.dp)
+                .clip(RoundedCornerShape(4.dp))
                 .background(card)
-                .padding(horizontal = 5.dp, vertical = 4.dp)
+                .padding(horizontal = 4.dp, vertical = 3.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(bar)
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.65f)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(ink.copy(alpha = 0.45f))
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(bar))
+                Box(modifier = Modifier.fillMaxWidth(0.65f).height(4.dp).clip(CircleShape).background(ink.copy(alpha = 0.45f)))
             }
         }
         Spacer(Modifier.weight(1f))
         Box(
             modifier = Modifier
                 .align(Alignment.End)
-                .width(18.dp)
-                .height(6.dp)
+                .width(14.dp)
+                .height(5.dp)
                 .clip(CircleShape)
                 .background(bar)
         )
     }
 }
 
-/**
- * Calm 3-dot Apple-style breathing indicator shown while streaming starts.
- * Collapses cleanly to static opacity under reduced-motion or thermal throttling.
- */
 @Composable
 fun ThinkingDotsIndicator(
     label: String,
@@ -374,7 +335,7 @@ fun ThinkingDotsIndicator(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(colors.accentText.copy(alpha = 0.7f))
+                            .background(colors.accentText.copy(alpha = 0.72f))
                     )
                 }
             }
@@ -391,20 +352,19 @@ fun ThinkingDotsIndicator(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 repeat(3) { index ->
-                    val dotColor = colors.accentText
                     Box(
                         modifier = Modifier
                             .size(6.dp)
                             .graphicsLayer {
                                 val offset = ((phase - index * 0.2f) + 1f) % 1f
-                                val pulse = kotlin.math.sin(offset * Math.PI).toFloat().coerceIn(0f, 1f)
+                                val pulse = sin(offset * PI).toFloat().coerceIn(0f, 1f)
                                 alpha = 0.28f + 0.72f * pulse
                                 val scale = 0.85f + 0.25f * pulse
                                 scaleX = scale
                                 scaleY = scale
                             }
                             .clip(CircleShape)
-                            .background(dotColor)
+                            .background(colors.accentText)
                     )
                 }
             }
@@ -417,9 +377,6 @@ fun ThinkingDotsIndicator(
     }
 }
 
-/**
- * Compact status badge using dual color + icon encoding (color-blind safe).
- */
 @Composable
 fun StatusPillBadge(
     label: String,

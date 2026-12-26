@@ -1,6 +1,7 @@
 package com.maxai.jarvis.util
 
 import android.Manifest
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -49,10 +50,11 @@ class ScreenRecordingService : Service() {
             return START_NOT_STICKY
         }
 
-        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+            ?: Activity.RESULT_CANCELED
         val data = intent?.let { IntentCompat.getParcelableExtra(it, EXTRA_DATA, Intent::class.java) }
 
-        if (resultCode != -1 && data != null) {
+        if (isValidProjectionStart(resultCode, data != null) && data != null) {
             val includeMic = ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.RECORD_AUDIO
@@ -257,5 +259,8 @@ class ScreenRecordingService : Service() {
         const val EXTRA_DATA = "data"
         const val ACTION_STOP = "com.maxai.jarvis.STOP_RECORDING"
         private const val NOTIFICATION_ID = 1003
+
+        internal fun isValidProjectionStart(resultCode: Int, hasData: Boolean): Boolean =
+            resultCode == Activity.RESULT_OK && hasData
     }
 }

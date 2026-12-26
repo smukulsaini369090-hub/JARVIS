@@ -3,105 +3,63 @@ package com.maxai.jarvis.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import com.maxai.jarvis.ui.design.MaxTopBar
 import com.maxai.jarvis.ui.theme.MaxSpacing
-import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TermsOfServiceScreen(onBack: () -> Unit) {
-    val colors = MaxTheme.colors
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = Color.Transparent,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Terms of Service",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Navigate back",
-                            tint = colors.textPrimary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    titleContentColor = colors.textPrimary
-                )
+    Box(modifier = Modifier.fillMaxSize()) {
+        VisualVibe.LiquidBackground()
+        Column(modifier = Modifier.fillMaxSize()) {
+            MaxTopBar(
+                title = "Terms of Service",
+                subtitle = "Usage boundaries & BYOK terms",
+                onBack = onBack
             )
-        }
-    ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            VisualVibe.LiquidBackground()
-
-            SelectionContainer {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .navigationBarsPadding()
+                        .widthIn(max = MaxSpacing.readingMaxWidth)
+                        .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.lg),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .navigationBarsPadding()
+                        .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .widthIn(max = MaxSpacing.readingMaxWidth)
-                            .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-                    ) {
-                        LegalSectionCard(
-                            title = "1. Authorized Device Use",
-                            body = "MAX AI is provided for personal automation and productivity on devices you own or administer. Do not use UI automation or messaging integrations for spam, unauthorized access, or policy violations."
-                        )
-                        LegalSectionCard(
-                            title = "2. Human-in-the-Loop Responsibility",
-                            body = "Sensitive actions (including external messages, calls, and payments) require explicit confirmation before dispatch. You remain responsible for reviewing automated actions and API outputs before approving them."
-                        )
-                        LegalSectionCard(
-                            title = "3. Bring-Your-Own API Keys & Quotas",
-                            body = "Usage of Google Gemini models relies on your configured API key and is governed by Google's Generative AI terms, rate limits, and billing policies."
-                        )
-                        LegalSectionCard(
-                            title = "4. Software Provided As-Is",
-                            body = "While MAX AI includes safety timeouts and confirmation checks, software behavior depends on device manufacturer permissions, Android updates, and third-party app layouts."
-                        )
-                    }
+                    LegalCardSection(
+                        title = "1. Acceptance of Terms",
+                        body = "By using MAX AI / JARVIS, you agree to operate device automation and third-party AI APIs responsibly and in compliance with applicable laws and provider terms."
+                    )
+                    LegalCardSection(
+                        title = "2. Bring-Your-Own-Key Responsibility",
+                        body = "You supply and manage your own API keys (such as Google Gemini, Groq, Cerebras, or OpenRouter). Any usage quotas, rate limits, or billing decisions remain directly between you and your chosen provider."
+                    )
+                    LegalCardSection(
+                        title = "3. Automation Safety",
+                        body = "Voice and Accessibility actions are provided as-is. Always review critical confirmation prompts (messages, calls, settings edits) before approving."
+                    )
+                    LegalCardSection(
+                        title = "4. Optional On-Device Models",
+                        body = "Optional local LLMs downloaded from the in-app catalog remain subject to each model publisher's open-weight license and your device's hardware limits."
+                    )
+                    LegalCardSection(
+                        title = "5. No Warranty",
+                        body = "MAX AI / JARVIS is provided without warranty of uninterrupted availability, particularly when external cloud APIs or OEM battery savers restrict background execution."
+                    )
+                    Spacer(Modifier.height(MaxSpacing.lg))
                 }
             }
         }

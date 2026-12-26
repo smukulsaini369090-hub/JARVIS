@@ -7,8 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.StrictMode
 import androidx.core.content.ContextCompat
-import com.google.firebase.FirebaseApp
-import com.google.firebase.appcheck.FirebaseAppCheck
 import com.maxai.jarvis.util.*
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -35,19 +33,6 @@ class MaxAiApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        
-        // Initialize Firebase safely
-        try {
-            if (FirebaseApp.getApps(this).isEmpty()) {
-                FirebaseApp.initializeApp(this)
-            }
-
-            if (FirebaseApp.getApps(this).isNotEmpty()) {
-                AppCheckInstaller.install(FirebaseAppCheck.getInstance())
-            }
-        } catch (e: Exception) {
-            Timber.e(e, "Firebase initialization handled safely: ${e.message}")
-        }
 
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())

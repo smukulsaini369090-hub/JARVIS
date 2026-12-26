@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -159,11 +160,13 @@ fun JarvisAuthScreen(
     initialStep: AuthStep = AuthStep.SIGN_IN,
     darkTheme: Boolean = MaxTheme.colors.isDark,
     isLoading: Boolean = false,
+    isGoogleLoading: Boolean = false,
     errorMessage: String? = null,
     initialEmail: String = "",
     onSignInSubmit: (email: String, password: String) -> Unit = { _, _ -> },
     onSignUpSubmit: (name: String, email: String, password: String) -> Unit = { _, _, _ -> },
     onBiometricSuccess: () -> Unit = {},
+    onGoogleSignInClick: () -> Unit = {},
     onClearError: () -> Unit = {},
     onStepChanged: ((AuthStep) -> Unit)? = null
 ) {
@@ -369,10 +372,10 @@ fun JarvisAuthScreen(
                 )
                 Spacer(modifier = Modifier.height(22.dp))
 
-                // Elevated dual-theme card with specular top-to-subtle rim
+                // Elevated dual-theme card with 0.75dp subtle border + 1dp top specular rim
                 val cardShape = RoundedCornerShape(c.cardRadius)
-                val borderBrush = remember(c.borderTopSpecular, c.borderSubtle) {
-                    Brush.verticalGradient(listOf(c.borderTopSpecular, c.borderSubtle))
+                val borderBrush = remember(c.borderTopSpecular) {
+                    Brush.verticalGradient(listOf(c.borderTopSpecular, Color.Transparent))
                 }
                 Box(
                     modifier = Modifier
@@ -393,6 +396,7 @@ fun JarvisAuthScreen(
                         )
                         .clip(cardShape)
                         .background(c.cardSurface)
+                        .border(width = 0.75.dp, color = c.borderSubtle, shape = cardShape)
                         .border(width = 1.dp, brush = borderBrush, shape = cardShape)
                         .animateContentSize(
                             animationSpec = if (reducedMotion) {
@@ -629,7 +633,7 @@ fun JarvisAuthScreen(
                                     if (currentStep == AuthStep.SIGN_IN) {
                                         Surface(
                                             onClick = { launchBiometricUnlock() },
-                                            enabled = !isLoading,
+                                            enabled = !isLoading && !isGoogleLoading,
                                             shape = RoundedCornerShape(c.inputRadius),
                                             color = c.pillSurface,
                                             border = BorderStroke(1.dp, c.borderSubtle),
@@ -646,6 +650,43 @@ fun JarvisAuthScreen(
                                         }
                                     }
                                 }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.weight(1f),
+                                        thickness = 0.75.dp,
+                                        color = c.borderSubtle
+                                    )
+                                    Text(
+                                        text = "OR",
+                                        color = c.textMuted,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        letterSpacing = 0.8.sp
+                                    )
+                                    HorizontalDivider(
+                                        modifier = Modifier.weight(1f),
+                                        thickness = 0.75.dp,
+                                        color = c.borderSubtle
+                                    )
+                                }
+
+                                GoogleSignInButton(
+                                    isLoading = isGoogleLoading,
+                                    enabled = !isLoading && !isGoogleLoading,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        focusManager.clearFocus()
+                                        clearInlineErrors()
+                                        onGoogleSignInClick()
+                                    }
+                                )
                             }
                         }
                     }
@@ -1057,6 +1098,116 @@ private fun PasswordStrengthMeter(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun GoogleSignInButton(
+    isLoading: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val c = JarvisAuthTheme.colors
+    val shape = RoundedCornerShape(c.ctaRadius)
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = shape,
+        color = if (c.isDark) c.inputWell else c.toastText,
+        border = BorderStroke(1.dp, c.borderSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .semantics { role = Role.Button }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = c.textPrimary,
+                    strokeWidth = 2.2.dp,
+                    modifier = Modifier.size(20.dp)
+                )
+            } else {
+                GoogleGMark(modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.size(10.dp))
+                Text(
+                    text = "Continue with Google",
+                    color = c.textPrimary,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoogleGMark(modifier: Modifier = Modifier) {
+    // Official Google brand 4-color mark drawn via Compose Canvas (zero raster bloat).
+    Canvas(modifier = modifier) {
+        val strokeWidth = size.minDimension * 0.21f
+        val inset = strokeWidth / 2f
+        val arcSize = androidx.compose.ui.geometry.Size(
+            width = size.width - strokeWidth,
+            height = size.height - strokeWidth
+        )
+        val topLeft = Offset(inset, inset)
+        val googleBlue = Color(0xFF4285F4)
+        val googleRed = Color(0xFFEA4335)
+        val googleYellow = Color(0xFFFBBC05)
+        val googleGreen = Color(0xFF34A853)
+
+        drawArc(
+            color = googleRed,
+            startAngle = -140f,
+            sweepAngle = 95f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        drawArc(
+            color = googleYellow,
+            startAngle = 140f,
+            sweepAngle = 82f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        drawArc(
+            color = googleGreen,
+            startAngle = 45f,
+            sweepAngle = 97f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        drawArc(
+            color = googleBlue,
+            startAngle = -12f,
+            sweepAngle = 59f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        drawLine(
+            color = googleBlue,
+            start = Offset(center.x, center.y),
+            end = Offset(size.width - inset * 0.5f, center.y),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Butt
+        )
     }
 }
 

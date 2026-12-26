@@ -2,6 +2,7 @@ package com.maxai.jarvis.ui.settings
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -46,10 +48,6 @@ import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MotionSpecs
 
-/**
- * Calm iOS Settings grouped row with leading 32dp icon well, title/subtitle, optional badge,
- * and chevron/external indicator. Zero red alarmism on inactive or optional rows.
- */
 @Composable
 fun GroupedSettingsNavRow(
     title: String,
@@ -65,25 +63,24 @@ fun GroupedSettingsNavRow(
 ) {
     val colors = MaxTheme.colors
     val haptic = LocalHapticFeedback.current
-    val reducedMotion = MaxTheme.reducedMotion
     var lastClickAt by remember { mutableLongStateOf(0L) }
     val rowBg by animateColorAsState(
-        targetValue = if (isSelected) colors.accentSubtle.copy(alpha = 0.7f) else Color.Transparent,
-        animationSpec = MotionSpecs.iosInteractiveSpring(reducedMotion),
+        targetValue = if (isSelected) colors.accentSubtle.copy(alpha = 0.62f) else Color.Transparent,
+        animationSpec = MotionSpecs.iosInteractiveSpring(MaxTheme.reducedMotion),
         label = "grouped_nav_row_bg"
     )
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
+            .defaultMinSize(minHeight = 60.dp)
             .background(rowBg)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = androidx.compose.material3.ripple()
             ) {
                 val now = System.currentTimeMillis()
-                if (now - lastClickAt < 320L) return@clickable
+                if (now - lastClickAt < 280L) return@clickable
                 lastClickAt = now
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
@@ -95,11 +92,11 @@ fun GroupedSettingsNavRow(
             icon = icon,
             containerColor = iconBg,
             tint = iconTint,
-            size = 32.dp,
-            iconSize = 18.dp
+            size = 36.dp,
+            iconSize = 19.dp
         )
         Spacer(Modifier.width(MaxSpacing.md))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
@@ -135,9 +132,6 @@ fun GroupedSettingsNavRow(
     }
 }
 
-/**
- * Calm iOS Settings grouped switch row — neutral slate when OFF, emerald/cobalt when ON.
- */
 @Composable
 fun GroupedSettingsToggleRow(
     title: String,
@@ -155,7 +149,7 @@ fun GroupedSettingsToggleRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
+            .defaultMinSize(minHeight = 60.dp)
             .toggleable(
                 value = isGranted,
                 role = Role.Switch,
@@ -171,11 +165,11 @@ fun GroupedSettingsToggleRow(
             icon = icon,
             containerColor = iconBg,
             tint = iconTint,
-            size = 32.dp,
-            iconSize = 18.dp
+            size = 36.dp,
+            iconSize = 19.dp
         )
         Spacer(Modifier.width(MaxSpacing.md))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
@@ -203,9 +197,6 @@ fun GroupedSettingsToggleRow(
     }
 }
 
-/**
- * Compact monogram fallback avatar used in Settings header and Profile screen.
- */
 @Composable
 fun UserMonogramAvatar(
     displayName: String,
@@ -222,16 +213,21 @@ fun UserMonogramAvatar(
             .ifEmpty { "M" }
     }
     Surface(
-        modifier = modifier,
+        modifier = modifier.border(1.dp, colors.accent.copy(alpha = 0.28f), CircleShape),
         shape = CircleShape,
-        color = colors.accentSubtle
+        color = Color.Transparent
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.background(
+                Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.25f), colors.accentSecondary.copy(alpha = 0.18f)))
+            ),
+            contentAlignment = Alignment.Center
+        ) {
             Text(
                 text = initials,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.onAccentSubtle
+                color = colors.textPrimary
             )
         }
     }

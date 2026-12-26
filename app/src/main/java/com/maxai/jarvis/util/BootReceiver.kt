@@ -18,6 +18,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -36,7 +37,8 @@ class BootReceiver : BroadcastReceiver() {
         }
 
         val pendingResult = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope.launch {
             try {
                 val isEnabled = withTimeoutOrNull(8_000L) {
                     runCatching { preferenceManager.isWakeWordEnabled.first() }.getOrDefault(false)
@@ -73,6 +75,7 @@ class BootReceiver : BroadcastReceiver() {
                     Timber.e(e, "BootReceiver: Failed to start MaxWakeWordService on boot")
                 }
             } finally {
+                scope.cancel()
                 pendingResult.finish()
             }
         }

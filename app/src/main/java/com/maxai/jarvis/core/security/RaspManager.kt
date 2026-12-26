@@ -54,8 +54,8 @@ class RaspManager(private val context: Context) {
                 || Build.MANUFACTURER.contains("Genymotion")
                 || Build.PRODUCT.contains("sdk_google")
                 || Build.PRODUCT.contains("google_sdk")
-                || Build.PRODUCT.contains("sdk")
-                || Build.PRODUCT.contains("sdk_x86")
+                || Build.PRODUCT == "sdk"
+                || Build.PRODUCT.startsWith("sdk_")
                 || Build.PRODUCT.contains("vbox86p")
                 || Build.PRODUCT.contains("emulator")
                 || Build.PRODUCT.contains("simulator")
@@ -66,8 +66,9 @@ class RaspManager(private val context: Context) {
      */
     private fun isFridaDetected(): Boolean {
         return try {
-            val file = File("/proc/self/maps")
-            file.readText().contains("frida", ignoreCase = true)
+            File("/proc/self/maps").bufferedReader().useLines { lines ->
+                lines.any { it.contains("frida", ignoreCase = true) }
+            }
         } catch (e: Exception) {
             false
         }

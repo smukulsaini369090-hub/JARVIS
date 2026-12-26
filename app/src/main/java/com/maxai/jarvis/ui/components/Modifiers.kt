@@ -14,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -22,7 +21,7 @@ import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MotionSpecs
 
 /**
- * Draw-phase skeleton shimmer using neutral OLED surface ramp tokens with zero per-frame allocations.
+ * Draw-phase GPU skeleton shimmer with zero per-frame allocations.
  */
 @Composable
 fun Modifier.shimmerEffect(): Modifier {
@@ -46,11 +45,7 @@ fun Modifier.shimmerEffect(): Modifier {
         val baseColor = colors.surfaceRaised
         val highlightWidth = size.width.coerceAtLeast(1f)
         val highlightBrush = Brush.horizontalGradient(
-            colors = listOf(
-                Color.Transparent,
-                colors.surfaceElevated,
-                Color.Transparent
-            ),
+            colors = listOf(Color.Transparent, colors.surfaceElevated, Color.Transparent),
             startX = 0f,
             endX = highlightWidth
         )
@@ -65,7 +60,7 @@ fun Modifier.shimmerEffect(): Modifier {
 }
 
 /**
- * Tactile iOS-inspired GPU RenderNode press compression (`graphicsLayer`) without layout shift.
+ * Tactile GPU RenderNode press compression (`graphicsLayer`) without layout shift.
  */
 @Composable
 fun Modifier.iosPressScale(

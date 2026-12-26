@@ -32,7 +32,6 @@ class MaxAiUiTest {
         val packageName = context.packageName
         val permissions = buildList {
             add("android.permission.RECORD_AUDIO")
-            add("android.permission.CAMERA")
             add("android.permission.READ_CONTACTS")
             if (BuildConfig.DISTRIBUTION_CHANNEL == "direct") {
                 add("android.permission.SEND_SMS")

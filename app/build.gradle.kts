@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -25,8 +27,25 @@ android {
         }
         val releaseVersionCode = (project.findProperty("RELEASE_VERSION_CODE") as? String)?.toIntOrNull()
             ?: derivedVersionCode
-        versionCode = releaseVersionCode ?: 10101
-        versionName = releaseVersionName ?: "1.1.1"
+        versionCode = releaseVersionCode ?: 10102
+        versionName = releaseVersionName ?: "1.1.2"
+
+        val localProps = Properties().apply {
+            val localFile = rootProject.file("local.properties")
+            if (localFile.exists()) {
+                localFile.inputStream().use { load(it) }
+            }
+        }
+        val googleWebClientId = (
+            project.findProperty("GOOGLE_WEB_CLIENT_ID")
+                ?: localProps.getProperty("GOOGLE_WEB_CLIENT_ID")
+                ?: System.getenv("GOOGLE_WEB_CLIENT_ID")
+                ?: ""
+            ).toString()
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -137,10 +156,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.accompanist.permissions)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.camera.camera2)
-    implementation(libs.androidx.camera.core)
-    implementation(libs.androidx.camera.lifecycle)
-    implementation(libs.androidx.camera.view)
     implementation(libs.androidx.compose.adaptive)
     implementation(libs.androidx.compose.adaptive.layout)
     implementation(libs.androidx.compose.adaptive.navigation3)
@@ -179,6 +194,9 @@ dependencies {
     implementation(libs.mediapipe.tasks.genai)
     implementation(libs.play.services.base)
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
     implementation(libs.androidx.security.crypto)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
     implementation(libs.timber)
@@ -186,17 +204,9 @@ dependencies {
     implementation(libs.hilt.navigation.compose)
     "ksp"(libs.hilt.compiler)
     implementation(libs.okhttp)
-    implementation(libs.play.services.location)
-    implementation(libs.retrofit)
     implementation("androidx.work:work-runtime-ktx:2.11.2")
     implementation(libs.gdt.runtime)
-    
-    // Firebase App Check Dependencies
-    implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
-    implementation("com.google.firebase:firebase-appcheck-playintegrity")
-    debugImplementation("com.google.firebase:firebase-appcheck-debug")
-    implementation("com.google.firebase:firebase-appcheck-ktx")
-    
+
     testImplementation(libs.androidx.core)
     testImplementation(libs.androidx.junit)
     testImplementation(libs.junit)

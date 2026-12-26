@@ -353,6 +353,8 @@ class SpeechRepository @Inject constructor(
             try {
                 recognizer.startListening(intent)
                 Timber.d("SpeechRepository: startListening() called successfully")
+            } catch (c: CancellationException) {
+                throw c
             } catch (e: Exception) {
                 Timber.e(e, "SpeechRepository: Runtime error in startListening")
                 resetState(emitMicReleased = false)

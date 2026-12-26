@@ -1,24 +1,28 @@
 package com.maxai.jarvis.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
@@ -26,31 +30,30 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.maxai.jarvis.ui.design.MaxPrimaryButton
+import com.maxai.jarvis.ui.design.MaxSecondaryButton
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
+import com.maxai.jarvis.ui.theme.MaxTypographyExtras
+import com.maxai.jarvis.ui.theme.VisualVibe.spatialCard
 import com.maxai.jarvis.ui.viewmodel.JarvisReadiness
 import com.maxai.jarvis.util.OEMManager
 
-/**
- * Dismissible first-run readiness checklist banner shown in ChatScreen until core setup
- * is complete or dismissed. Users can reopen it anytime from ChatTopBar or Settings.
- */
 @Composable
 fun ReadinessChecklistBanner(
     readiness: JarvisReadiness,
@@ -60,12 +63,12 @@ fun ReadinessChecklistBanner(
     modifier: Modifier = Modifier
 ) {
     val colors = MaxTheme.colors
-    val pendingSteps = buildList {
+    val pending = buildList {
         if (!readiness.hasGeminiKey) add("Cloud key")
         if (!readiness.hasMicrophonePermission) add("Mic")
-        if (!readiness.isAccessibilityEnabled) add("Optional automation")
+        if (!readiness.isAccessibilityEnabled) add("Automation")
     }
-    if (pendingSteps.isEmpty() && !showRestrictedSettingsHint) return
+    if (pending.isEmpty() && !showRestrictedSettingsHint) return
 
     Surface(
         modifier = modifier
@@ -74,161 +77,102 @@ fun ReadinessChecklistBanner(
             .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xs),
         shape = RoundedCornerShape(MaxRadii.card),
         color = colors.surfaceRaised,
-        border = BorderStroke(1.dp, colors.borderHairline)
+        border = BorderStroke(0.75.dp, colors.borderHairline)
     ) {
-        Column(
-            modifier = Modifier.padding(MaxSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = MaxSpacing.md, end = 6.dp, top = MaxSpacing.sm, bottom = MaxSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = null,
-                        tint = colors.accentText,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Setup Readiness Checklist",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.defaultMinSize(
-                        minWidth = MaxSpacing.touchTargetMin,
-                        minHeight = MaxSpacing.touchTargetMin
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Dismiss readiness checklist",
-                        tint = colors.textSecondary
-                    )
-                }
-            }
-            Text(
-                text = if (!readiness.isAccessibilityEnabled) {
-                    "Chat works immediately without Accessibility. Optional steps remaining: ${pendingSteps.joinToString(", ")}."
-                } else {
-                    "Remaining steps: ${pendingSteps.joinToString(", ")}."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary
+            IconWell(
+                icon = Icons.Rounded.Tune,
+                containerColor = colors.accentSubtle,
+                tint = colors.accentText,
+                size = 34.dp,
+                iconSize = 17.dp
             )
-            if (showRestrictedSettingsHint) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    text = "Android 13+ sideload tip: App Info → ⋮ (top right) → Allow restricted settings.",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.warningText
+                    text = "Setup Readiness",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = if (pending.isNotEmpty()) {
+                        "Remaining: ${pending.joinToString(" · ")}"
+                    } else {
+                        "Allow Restricted Settings if Android blocks toggles."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                onClick = onOpenChecklist,
+                shape = CircleShape,
+                color = colors.accentSubtle
             ) {
-                Button(
-                    onClick = onOpenChecklist,
-                    modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                    shape = RoundedCornerShape(MaxRadii.control),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accent,
-                        contentColor = colors.onAccent
-                    )
-                ) {
-                    Text("Open checklist")
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                ) {
-                    Text("Hide for now", color = colors.textSecondary)
-                }
+                Text(
+                    text = "Review",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onAccentSubtle,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.Close, "Dismiss checklist", tint = colors.textMuted, modifier = Modifier.size(16.dp))
             }
         }
     }
 }
 
-/**
- * Android 13-15+ (API 33+) sideloaded APK Restricted Settings recovery helper.
- * Shown only on the direct flavor when Accessibility or Notification access is still disabled.
- */
 @Composable
 fun RestrictedSettingsGuideCard(
     onOpenAppInfo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = MaxTheme.colors
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(MaxRadii.card),
-        color = colors.warningContainer.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.4f))
-    ) {
-        Column(
-            modifier = Modifier.padding(MaxSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Security,
-                    contentDescription = null,
-                    tint = colors.warningText,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = "Android 13+ Restricted Settings Guide",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary
-                )
-            }
-            Text(
-                text = "If Android grays out Accessibility or Notification Access on a sideloaded APK:\n" +
-                    "1. Tap Open App Info below\n" +
-                    "2. Tap the 3-dots menu (⋮) in the top-right corner\n" +
-                    "3. Tap Allow restricted settings and confirm\n" +
-                    "4. Return and enable Accessibility",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .spatialCard(
+                shape = RoundedCornerShape(MaxRadii.card),
+                containerColor = colors.warningContainer,
+                highlightBorder = colors.warningText.copy(alpha = 0.28f)
             )
-            OutlinedButton(
-                onClick = onOpenAppInfo,
-                modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                shape = RoundedCornerShape(MaxRadii.control),
-                border = BorderStroke(1.dp, colors.borderStrong),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(MaxSpacing.xs))
-                Text("Open App Info")
-            }
+            .padding(MaxSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+        ) {
+            Icon(Icons.Rounded.Info, null, tint = colors.warningText, modifier = Modifier.size(19.dp))
+            Text(
+                text = "Sideloaded app? Unlock Restricted Settings",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onWarningContainer
+            )
         }
+        Text(
+            text = "On Android 13+, open App Info -> tap the top-right menu -> select \"Allow restricted settings\" before enabling Accessibility or Notification Access.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onWarningContainer.copy(alpha = 0.9f)
+        )
+        MaxSecondaryButton(
+            text = "Open App Info",
+            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+            onClick = onOpenAppInfo,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
-/**
- * Shared OEM Autostart + Battery optimization action row + optional-Accessibility explainer
- * appended cleanly below core readiness controls in bottom sheets.
- */
 @Composable
 fun ReadinessExtrasSection(
     isIgnoringBatteryOptimizations: Boolean,
@@ -248,74 +192,48 @@ fun ReadinessExtrasSection(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(MaxRadii.card),
             color = colors.surfaceRaised,
-            border = BorderStroke(1.dp, colors.borderHairline)
+            border = BorderStroke(0.75.dp, colors.borderHairline)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
+                    .defaultMinSize(minHeight = 56.dp)
                     .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.BatteryChargingFull,
-                    contentDescription = null,
-                    tint = if (isIgnoringBatteryOptimizations) colors.success else colors.warningText,
-                    modifier = Modifier.size(20.dp)
+                IconWell(
+                    icon = Icons.Rounded.BatteryChargingFull,
+                    containerColor = if (isIgnoringBatteryOptimizations) colors.successContainer else colors.surfaceElevated,
+                    tint = if (isIgnoringBatteryOptimizations) colors.success else colors.textSecondary
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = "$brand Autostart & Battery",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = if (isIgnoringBatteryOptimizations) "Battery unrestricted" else "$brand background startup",
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
                         color = colors.textPrimary
                     )
                     Text(
                         text = if (isIgnoringBatteryOptimizations) {
-                            "Unrestricted battery active — tap to review"
+                            "Wake-word service is allowed to stay responsive."
                         } else {
-                            "Prevent background wake-word stops"
+                            "Prevent OS battery killers from stopping Hey Max."
                         },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isIgnoringBatteryOptimizations) colors.success else colors.warningText
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
                     )
                 }
-                Text(
-                    text = "Open",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.accentText
-                )
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
             }
         }
 
         if (showRestrictedSettingsHelp) {
             RestrictedSettingsGuideCard(onOpenAppInfo = onOpenAppInfo)
         }
-
-        Row(
-            modifier = Modifier.padding(top = MaxSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Info,
-                contentDescription = null,
-                tint = colors.textMuted,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = "Accessibility is optional. AI Chat, Gemini cloud Q&A, Knowledge Base, and standard voice answers work without it.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary
-            )
-        }
     }
 }
 
-/**
- * Full Readiness Checklist modal content reusable directly from Settings.
- */
 @Composable
 fun SettingsReadinessSheetContent(
     hasGeminiKey: Boolean,
@@ -336,76 +254,69 @@ fun SettingsReadinessSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+        verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "Assistant Readiness Checklist",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = "$readyCount / 4 ready",
-                style = com.maxai.jarvis.ui.theme.MaxTypographyExtras.TabularLabel,
-                color = if (readyCount >= 2) colors.success else colors.textSecondary
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Setup Readiness",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    modifier = Modifier.semantics { heading() }
+                )
+                Text(
+                    text = "Core features work right away; automation is optional.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary
+                )
+            }
+            StatusPillBadge(
+                label = "$readyCount / 4",
+                containerColor = if (readyCount == 4) colors.successContainer else colors.accentSubtle,
+                contentColor = if (readyCount == 4) colors.onSuccessContainer else colors.onAccentSubtle,
+                icon = if (readyCount == 4) Icons.Rounded.CheckCircle else Icons.Rounded.Security
             )
         }
-        androidx.compose.material3.LinearProgressIndicator(
-            progress = { readyCount / 4f },
-            modifier = Modifier.fillMaxWidth().height(5.dp),
-            color = colors.accent,
-            trackColor = colors.surfaceElevated
-        )
-        Text(
-            text = "Core Chat and Voice Q&A work immediately. Grant optional controls below only for hands-free automation.",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.textSecondary
-        )
-        Spacer(Modifier.height(MaxSpacing.xs))
 
-        SettingsChecklistRow(
+        ReadinessRowItem(
             icon = Icons.Rounded.Key,
-            title = "Cloud AI Key (Gemini)",
-            subtitle = if (hasGeminiKey) "Configured locally (BYOK)" else "Needed for cloud Gemini answers",
-            actionLabel = if (hasGeminiKey) "Manage" else "Configure",
-            isReady = hasGeminiKey,
-            isOptional = false,
-            onClick = onOpenGeminiSetup
+            title = "AI Provider Key (BYOK)",
+            subtitle = if (hasGeminiKey) "Gemini key saved securely on device." else "Add a free Gemini key or use an offline model.",
+            isDone = hasGeminiKey,
+            actionLabel = if (hasGeminiKey) "Manage" else "Add key",
+            onAction = onOpenGeminiSetup
         )
-        SettingsChecklistRow(
+        ReadinessRowItem(
             icon = Icons.Rounded.Mic,
             title = "Microphone Permission",
-            subtitle = if (hasMicrophonePermission) "Granted for speech input" else "Tap to grant voice input",
-            actionLabel = if (hasMicrophonePermission) "Settings" else "Grant",
-            isReady = hasMicrophonePermission,
-            isOptional = false,
-            onClick = onRequestMicrophone
+            subtitle = if (hasMicrophonePermission) "Ready for hands-free voice commands." else "Required for dictation and Hey Max.",
+            isDone = hasMicrophonePermission,
+            actionLabel = if (hasMicrophonePermission) "Granted" else "Grant",
+            onAction = onRequestMicrophone
         )
-        SettingsChecklistRow(
+        ReadinessRowItem(
             icon = Icons.Rounded.Layers,
-            title = "Floating Overlay (Optional)",
-            subtitle = if (hasOverlayPermission) "Active for aura & quick orb" else "Optional — enables screen orb",
-            actionLabel = if (hasOverlayPermission) "Settings" else "Grant",
-            isReady = hasOverlayPermission,
-            isOptional = true,
-            onClick = onOpenOverlaySettings
+            title = "Display Over Other Apps",
+            subtitle = if (hasOverlayPermission) "Floating voice pill can appear anywhere." else "Optional overlay for instant assistant bubble.",
+            isDone = hasOverlayPermission,
+            actionLabel = if (hasOverlayPermission) "Active" else "Enable",
+            onAction = onOpenOverlaySettings
         )
-        SettingsChecklistRow(
+        ReadinessRowItem(
             icon = Icons.Rounded.AccessibilityNew,
-            title = "Accessibility Service (Optional)",
-            subtitle = if (isAccessibilityEnabled) "Active for UI automation" else "Optional — tap automation & screen scan",
-            actionLabel = if (isAccessibilityEnabled) "Settings" else "Enable",
-            isReady = isAccessibilityEnabled,
-            isOptional = true,
-            onClick = onOpenAccessibilitySettings
+            title = "Accessibility Service",
+            subtitle = if (isAccessibilityEnabled) "On-screen automation active." else "Optional for tap, scroll, and custom macros.",
+            isDone = isAccessibilityEnabled,
+            actionLabel = if (isAccessibilityEnabled) "Active" else "Enable",
+            onAction = onOpenAccessibilitySettings
         )
 
         ReadinessExtrasSection(
@@ -414,64 +325,61 @@ fun SettingsReadinessSheetContent(
             onOpenAutostartSettings = onOpenAutostartSettings,
             onOpenAppInfo = onOpenAppInfo
         )
-        Spacer(Modifier.height(MaxSpacing.lg))
+        Spacer(Modifier.height(MaxSpacing.sm))
     }
 }
 
 @Composable
-private fun SettingsChecklistRow(
+private fun ReadinessRowItem(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    isDone: Boolean,
     actionLabel: String,
-    isReady: Boolean,
-    isOptional: Boolean = false,
-    onClick: () -> Unit
+    onAction: () -> Unit
 ) {
     val colors = MaxTheme.colors
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(MaxRadii.card),
-        color = colors.surfaceRaised,
-        border = BorderStroke(0.75.dp, colors.borderHairline)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .spatialCard(shape = RoundedCornerShape(MaxRadii.card), containerColor = colors.surfaceRaised)
+            .padding(MaxSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (isReady) colors.success else colors.textSecondary,
-                modifier = Modifier.size(20.dp)
+        IconWell(
+            icon = icon,
+            containerColor = if (isDone) colors.successContainer else colors.surfaceElevated,
+            tint = if (isDone) colors.success else colors.textMuted
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                color = colors.textPrimary
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary
+            )
+        }
+        if (isDone) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.successContainer)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when {
-                        isReady -> colors.success
-                        isOptional -> colors.textSecondary
-                        else -> colors.warningText
-                    }
+                    text = actionLabel,
+                    style = MaxTypographyExtras.TabularLabel,
+                    color = colors.onSuccessContainer
                 )
             }
-            Text(
-                text = actionLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.accentText
-            )
+        } else {
+            MaxPrimaryButton(text = actionLabel, onClick = onAction)
         }
     }
 }

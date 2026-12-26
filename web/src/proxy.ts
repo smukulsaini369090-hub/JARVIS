@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { prefersMarkdown } from "@/lib/portal-markdown";
+import { prefersMarkdown, sanitizeMarkdownPath } from "@/lib/portal-markdown";
 
 const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://jarvis-maxai.vercel.app";
@@ -34,10 +34,11 @@ export function proxy(request: NextRequest) {
 
   if (!KNOWN_PUBLIC_PATHS.has(pathname) && prefersMarkdown(accept)) {
     const cleanBase = SITE_URL.replace(/\/+$/, "");
+    const safePath = sanitizeMarkdownPath(pathname);
     const notFoundMarkdown = [
       "# 404 Not Found",
       "",
-      `No resource exists at \`${pathname}\` on ${cleanBase}.`,
+      `No resource exists at \`${safePath}\` on ${cleanBase}.`,
       "",
       `- Portal: ${cleanBase}/`,
       `- Agent Guide & APK Manifest: ${cleanBase}/llms.txt`,

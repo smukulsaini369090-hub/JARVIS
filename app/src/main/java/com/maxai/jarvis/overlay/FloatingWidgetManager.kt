@@ -304,10 +304,12 @@ private fun FloatingTriggerBubble() {
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(MaxSpacing.touchTargetMin)) {
-            val strokePx = 1.5.dp.toPx()
+            val strokePx = 1.75.dp.toPx()
             val insetRadius = (size.minDimension - strokePx) / 2f
             drawCircle(
-                color = colors.accentText.copy(alpha = 0.7f),
+                brush = androidx.compose.ui.graphics.Brush.sweepGradient(
+                    colors = listOf(colors.accent, colors.accentSecondary, colors.accent)
+                ),
                 radius = insetRadius,
                 style = Stroke(width = strokePx)
             )

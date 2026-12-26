@@ -1,19 +1,16 @@
 package com.maxai.jarvis.ui
 
 import android.content.Intent
-import androidx.core.net.toUri
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -29,45 +26,31 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import com.maxai.jarvis.ui.components.GeminiSetupSecretViewModel
-import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
-import com.maxai.jarvis.ui.components.rememberSecretViewModel
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,7 +58,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -87,22 +70,36 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.maxai.jarvis.data.remote.GeminiInvalidApiKeyException
 import com.maxai.jarvis.data.remote.GeminiModelUnavailableException
 import com.maxai.jarvis.data.remote.GeminiQuotaExceededException
 import com.maxai.jarvis.data.remote.GeminiRestClient
+import com.maxai.jarvis.data.security.FallbackProviderConfig
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.data.security.SecondaryProviderPreset
-import com.maxai.jarvis.util.MessageParser
+import com.maxai.jarvis.ui.components.GeminiSetupSecretViewModel
 import com.maxai.jarvis.ui.components.GroupedInsetContainer
 import com.maxai.jarvis.ui.components.GroupedInsetDivider
+import com.maxai.jarvis.ui.components.GroupedSectionHeader
+import com.maxai.jarvis.ui.components.IconWell
 import com.maxai.jarvis.ui.components.LocalModelCatalogCard
+import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
+import com.maxai.jarvis.ui.components.StatusPillBadge
+import com.maxai.jarvis.ui.components.rememberSecretViewModel
+import com.maxai.jarvis.ui.design.MaxDestructiveButton
+import com.maxai.jarvis.ui.design.MaxErrorBanner
+import com.maxai.jarvis.ui.design.MaxPrimaryButton
+import com.maxai.jarvis.ui.design.MaxSecondaryButton
+import com.maxai.jarvis.ui.design.MaxSegmentedBar
+import com.maxai.jarvis.ui.design.MaxTopBar
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxTypographyExtras
 import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.groupedInsetCard
+import com.maxai.jarvis.ui.theme.VisualVibe.spatialCard
+import com.maxai.jarvis.util.MessageParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -129,6 +126,11 @@ internal fun validateGeminiApiKeyInput(rawKey: String): String? {
     }
 }
 
+/**
+ * Spatial v2.0 AI Providers & Failover Hub.
+ * Tabbed control center separating Primary/Backup Gemini Keys, PII-Masked Secondary Fallback,
+ * and On-Device Local Models while preserving in-memory-only secret state.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun GeminiSetupScreen(
@@ -145,6 +147,7 @@ fun GeminiSetupScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val secretState = rememberSecretViewModel { GeminiSetupSecretViewModel() }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var isPasswordVisible by rememberSaveable { mutableStateOf(false) }
     var isVerifying by remember { mutableStateOf(false) }
     var verifyJob by remember { mutableStateOf<Job?>(null) }
@@ -165,12 +168,9 @@ fun GeminiSetupScreen(
     var isFallbackConfigured by rememberSaveable { mutableStateOf(false) }
     var fallbackSummaryText by rememberSaveable { mutableStateOf("") }
     var isFallbackCoolingDown by remember { mutableStateOf(false) }
-    var coolingBackupCount by remember { mutableStateOf(0) }
+    var coolingBackupCount by remember { mutableIntStateOf(0) }
     var hasReadyLocalModel by remember { mutableStateOf(false) }
-    var backupSectionExpanded by rememberSaveable { mutableStateOf(false) }
-    var fallbackSectionExpanded by rememberSaveable { mutableStateOf(false) }
 
-    val cardShape = RoundedCornerShape(MaxRadii.group)
     val fieldColors = MaxAiFieldDefaults.outlinedColors(colors)
 
     suspend fun refreshKeyStatus() {
@@ -187,7 +187,7 @@ fun GeminiSetupScreen(
                 keyManager.isFallbackCoolingDown(fallbackCfg)
             }.getOrDefault(false)
             val fallbackMasked = if (fallbackCfg != null) {
-                "${fallbackCfg.presetId} • ${fallbackCfg.modelName} • ${keyManager.getMaskedFallbackApiKey()}"
+                "${fallbackCfg.presetId} · ${fallbackCfg.modelName} · ${keyManager.getMaskedFallbackApiKey()}"
             } else {
                 ""
             }
@@ -200,7 +200,7 @@ fun GeminiSetupScreen(
         encryptionInfoText = status[3] as String
         @Suppress("UNCHECKED_CAST")
         backupKeysMasked = status[4] as List<String>
-        val fallbackCfg = status[5] as? com.maxai.jarvis.data.security.FallbackProviderConfig
+        val fallbackCfg = status[5] as? FallbackProviderConfig
         isFallbackConfigured = fallbackCfg != null
         fallbackSummaryText = status[6] as String
         isFallbackCoolingDown = status[7] as Boolean
@@ -213,9 +213,7 @@ fun GeminiSetupScreen(
         }
     }
 
-    LaunchedEffect(keyManager) {
-        refreshKeyStatus()
-    }
+    LaunchedEffect(keyManager) { refreshKeyStatus() }
 
     fun verifyAndSave() {
         val candidate = secretState.apiKeyInput.trim()
@@ -228,12 +226,10 @@ fun GeminiSetupScreen(
         verifyJob?.cancel()
         isVerifying = true
         pingResult = null
-
         verifyJob = coroutineScope.launch {
             try {
                 val pipeline = withContext(Dispatchers.IO) { keyManager.getOrderedModelPipeline() }
                 val result = verifyPipeline(candidate, pipeline)
-                isVerifying = false
                 pingResult = result
                 if (result is GeminiPingResult.Verified) {
                     withContext(Dispatchers.IO) {
@@ -244,749 +240,449 @@ fun GeminiSetupScreen(
                         keyManager.saveWorkingModel(result.modelName)
                     }
                     secretState.apiKeyInput = ""
-                    refreshKeyStatus()
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    snackbarHostState.showSnackbar("Verified & encrypted (${result.modelName})")
+                    refreshKeyStatus()
+                    snackbarHostState.showSnackbar("Verified & saved (${result.modelName}).")
                 }
-            } catch (e: CancellationException) {
+            } finally {
                 isVerifying = false
-                throw e
             }
         }
     }
 
-    Scaffold(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .testTag("gemini_setup_screen"),
-        containerColor = Color.Transparent,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "AI Model & API Setup",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Navigate back",
-                            tint = colors.textPrimary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    titleContentColor = colors.textPrimary
-                )
-            )
-        }
-    ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            VisualVibe.LiquidBackground()
+            .testTag("gemini_setup_screen")
+    ) {
+        VisualVibe.LiquidBackground()
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.lg),
-                horizontalAlignment = Alignment.CenterHorizontally
+        Column(modifier = Modifier.fillMaxSize()) {
+            MaxTopBar(
+                title = "AI Providers & Models",
+                subtitle = if (hasCustomKey) activeModelName.ifBlank { "Gemini active" } else "Configure BYOK or offline LLM",
+                onBack = onBack,
+                trailing = {
+                    IconButton(onClick = { showSecurityInfoDialog = true }) {
+                        Icon(Icons.Rounded.Lock, "Encryption info", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = onNavigateToEval) {
+                        Icon(Icons.Rounded.Analytics, "Evaluation dashboard", tint = colors.accentText, modifier = Modifier.size(20.dp))
+                    }
+                }
+            )
+
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
             ) {
                 Column(
                     modifier = Modifier
                         .widthIn(max = MaxSpacing.readingMaxWidth)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.sm)
+                        .animateContentSize(),
+                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
                 ) {
-                    // Visual Failover Routing Pipeline
-                    GroupedInsetContainer {
-                        Column(
-                            modifier = Modifier.padding(MaxSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                    // 6-Tier Live Failover Visualizer
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .spatialCard(shape = RoundedCornerShape(MaxRadii.bento))
+                            .padding(MaxSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "FAILOVER ROUTING PIPELINE",
-                                style = MaxTypographyExtras.SectionEyebrow,
-                                color = colors.textMuted
+                                text = "6-Tier Failover Pipeline",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs),
-                                verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
-                            ) {
-                                PipelineStepChip(label = "1. Primary", active = hasCustomKey)
-                                PipelineStepChip(label = "2. Backup (${backupKeysMasked.size})", active = backupKeysMasked.isNotEmpty())
-                                PipelineStepChip(label = "3. Fallback", active = isFallbackConfigured && !isFallbackCoolingDown)
-                                PipelineStepChip(label = "4. Local Model", active = hasReadyLocalModel)
-                            }
+                            StatusPillBadge(
+                                label = "₹0 BYOK",
+                                containerColor = colors.accentSubtle,
+                                contentColor = colors.onAccentSubtle
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FailoverTierChip("T0 Local Cmd", active = true)
+                            FailoverTierChip("T1 Primary Key", active = hasCustomKey)
+                            FailoverTierChip(
+                                label = if (coolingBackupCount > 0) "T2 Backups (${backupKeysMasked.size}, $coolingBackupCount cool)" else "T2 Backups (${backupKeysMasked.size})",
+                                active = backupKeysMasked.isNotEmpty()
+                            )
+                            FailoverTierChip(
+                                label = if (isFallbackCoolingDown) "T3 Fallback (cool)" else "T3 Fallback",
+                                active = isFallbackConfigured
+                            )
+                            FailoverTierChip("T4 Offline LLM", active = hasReadyLocalModel)
                         }
                     }
 
-                    // Header status card (Bring Your Own Key)
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .groupedInsetCard(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(MaxSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                    // Clean 3-tab switcher
+                    MaxSegmentedBar(
+                        options = listOf("Cloud Keys", "Fallback", "Offline"),
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it }
+                    )
+
+                    when (selectedTab) {
+                        0 -> {
+                            GroupedSectionHeader("Primary Gemini Key")
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .spatialCard(shape = RoundedCornerShape(MaxRadii.group))
+                                    .padding(MaxSpacing.lg),
+                                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
                             ) {
-                                Surface(
-                                    modifier = Modifier.size(44.dp),
-                                    shape = RoundedCornerShape(MaxRadii.control),
-                                    color = if (hasCustomKey) colors.successContainer else colors.accentSubtle
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = if (hasCustomKey) colors.success else colors.onAccentSubtle
+                                    IconWell(
+                                        icon = Icons.Rounded.Key,
+                                        containerColor = if (hasCustomKey) colors.successContainer else colors.accentSubtle,
+                                        tint = if (hasCustomKey) colors.success else colors.accentText
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (hasCustomKey) maskedKeySummary else "No primary key configured",
+                                            style = MaxTypographyExtras.TabularMetric,
+                                            color = colors.textPrimary
+                                        )
+                                        Text(
+                                            text = if (hasCustomKey) "Model: ${activeModelName.ifBlank { "Auto" }}" else "Keys stay encrypted locally in KeyStore.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary
                                         )
                                     }
                                 }
-                                Spacer(Modifier.width(MaxSpacing.md))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (hasCustomKey) "Personal API Key Active" else "Bring Your Own Gemini Key",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        text = if (hasCustomKey) {
-                                            "Key: $maskedKeySummary • Model: $activeModelName"
-                                        } else {
-                                            "Add your personal Google AI Studio key for higher quota and direct control."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                            }
 
-                            if (hasCustomKey) {
-                                TextButton(
-                                    onClick = {
-                                        coroutineScope.launch {
-                                            withContext(Dispatchers.IO) { keyManager.clearApiKey() }
-                                            refreshKeyStatus()
-                                            pingResult = null
-                                            snackbarHostState.showSnackbar("Custom API key removed")
+                                OutlinedTextField(
+                                    value = secretState.apiKeyInput,
+                                    onValueChange = { secretState.apiKeyInput = it; pingResult = null },
+                                    label = { Text("Paste Gemini API Key") },
+                                    singleLine = true,
+                                    visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { verifyAndSave() }),
+                                    trailingIcon = {
+                                        IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
+                                            Icon(
+                                                imageVector = if (isPasswordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = if (isPasswordVisible) "Hide API key" else "Show API key"
+                                            )
                                         }
                                     },
-                                    modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = null,
-                                        tint = colors.dangerText,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(MaxSpacing.xs))
-                                    Text("Remove Personal Key", color = colors.dangerText)
-                                }
-                            }
-                        }
-                    }
-
-                    // Key Input & Verification
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .groupedInsetCard(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(MaxSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-                        ) {
-                            Text(
-                                text = "Configure Gemini API Key",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.textPrimary
-                            )
-
-                            OutlinedTextField(
-                                value = secretState.apiKeyInput,
-                                onValueChange = {
-                                    secretState.apiKeyInput = it
-                                    if (pingResult != null) pingResult = null
-                                },
-                                label = { Text("Paste Gemini API Key") },
-                                placeholder = { Text("AIza...") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                visualTransformation = if (isPasswordVisible) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = { if (!isVerifying) verifyAndSave() }
-                                ),
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Key, contentDescription = null, tint = colors.accentText)
-                                },
-                                trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = {
-                                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                                                    as? android.content.ClipboardManager
-                                                val pasted = clipboard?.primaryClip?.getItemAt(0)
-                                                    ?.coerceToText(context)?.toString()?.trim()
-                                                if (!pasted.isNullOrEmpty()) {
-                                                    secretState.apiKeyInput = pasted
-                                                    pingResult = null
-                                                }
-                                            },
-                                            modifier = Modifier.size(MaxSpacing.touchTargetMin)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ContentPaste,
-                                                contentDescription = "Paste API key",
-                                                tint = colors.accentText
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { isPasswordVisible = !isPasswordVisible },
-                                            modifier = Modifier.size(MaxSpacing.touchTargetMin)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isPasswordVisible) {
-                                                    Icons.Rounded.VisibilityOff
-                                                } else {
-                                                    Icons.Rounded.Visibility
-                                                },
-                                                contentDescription = if (isPasswordVisible) "Hide API key" else "Show API key",
-                                                tint = colors.textSecondary
-                                            )
-                                        }
-                                    }
-                                },
-                                colors = fieldColors
-                            )
-
-                            Button(
-                                onClick = { verifyAndSave() },
-                                enabled = !isVerifying && secretState.apiKeyInput.isNotBlank(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 52.dp),
-                                shape = RoundedCornerShape(MaxRadii.control),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.accent,
-                                    contentColor = colors.onAccent,
-                                    disabledContainerColor = if (isVerifying) colors.accent.copy(alpha = 0.65f) else colors.surfaceElevated,
-                                    disabledContentColor = if (isVerifying) colors.onAccent else colors.textMuted
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                            ) {
-                                if (isVerifying) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = colors.onAccent
-                                    )
-                                    Spacer(Modifier.width(MaxSpacing.sm))
-                                    Text("Testing model pipeline...")
-                                } else {
-                                    Text(
-                                        text = "Verify & Save Key",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
 
-                            if (isVerifying) {
-                                OutlinedButton(
-                                    onClick = {
-                                        verifyJob?.cancel()
-                                        verifyJob = null
-                                        isVerifying = false
-                                        pingResult = GeminiPingResult.Failed("Verification cancelled.")
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                                    shape = RoundedCornerShape(MaxRadii.control),
-                                    border = BorderStroke(1.dp, colors.borderStrong)
-                                ) {
-                                    Text("Cancel Verification", color = colors.textSecondary)
-                                }
-                            }
-
-                            when (val currentResult = pingResult) {
-                                is GeminiPingResult.Verified -> {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(MaxRadii.control),
-                                        color = colors.successContainer
-                                    ) {
+                                when (val res = pingResult) {
+                                    is GeminiPingResult.Verified -> {
                                         Row(
-                                            modifier = Modifier.padding(MaxSpacing.md),
-                                            verticalAlignment = Alignment.CenterVertically
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(MaxRadii.control))
+                                                .background(colors.successContainer)
+                                                .padding(MaxSpacing.md),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = null,
-                                                tint = colors.success,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                            Spacer(Modifier.width(MaxSpacing.sm))
+                                            Icon(Icons.Rounded.CheckCircle, null, tint = colors.success, modifier = Modifier.size(18.dp))
                                             Text(
-                                                text = "Connected with ${currentResult.modelName}. Encrypted on-device.",
+                                                text = "Connected with ${res.modelName}. Encrypted on-device.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colors.onSuccessContainer
                                             )
                                         }
                                     }
-                                }
-                                is GeminiPingResult.Failed -> {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(MaxRadii.control),
-                                        color = colors.dangerContainer
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(MaxSpacing.md),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Warning,
-                                                contentDescription = null,
-                                                tint = colors.dangerText,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                            Spacer(Modifier.width(MaxSpacing.sm))
-                                            Text(
-                                                text = currentResult.message,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = colors.onDangerContainer
-                                            )
-                                        }
+                                    is GeminiPingResult.Failed -> {
+                                        MaxErrorBanner(message = res.message, actionLabel = null)
                                     }
+                                    null -> Unit
                                 }
-                                null -> Unit
-                            }
 
-                            OutlinedButton(
-                                onClick = {
-                                    val opened = runCatching {
-                                        val intent = Intent(
-                                            Intent.ACTION_VIEW,
-                                            "https://aistudio.google.com/app/apikey".toUri()
-                                        )
-                                        context.startActivity(intent)
-                                    }.isSuccess
-                                    if (!opened) {
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar("No browser app found to open Google AI Studio")
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                                shape = RoundedCornerShape(MaxRadii.control),
-                                border = BorderStroke(1.dp, colors.borderStrong)
-                            ) {
-                                Text("Get Free Key at Google AI Studio", color = colors.textPrimary)
-                                Spacer(Modifier.width(MaxSpacing.xs))
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = null,
-                                    tint = colors.accentText,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Backup Gemini Keys Pool (Collapsible Accordion — Automatic 429 Rotation)
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateContentSize()
-                            .groupedInsetCard(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(MaxSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                                    .clickable { backupSectionExpanded = !backupSectionExpanded },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Backup Gemini Keys (Auto Failover)",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        text = when {
-                                            backupKeysMasked.isEmpty() -> "Optional — tap to expand"
-                                            coolingBackupCount > 0 -> "${backupKeysMasked.size} backup key(s) • $coolingBackupCount cooling down"
-                                            else -> "${backupKeysMasked.size} backup key(s) active"
-                                        },
-                                        style = MaxTypographyExtras.TabularLabel,
-                                        color = when {
-                                            backupKeysMasked.isEmpty() -> colors.textMuted
-                                            coolingBackupCount >= backupKeysMasked.size -> colors.warningText
-                                            else -> colors.success
-                                        }
-                                    )
-                                }
-                                Icon(
-                                    imageVector = if (backupSectionExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = if (backupSectionExpanded) "Collapse backup keys" else "Expand backup keys",
-                                    tint = colors.textSecondary
-                                )
-                            }
-                            if (backupSectionExpanded) {
-                            Text(
-                                text = "Optional extra Google AI Studio keys stored encrypted on-device. Chat, voice, and suggestions rotate automatically on quota or auth errors (invalid keys quarantine briefly).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary
-                            )
-
-                            backupKeysMasked.forEachIndexed { idx, masked ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
                                 ) {
-                                    Text(
-                                        text = "Backup #${idx + 1}: $masked",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textPrimary,
+                                    MaxPrimaryButton(
+                                        text = "Verify & Save Key",
+                                        isLoading = isVerifying,
+                                        onClick = ::verifyAndSave,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    IconButton(
+                                    MaxSecondaryButton(
+                                        text = "Get Free Key",
+                                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, "https://aistudio.google.com/app/apikey".toUri()))
+                                            }
+                                        }
+                                    )
+                                }
+
+                                if (hasCustomKey) {
+                                    MaxDestructiveButton(
+                                        text = "Remove Personal Key",
+                                        icon = Icons.Rounded.DeleteOutline,
                                         onClick = {
                                             coroutineScope.launch {
-                                                withContext(Dispatchers.IO) { keyManager.removeBackupApiKeyAt(idx) }
+                                                withContext(Dispatchers.IO) { keyManager.clearApiKey() }
                                                 refreshKeyStatus()
-                                                snackbarHostState.showSnackbar("Backup key removed")
+                                                snackbarHostState.showSnackbar("Primary key removed.")
                                             }
                                         },
-                                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Remove backup key ${idx + 1}",
-                                            tint = colors.dangerText
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+
+                            GroupedSectionHeader("Backup Key Pool (Auto-Rotation)")
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .spatialCard(shape = RoundedCornerShape(MaxRadii.group))
+                                    .padding(MaxSpacing.lg),
+                                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                            ) {
+                                if (backupKeysMasked.isEmpty()) {
+                                    Text(
+                                        text = "Add up to 5 extra Gemini keys. If Primary hits a 429 quota limit, MAX AI rotates automatically in milliseconds.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary
+                                    )
+                                } else {
+                                    GroupedInsetContainer(containerColor = colors.surfaceElevated.copy(alpha = 0.45f)) {
+                                        backupKeysMasked.forEachIndexed { idx, masked ->
+                                            if (idx > 0) GroupedInsetDivider(startInset = MaxSpacing.lg)
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = MaxSpacing.md, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "#${idx + 1} · $masked",
+                                                    style = MaxTypographyExtras.TabularLabel,
+                                                    color = colors.textPrimary
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        coroutineScope.launch {
+                                                            withContext(Dispatchers.IO) { keyManager.removeBackupApiKeyAt(idx) }
+                                                            refreshKeyStatus()
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.DeleteOutline, "Remove backup key", tint = colors.dangerText, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = secretState.backupKeyInput,
+                                    onValueChange = { secretState.backupKeyInput = it; backupStatusNotice = null },
+                                    label = { Text("Add backup Gemini key") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                if (!backupStatusNotice.isNullOrBlank()) {
+                                    Text(
+                                        text = backupStatusNotice.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.accentText
+                                    )
+                                }
+
+                                MaxSecondaryButton(
+                                    text = if (isVerifyingBackup) "Verifying..." else "Verify & Add Backup Key",
+                                    enabled = !isVerifyingBackup,
+                                    onClick = {
+                                        val candidate = secretState.backupKeyInput.trim()
+                                        val err = validateGeminiApiKeyInput(candidate)
+                                        if (err != null) {
+                                            backupStatusNotice = err
+                                            return@MaxSecondaryButton
+                                        }
+                                        keyboard?.hide()
+                                        isVerifyingBackup = true
+                                        coroutineScope.launch {
+                                            try {
+                                                val pipeline = withContext(Dispatchers.IO) { keyManager.getOrderedModelPipeline() }
+                                                when (val res = verifyPipeline(candidate, pipeline)) {
+                                                    is GeminiPingResult.Verified -> {
+                                                        val added = withContext(Dispatchers.IO) { keyManager.addBackupApiKey(candidate) }
+                                                        secretState.backupKeyInput = ""
+                                                        refreshKeyStatus()
+                                                        backupStatusNotice = if (added) "Backup key added (${res.modelName})." else "Key already saved or pool full."
+                                                    }
+                                                    is GeminiPingResult.Failed -> backupStatusNotice = res.message
+                                                }
+                                            } finally {
+                                                isVerifyingBackup = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+
+                        1 -> {
+                            GroupedSectionHeader("Secondary Free-Tier Cloud Fallback (PII-Masked)")
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .spatialCard(shape = RoundedCornerShape(MaxRadii.group))
+                                    .padding(MaxSpacing.lg),
+                                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                            ) {
+                                if (isFallbackConfigured) {
+                                    Text(
+                                        text = "Active: $fallbackSummaryText",
+                                        style = MaxTypographyExtras.TabularLabel,
+                                        color = colors.success
+                                    )
+                                }
+                                Text(
+                                    text = "Automatically activates if all Gemini keys are exhausted. Prompts are sanitized via PiiMaskingEngine before leaving device.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary
+                                )
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    SecondaryProviderPreset.entries.forEach { preset ->
+                                        FilterChip(
+                                            selected = selectedPresetId == preset.id,
+                                            onClick = {
+                                                selectedPresetId = preset.id
+                                                if (preset != SecondaryProviderPreset.CUSTOM) {
+                                                    fallbackBaseUrl = preset.defaultBaseUrl
+                                                    fallbackModelInput = preset.defaultModel
+                                                }
+                                            },
+                                            label = { Text(preset.displayName) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = colors.accentSubtle,
+                                                selectedLabelColor = colors.onAccentSubtle
+                                            )
                                         )
                                     }
                                 }
-                            }
 
-                            OutlinedTextField(
-                                value = secretState.backupKeyInput,
-                                onValueChange = {
-                                    secretState.backupKeyInput = it
-                                    backupStatusNotice = null
-                                },
-                                label = { Text("Add Backup Gemini Key") },
-                                placeholder = { Text("AIza...") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            Button(
-                                onClick = {
-                                    val candidate = secretState.backupKeyInput.trim()
-                                    val err = validateGeminiApiKeyInput(candidate)
-                                    if (err != null) {
-                                        backupStatusNotice = err
-                                        return@Button
-                                    }
-                                    keyboard?.hide()
-                                    isVerifyingBackup = true
-                                    backupStatusNotice = null
-                                    coroutineScope.launch {
-                                        val pipeline = withContext(Dispatchers.IO) { keyManager.getOrderedModelPipeline() }
-                                        val res = verifyPipeline(candidate, pipeline)
-                                        isVerifyingBackup = false
-                                        when (res) {
-                                            is GeminiPingResult.Verified -> {
-                                                val added = withContext(Dispatchers.IO) { keyManager.addBackupApiKey(candidate) }
-                                                if (added) {
-                                                    secretState.backupKeyInput = ""
-                                                    refreshKeyStatus()
-                                                    snackbarHostState.showSnackbar("Backup Gemini key added (${res.modelName})")
-                                                } else {
-                                                    backupStatusNotice = "Key is already saved as primary or backup."
-                                                }
-                                            }
-                                            is GeminiPingResult.Failed -> {
-                                                backupStatusNotice = res.message
-                                            }
-                                        }
-                                    }
-                                },
-                                enabled = !isVerifyingBackup && secretState.backupKeyInput.isNotBlank(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                                shape = RoundedCornerShape(MaxRadii.control)
-                            ) {
-                                Text(if (isVerifyingBackup) "Verifying backup key..." else "Verify & Add Backup Key")
-                            }
-
-                            backupStatusNotice?.let { notice ->
-                                Text(
-                                    text = notice,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.dangerText
+                                OutlinedTextField(
+                                    value = fallbackBaseUrl,
+                                    onValueChange = { fallbackBaseUrl = it },
+                                    label = { Text("OpenAI-compatible Base URL") },
+                                    singleLine = true,
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                            }
-                            }
-                        }
-                    }
-
-                    // Secondary Free-Tier Provider Fallback (Collapsible Accordion — Groq / Cerebras / OpenRouter)
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateContentSize()
-                            .groupedInsetCard(shape = cardShape),
-                        shape = cardShape,
-                        color = Color.Transparent
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(MaxSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                                    .clickable { fallbackSectionExpanded = !fallbackSectionExpanded },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Secondary Free-Tier Cloud Fallback",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        text = when {
-                                            !isFallbackConfigured -> "Optional (Groq, Cerebras, OpenRouter) — tap to expand"
-                                            isFallbackCoolingDown -> "Cooling down: $fallbackSummaryText"
-                                            else -> "Active: $fallbackSummaryText"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = when {
-                                            !isFallbackConfigured -> colors.textMuted
-                                            isFallbackCoolingDown -> colors.warningText
-                                            else -> colors.success
-                                        }
-                                    )
-                                }
-                                Icon(
-                                    imageVector = if (fallbackSectionExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = if (fallbackSectionExpanded) "Collapse fallback provider" else "Expand fallback provider",
-                                    tint = colors.textSecondary
+                                OutlinedTextField(
+                                    value = fallbackModelInput,
+                                    onValueChange = { fallbackModelInput = it },
+                                    label = { Text("Model ID") },
+                                    singleLine = true,
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                            }
-                            if (fallbackSectionExpanded) {
-                            Text(
-                                text = "Optional backup when all Gemini keys fail or hit quota. Outbound prompts are PII-redacted via PiiMaskingEngine (SSE & plain JSON supported, circuit-breaker protected).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary
-                            )
+                                OutlinedTextField(
+                                    value = secretState.fallbackApiKeyInput,
+                                    onValueChange = { secretState.fallbackApiKeyInput = it },
+                                    label = { Text("Provider API key") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
 
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm),
-                                verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
-                            ) {
-                                SecondaryProviderPreset.entries.forEach { preset ->
-                                    FilterChip(
-                                        selected = selectedPresetId == preset.id,
-                                        onClick = {
-                                            selectedPresetId = preset.id
-                                            if (preset != SecondaryProviderPreset.CUSTOM) {
-                                                fallbackBaseUrl = preset.defaultBaseUrl
-                                                fallbackModelInput = preset.defaultModel
-                                            }
-                                        },
-                                        label = { Text(preset.id.uppercase()) },
-                                        modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                                    )
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = fallbackBaseUrl,
-                                onValueChange = { fallbackBaseUrl = it },
-                                label = { Text("HTTPS Base URL (/v1)") },
-                                singleLine = true,
-                                colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = fallbackModelInput,
-                                onValueChange = { fallbackModelInput = it },
-                                label = { Text("Model ID") },
-                                singleLine = true,
-                                colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = secretState.fallbackApiKeyInput,
-                                onValueChange = { secretState.fallbackApiKeyInput = it },
-                                label = { Text("Backup Provider API Key") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                            ) {
-                                Button(
+                                MaxPrimaryButton(
+                                    text = "Save Backup Provider",
                                     onClick = {
                                         val url = fallbackBaseUrl.trim()
                                         val model = fallbackModelInput.trim()
                                         val key = secretState.fallbackApiKeyInput.trim()
-                                        if (!url.startsWith("https://", ignoreCase = true) || model.isEmpty() || key.length < 10) {
-                                            coroutineScope.launch {
-                                                snackbarHostState.showSnackbar("Enter valid HTTPS URL, model ID, and API key.")
-                                            }
-                                            return@Button
+                                        if (url.isEmpty() || model.isEmpty() || key.length < 10) {
+                                            coroutineScope.launch { snackbarHostState.showSnackbar("Enter valid URL, model ID, and API key.") }
+                                            return@MaxPrimaryButton
                                         }
-                                        keyboard?.hide()
                                         coroutineScope.launch {
                                             withContext(Dispatchers.IO) {
                                                 keyManager.saveFallbackProvider(selectedPresetId, url, key, model)
                                             }
                                             secretState.fallbackApiKeyInput = ""
                                             refreshKeyStatus()
-                                            snackbarHostState.showSnackbar("Backup provider saved & encrypted")
+                                            snackbarHostState.showSnackbar("Backup provider saved.")
                                         }
                                     },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                                    shape = RoundedCornerShape(MaxRadii.control)
-                                ) {
-                                    Text("Save Backup Provider")
-                                }
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
                                 if (isFallbackConfigured) {
-                                    OutlinedButton(
+                                    MaxDestructiveButton(
+                                        text = "Clear Backup Provider",
                                         onClick = {
                                             coroutineScope.launch {
                                                 withContext(Dispatchers.IO) { keyManager.clearFallbackProvider() }
                                                 refreshKeyStatus()
-                                                snackbarHostState.showSnackbar("Backup provider cleared")
+                                                snackbarHostState.showSnackbar("Backup provider cleared.")
                                             }
                                         },
-                                        modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                                        shape = RoundedCornerShape(MaxRadii.control)
-                                    ) {
-                                        Text("Clear", color = colors.dangerText)
-                                    }
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                 }
                             }
-                            }
+                        }
+
+                        else -> {
+                            GroupedSectionHeader("On-Device Offline Models")
+                            LocalModelCatalogCard(
+                                onStatusMessage = { msg ->
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onModelsChanged = {
+                                    coroutineScope.launch { refreshKeyStatus() }
+                                }
+                            )
                         }
                     }
-
-                    // On-Device Local Model Catalog (+0 MB APK Bloat, Wi-Fi-aware, SHA-256 verified)
-                    LocalModelCatalogCard(
-                        onStatusMessage = { msg ->
-                            coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                        },
-                        onModelsChanged = {
-                            coroutineScope.launch { refreshKeyStatus() }
-                        }
-                    )
-
-                    // Eval Dashboard & Encryption Info
-                    GroupedInsetContainer {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 56.dp)
-                                .clickable { onNavigateToEval() }
-                                .padding(MaxSpacing.lg),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = colors.accentText)
-                            Spacer(Modifier.width(MaxSpacing.md))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "AI Evaluation & Prompt A/B Testing",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.textPrimary
-                                )
-                                Text(
-                                    text = "Switch Detailed vs. Shorter prompts and inspect latency.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textSecondary
-                                )
-                            }
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted)
-                        }
-                        GroupedInsetDivider(startInset = 56.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 56.dp)
-                                .clickable { showSecurityInfoDialog = true }
-                                .padding(MaxSpacing.lg),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = colors.success)
-                            Spacer(Modifier.width(MaxSpacing.md))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Hardware-Backed Key Storage",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.textPrimary
-                                )
-                                Text(
-                                    text = encryptionInfoText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textSecondary
-                                )
-                            }
-                        }
-                    }
+                    Spacer(Modifier.size(MaxSpacing.lg))
                 }
             }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(MaxSpacing.lg)
+        )
     }
 
     if (showSecurityInfoDialog) {
@@ -996,16 +692,11 @@ fun GeminiSetupScreen(
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
             shape = RoundedCornerShape(MaxRadii.card),
-            title = { Text("Encrypted Key Vault", fontWeight = FontWeight.SemiBold) },
-            text = {
-                Text(
-                    "Your primary Gemini key, backup Gemini keys, and secondary fallback provider key are encrypted with AES-256 GCM via Android KeyStore and EncryptedSharedPreferences. Secondary provider prompts pass through PiiMaskingEngine before HTTPS transmission.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
+            title = { Text("Hardware Key Encryption") },
+            text = { Text("Vault: $encryptionInfoText\n\nAPI keys are never sent to MAX AI servers and never stored in plain SavedState Bundles.") },
             confirmButton = {
                 TextButton(onClick = { showSecurityInfoDialog = false }) {
-                    Text("Got it", color = colors.accentText)
+                    Text("Got it", color = colors.accentText, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -1013,21 +704,15 @@ fun GeminiSetupScreen(
 }
 
 @Composable
-private fun PipelineStepChip(
-    label: String,
-    active: Boolean
-) {
+private fun FailoverTierChip(label: String, active: Boolean) {
     val colors = MaxTheme.colors
     Surface(
         shape = CircleShape,
         color = if (active) colors.successContainer else colors.surfaceElevated,
-        border = BorderStroke(
-            width = 0.75.dp,
-            color = if (active) colors.success.copy(alpha = 0.35f) else colors.borderHairline
-        )
+        border = BorderStroke(0.75.dp, if (active) colors.success.copy(alpha = 0.32f) else colors.borderHairline)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = MaxSpacing.sm, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -1065,21 +750,13 @@ private suspend fun pingGeminiPipeline(
     } catch (c: CancellationException) {
         throw c
     } catch (_: GeminiInvalidApiKeyException) {
-        GeminiPingResult.Failed(
-            "API key was rejected as invalid. Check the pasted key in Google AI Studio."
-        )
+        GeminiPingResult.Failed("API key was rejected as invalid. Check the pasted key in Google AI Studio.")
     } catch (_: GeminiQuotaExceededException) {
-        GeminiPingResult.Failed(
-            "Gemini quota limit reached right now. Wait a moment and try verifying again."
-        )
+        GeminiPingResult.Failed("Gemini quota limit reached right now. Wait a moment and try verifying again.")
     } catch (e: GeminiModelUnavailableException) {
-        GeminiPingResult.Failed(
-            "No active Gemini model was available for this key (${e.message ?: "unavailable"})."
-        )
+        GeminiPingResult.Failed("No active Gemini model was available for this key (${e.message ?: "unavailable"}).")
     } catch (_: java.io.IOException) {
-        GeminiPingResult.Failed(
-            "Could not reach Gemini API. Check your internet connection and retry."
-        )
+        GeminiPingResult.Failed("Could not reach Gemini API. Check your internet connection and retry.")
     } catch (e: Exception) {
         GeminiPingResult.Failed(
             e.message?.takeIf { it.isNotBlank() }?.let { "Could not verify key against Gemini models: $it" }

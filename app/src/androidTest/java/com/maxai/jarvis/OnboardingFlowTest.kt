@@ -1,5 +1,7 @@
 package com.maxai.jarvis
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -46,16 +48,16 @@ class OnboardingFlowTest {
         // Add a small delay for navigation transition
         composeTestRule.waitForIdle()
         
-        // Use testTag if possible, but the code doesn't have it for Signup. 
-        // We'll use the text "Create Account"
-        composeTestRule.onNodeWithText("Create Account", substring = true).assertIsDisplayed()
-        
-        // Fill signup
+        waitUntilNodeExists("signup_screen")
+        composeTestRule.onNodeWithText("Create Account").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Initialize account").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Continue with Google").assertIsDisplayed()
+
         composeTestRule.onNodeWithText("Full Name").performTextInput("Test User")
         composeTestRule.onNodeWithText("Email Address").performTextInput("onboarding@test.com")
         composeTestRule.onNode(hasText("Password") and !hasText("Confirm")).performTextInput("StrongPass123!")
         composeTestRule.onNodeWithText("Confirm Password").performTextInput("StrongPass123!")
-        
+
         composeTestRule.onNode(hasText("Sign Up") and hasClickAction()).performClick()
 
         // 3. Main Dashboard (Settings)
@@ -76,11 +78,14 @@ class OnboardingFlowTest {
         // Wait for Login screen (since email is saved)
         waitUntilNodeExists("login_screen")
         
-        composeTestRule.onNodeWithText("Welcome Back", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Welcome back").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Continue with Google").assertIsDisplayed()
         composeTestRule.onNodeWithText("Email Address").assertTextContains("existing@test.com")
-        
+
         composeTestRule.onNodeWithText("Password").performTextInput("pass123")
-        composeTestRule.onNode(hasText("Login") and hasClickAction()).performClick()
+        composeTestRule.onNode(
+            hasText("Sign In") and hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        ).performClick()
 
         // Verify Dashboard
         waitUntilNodeExists("settings_screen")

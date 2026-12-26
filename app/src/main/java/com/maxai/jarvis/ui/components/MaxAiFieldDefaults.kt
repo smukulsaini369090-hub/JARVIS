@@ -7,11 +7,12 @@ import com.maxai.jarvis.ui.theme.MaxColors
 import com.maxai.jarvis.ui.theme.MaxTheme
 
 /**
- * Shared OutlinedTextField styling across authentication, setup, chat, and settings flows.
+ * Unified OutlinedTextField styling for Spatial v2.0 across setup, chat, and settings forms.
  */
 object MaxAiFieldDefaults {
     @Composable
     fun outlinedColors(colors: MaxColors = MaxTheme.colors): TextFieldColors {
+        val container = if (colors.isDark) colors.surface else colors.surface
         return OutlinedTextFieldDefaults.colors(
             focusedBorderColor = colors.accent,
             unfocusedBorderColor = colors.borderStrong,
@@ -29,8 +30,8 @@ object MaxAiFieldDefaults {
             unfocusedTrailingIconColor = colors.textMuted,
             cursorColor = colors.accentText,
             errorCursorColor = colors.dangerText,
-            focusedContainerColor = if (colors.isDark) colors.surface else colors.background,
-            unfocusedContainerColor = if (colors.isDark) colors.surface else colors.background
+            focusedContainerColor = container,
+            unfocusedContainerColor = container
         )
     }
 }

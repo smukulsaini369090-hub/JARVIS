@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -64,22 +65,32 @@ class AccessibilityActionTest {
 
     @Test
     fun testVisionReadScreenAction() {
+        val beforePkg = device.currentPackageName
         sendInternalCommand("com.maxai.jarvis.TEST_OCR")
+        device.waitForIdle(2000)
+        assertNotNull("Device current package must remain valid after TEST_OCR broadcast", device.currentPackageName)
+        assertTrue("TEST_OCR broadcast must not crash the foreground session", beforePkg.isNullOrEmpty() || device.currentPackageName.isNotEmpty())
     }
 
     @Test
     fun testSystemControlFlashlight() {
         sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Turn on flashlight")
+        device.waitForIdle(1000)
+        assertNotNull("Device window must remain active after flashlight command", device.currentPackageName)
     }
 
     @Test
     fun testSystemControlVolume() {
         sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Set volume to 80 percent")
+        device.waitForIdle(1000)
+        assertNotNull("Device window must remain active after volume command", device.currentPackageName)
     }
 
     @Test
     fun testSystemControlBrightness() {
         sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Set brightness to maximum")
+        device.waitForIdle(1000)
+        assertNotNull("Device window must remain active after brightness command", device.currentPackageName)
     }
 
     @Test
@@ -87,19 +98,27 @@ class AccessibilityActionTest {
         val commands = listOf("Play", "Pause", "Next", "Stop")
         commands.forEach { cmd ->
             sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", cmd)
-            Thread.sleep(500)
+            device.waitForIdle(500)
+            assertNotNull("Device window must remain active after media command '$cmd'", device.currentPackageName)
         }
     }
 
     @Test
     fun testNavigationBackAction() {
+        device.pressRecentApps()
+        device.waitForIdle(1000)
         sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Go Back")
+        device.waitForIdle(1000)
+        assertNotNull("Device window must remain active after Go Back command", device.currentPackageName)
     }
 
     @Test
     fun testDictationModeToggle() {
         sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Start dictation")
-        Thread.sleep(1000)
+        device.waitForIdle(1000)
+        assertNotNull("Device window must remain active after Start dictation", device.currentPackageName)
         sendInternalCommand("com.maxai.jarvis.EXECUTE_COMMAND", "Stop dictation")
+        device.waitForIdle(500)
+        assertNotNull("Device window must remain active after Stop dictation", device.currentPackageName)
     }
 }
