@@ -1,6 +1,11 @@
 package com.maxai.jarvis.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,22 +24,18 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddComment
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -62,10 +64,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.maxai.jarvis.data.db.ChatSessionSummary
+import com.maxai.jarvis.ui.design.MaxEmptyState
+import com.maxai.jarvis.ui.design.MaxPrimaryButton
+import com.maxai.jarvis.ui.design.MaxSearchField
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxTypographyExtras
+import com.maxai.jarvis.ui.theme.MotionSpecs
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -87,11 +93,13 @@ fun ChatSessionsDrawerSheetContent(
     val colors = MaxTheme.colors
     if (isPermanent) {
         PermanentDrawerSheet(
-            modifier = Modifier.width(308.dp),
+            modifier = Modifier
+                .width(308.dp)
+                .border(0.75.dp, colors.borderHairline),
             drawerContainerColor = colors.surface,
             drawerContentColor = colors.textPrimary
         ) {
-            DrawerInnerBody(
+            DrawerInnerContent(
                 sessions = sessions,
                 activeSessionId = activeSessionId,
                 searchQuery = searchQuery,
@@ -105,11 +113,12 @@ fun ChatSessionsDrawerSheetContent(
         }
     } else {
         ModalDrawerSheet(
-            modifier = Modifier.width(316.dp),
+            modifier = Modifier.width(312.dp),
+            drawerShape = RoundedCornerShape(topEnd = MaxRadii.sheet, bottomEnd = MaxRadii.sheet),
             drawerContainerColor = colors.surface,
             drawerContentColor = colors.textPrimary
         ) {
-            DrawerInnerBody(
+            DrawerInnerContent(
                 sessions = sessions,
                 activeSessionId = activeSessionId,
                 searchQuery = searchQuery,
@@ -125,7 +134,7 @@ fun ChatSessionsDrawerSheetContent(
 }
 
 @Composable
-private fun DrawerInnerBody(
+private fun DrawerInnerContent(
     sessions: List<ChatSessionSummary>,
     activeSessionId: String,
     searchQuery: String,
@@ -137,173 +146,143 @@ private fun DrawerInnerBody(
     onDeleteSession: (String) -> Unit
 ) {
     val colors = MaxTheme.colors
-    val haptic = LocalHapticFeedback.current
-    var renameTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renamingSession by remember { mutableStateOf<ChatSessionSummary?>(null) }
     var renameDraft by rememberSaveable { mutableStateOf("") }
-    var deleteTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingSession by remember { mutableStateOf<ChatSessionSummary?>(null) }
 
-    val renameTarget = remember(sessions, renameTargetId) {
-        renameTargetId?.let { id -> sessions.firstOrNull { it.sessionId == id } }
-    }
-    val deleteTarget = remember(sessions, deleteTargetId) {
-        deleteTargetId?.let { id -> sessions.firstOrNull { it.sessionId == id } }
-    }
-
-    val pinnedSessions = remember(sessions) { sessions.filter { it.isPinned } }
-    val bucketedRecent = remember(sessions) {
-        bucketSessionsByDate(sessions.filterNot { it.isPinned })
-    }
+    val pinned = remember(sessions) { sessions.filter { it.isPinned } }
+    val unpinned = remember(sessions) { sessions.filterNot { it.isPinned } }
 
     Column(
         modifier = Modifier
             .fillMaxHeight()
+            .fillMaxWidth()
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = MaxSpacing.md, vertical = MaxSpacing.md),
+            .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-            ) {
-                Icon(Icons.Rounded.Forum, contentDescription = null, tint = colors.accentText)
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     text = "Conversations",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary
+                    color = colors.textPrimary,
+                    modifier = Modifier.semantics { heading() }
+                )
+                Text(
+                    text = "${sessions.size} saved locally",
+                    style = MaxTypographyExtras.TabularLabel,
+                    color = colors.textMuted
                 )
             }
-            Button(
-                onClick = onNewChat,
-                modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                shape = RoundedCornerShape(MaxRadii.control),
-                contentPadding = PaddingValues(horizontal = MaxSpacing.md),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.accent,
-                    contentColor = colors.onAccent
-                )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(colors.accentSubtle),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.AddComment, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(MaxSpacing.xs))
-                Text("New Chat", style = MaterialTheme.typography.labelLarge)
+                Icon(
+                    imageVector = Icons.Rounded.Forum,
+                    contentDescription = null,
+                    tint = colors.accentText,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
 
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchQueryChange,
-            placeholder = { Text("Search chats & messages...") },
-            singleLine = true,
-            leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textSecondary)
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSearchQueryChange("")
-                        },
-                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
-                    ) {
-                        Icon(Icons.Rounded.Clear, contentDescription = "Clear search", tint = colors.textSecondary)
-                    }
-                }
-            },
-            shape = RoundedCornerShape(MaxRadii.pill),
-            colors = MaxAiFieldDefaults.outlinedColors(colors),
+        MaxPrimaryButton(
+            text = "New conversation",
+            icon = Icons.Rounded.Add,
+            onClick = onNewChat,
             modifier = Modifier.fillMaxWidth()
         )
 
-        HorizontalDivider(color = colors.borderHairline)
+        MaxSearchField(
+            query = searchQuery,
+            onQueryChange = onSearchQueryChange,
+            placeholder = "Search conversations..."
+        )
 
         if (sessions.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = if (searchQuery.isBlank()) {
-                        "Your conversations appear here."
+                MaxEmptyState(
+                    icon = Icons.Rounded.Forum,
+                    title = if (searchQuery.isBlank()) "No conversations yet" else "No matching chats",
+                    description = if (searchQuery.isBlank()) {
+                        "Your encrypted Room conversations appear here automatically."
                     } else {
-                        "No chats matching \"$searchQuery\"."
+                        "Try a shorter keyword or clear the search filter."
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted
+                    actionLabel = if (searchQuery.isBlank()) null else "Clear search",
+                    onAction = if (searchQuery.isBlank()) null else ({ onSearchQueryChange("") })
                 )
             }
         } else {
             LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(vertical = MaxSpacing.xs)
             ) {
-                if (pinnedSessions.isNotEmpty()) {
-                    item(key = "section_pinned") {
+                if (pinned.isNotEmpty()) {
+                    item(key = "hdr_pinned") {
                         Text(
-                            text = "Pinned",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.accentText,
-                            modifier = Modifier
-                                .semantics { heading() }
-                                .padding(horizontal = MaxSpacing.xs, vertical = MaxSpacing.xs)
+                            text = "PINNED",
+                            style = MaxTypographyExtras.SectionEyebrow,
+                            color = colors.textMuted,
+                            modifier = Modifier.padding(horizontal = MaxSpacing.sm, vertical = 4.dp)
                         )
                     }
-                    items(
-                        items = pinnedSessions,
-                        key = { "pin_${it.sessionId}" },
-                        contentType = { "session_row" }
-                    ) { session ->
-                        SessionDrawerRow(
+                    items(pinned, key = { "pin_${it.sessionId}" }) { session ->
+                        SessionCardItem(
                             session = session,
-                            isSelected = session.sessionId == activeSessionId,
+                            isActive = session.sessionId == activeSessionId,
                             onSelect = { onSelectSession(session.sessionId) },
                             onTogglePin = { onTogglePinSession(session.sessionId) },
-                            onRequestRename = {
-                                renameTargetId = session.sessionId
+                            onStartRename = {
                                 renameDraft = session.title
+                                renamingSession = session
                             },
-                            onRequestDelete = { deleteTargetId = session.sessionId }
+                            onRequestDelete = { deletingSession = session }
                         )
                     }
                 }
 
-                bucketedRecent.forEach { (bucketLabel, bucketItems) ->
-                    item(key = "section_$bucketLabel") {
+                if (unpinned.isNotEmpty()) {
+                    item(key = "hdr_recent") {
                         Text(
-                            text = bucketLabel.uppercase(),
+                            text = "RECENT",
                             style = MaxTypographyExtras.SectionEyebrow,
                             color = colors.textMuted,
-                            modifier = Modifier
-                                .semantics { heading() }
-                                .padding(horizontal = MaxSpacing.xs, vertical = MaxSpacing.xs)
+                            modifier = Modifier.padding(
+                                start = MaxSpacing.sm,
+                                end = MaxSpacing.sm,
+                                top = if (pinned.isNotEmpty()) MaxSpacing.md else 4.dp,
+                                bottom = 4.dp
+                            )
                         )
                     }
-                    items(
-                        items = bucketItems,
-                        key = { "rec_${it.sessionId}" },
-                        contentType = { "session_row" }
-                    ) { session ->
-                        SessionDrawerRow(
+                    items(unpinned, key = { "rec_${it.sessionId}" }) { session ->
+                        SessionCardItem(
                             session = session,
-                            isSelected = session.sessionId == activeSessionId,
+                            isActive = session.sessionId == activeSessionId,
                             onSelect = { onSelectSession(session.sessionId) },
                             onTogglePin = { onTogglePinSession(session.sessionId) },
-                            onRequestRename = {
-                                renameTargetId = session.sessionId
+                            onStartRename = {
                                 renameDraft = session.title
+                                renamingSession = session
                             },
-                            onRequestDelete = { deleteTargetId = session.sessionId }
+                            onRequestDelete = { deletingSession = session }
                         )
                     }
                 }
@@ -311,78 +290,68 @@ private fun DrawerInnerBody(
         }
     }
 
-    renameTarget?.let { target ->
+    val targetRename = renamingSession
+    if (targetRename != null) {
         AlertDialog(
-            onDismissRequest = { renameTargetId = null },
+            onDismissRequest = { renamingSession = null },
             containerColor = colors.surfaceElevated,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
             shape = RoundedCornerShape(MaxRadii.card),
-            title = { Text("Rename Conversation", fontWeight = FontWeight.SemiBold) },
+            title = { Text("Rename conversation") },
             text = {
                 OutlinedTextField(
                     value = renameDraft,
-                    onValueChange = { renameDraft = it },
+                    onValueChange = { renameDraft = it.take(80) },
                     singleLine = true,
-                    label = { Text("Conversation title") },
+                    label = { Text("Title") },
                     colors = MaxAiFieldDefaults.outlinedColors(colors),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onRenameSession(target.sessionId, renameDraft)
-                        renameTargetId = null
-                    },
-                    enabled = renameDraft.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accent,
-                        contentColor = colors.onAccent
-                    )
+                        val cleaned = renameDraft.trim()
+                        if (cleaned.isNotEmpty()) onRenameSession(targetRename.sessionId, cleaned)
+                        renamingSession = null
+                    }
                 ) {
-                    Text("Save")
+                    Text("Save", color = colors.accentText, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { renameTargetId = null }) {
+                TextButton(onClick = { renamingSession = null }) {
                     Text("Cancel", color = colors.textSecondary)
                 }
             }
         )
     }
 
-    deleteTarget?.let { target ->
+    val targetDelete = deletingSession
+    if (targetDelete != null) {
         AlertDialog(
-            onDismissRequest = { deleteTargetId = null },
+            onDismissRequest = { deletingSession = null },
             containerColor = colors.surfaceElevated,
-            titleContentColor = colors.dangerText,
+            titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
             shape = RoundedCornerShape(MaxRadii.card),
-            title = { Text("Delete Conversation?", fontWeight = FontWeight.SemiBold) },
+            title = { Text("Delete conversation?") },
             text = {
-                Text(
-                    "\"${target.title}\" and all ${target.messageCount} messages inside it will be permanently deleted from this device."
-                )
+                Text("This removes \"${targetDelete.title}\" and all its local messages permanently.")
             },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onDeleteSession(target.sessionId)
-                        deleteTargetId = null
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.danger,
-                        contentColor = colors.onDanger
-                    )
+                        onDeleteSession(targetDelete.sessionId)
+                        deletingSession = null
+                    }
                 ) {
-                    Text("Delete")
+                    Text("Delete", color = colors.dangerText, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTargetId = null }) {
+                TextButton(onClick = { deletingSession = null }) {
                     Text("Cancel", color = colors.textSecondary)
                 }
             }
@@ -391,99 +360,113 @@ private fun DrawerInnerBody(
 }
 
 @Composable
-private fun SessionDrawerRow(
+private fun SessionCardItem(
     session: ChatSessionSummary,
-    isSelected: Boolean,
+    isActive: Boolean,
     onSelect: () -> Unit,
     onTogglePin: () -> Unit,
-    onRequestRename: () -> Unit,
+    onStartRename: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
     val colors = MaxTheme.colors
     val haptic = LocalHapticFeedback.current
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val container by animateColorAsState(
+        targetValue = if (isActive) colors.accentSubtle.copy(alpha = if (colors.isDark) 0.72f else 0.75f) else Color.Transparent,
+        animationSpec = MotionSpecs.iosInteractiveSpring(MaxTheme.reducedMotion),
+        label = "session_bg"
+    )
+    val border = if (isActive) BorderStroke(0.75.dp, colors.accent.copy(alpha = 0.36f)) else null
+
     Surface(
-        onClick = onSelect,
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-            .semantics { selected = isSelected },
-        shape = RoundedCornerShape(MaxRadii.control),
-        color = if (isSelected) colors.accentSubtle else Color.Transparent,
-        border = if (isSelected) BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f)) else null
+            .semantics { selected = isActive }
+            .clip(RoundedCornerShape(MaxRadii.control + 2.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = androidx.compose.material3.ripple()
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelect()
+            },
+        shape = RoundedCornerShape(MaxRadii.control + 2.dp),
+        color = container,
+        border = border
     ) {
         Row(
-            modifier = Modifier.padding(start = MaxSpacing.md, end = MaxSpacing.xs, top = MaxSpacing.sm, bottom = MaxSpacing.sm),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 52.dp)
+                .padding(start = MaxSpacing.md, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (session.isPinned) {
                         Icon(
                             imageVector = Icons.Rounded.PushPin,
                             contentDescription = "Pinned",
-                            tint = if (isSelected) colors.onAccentSubtle else colors.accentText,
+                            tint = colors.accentText,
                             modifier = Modifier.size(13.dp)
                         )
                     }
                     Text(
-                        text = session.title,
+                        text = session.title.ifBlank { "Untitled conversation" },
                         style = MaterialTheme.typography.titleSmall,
-                        color = if (isSelected) colors.onAccentSubtle else colors.textPrimary,
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isActive) colors.onAccentSubtle else colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 Text(
-                    text = "${session.messageCount} msgs • ${formatSessionDate(session.updatedAt)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isSelected) colors.onAccentSubtle.copy(alpha = 0.8f) else colors.textMuted,
+                    text = "${formatSessionDate(session.updatedAt)} · ${session.messageCount} msgs",
+                    style = MaxTypographyExtras.TabularLabel,
+                    color = if (isActive) colors.onAccentSubtle.copy(alpha = 0.78f) else colors.textMuted,
                     maxLines = 1
                 )
             }
-
             Box {
                 IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        menuExpanded = true
-                    },
-                    modifier = Modifier.size(MaxSpacing.touchTargetMin)
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Options for ${session.title}",
-                        tint = if (isSelected) colors.onAccentSubtle else colors.textSecondary
+                        contentDescription = "Conversation actions",
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 DropdownMenu(
                     expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = colors.surfaceElevated
                 ) {
                     DropdownMenuItem(
-                        text = { Text(if (session.isPinned) "Unpin" else "Pin") },
-                        leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
+                        text = { Text(if (session.isPinned) "Unpin" else "Pin to top", color = colors.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.PushPin, null, tint = colors.accentText) },
                         onClick = {
                             menuExpanded = false
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onTogglePin()
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Rename") },
-                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                        text = { Text("Rename", color = colors.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = colors.textSecondary) },
                         onClick = {
                             menuExpanded = false
-                            onRequestRename()
+                            onStartRename()
                         }
                     )
                     DropdownMenuItem(
                         text = { Text("Delete", color = colors.dangerText) },
-                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.dangerText) },
+                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = colors.dangerText) },
                         onClick = {
                             menuExpanded = false
                             onRequestDelete()
@@ -495,59 +478,17 @@ private fun SessionDrawerRow(
     }
 }
 
-private val dateFormatCache = object : ThreadLocal<MutableMap<Pair<String, Locale>, SimpleDateFormat>>() {
-    override fun initialValue(): MutableMap<Pair<String, Locale>, SimpleDateFormat> = HashMap()
-}
-
-private fun formatWithCachedDatePattern(timestampMs: Long, pattern: String): String {
-    val locale = Locale.getDefault()
-    val cache = dateFormatCache.get() ?: HashMap<Pair<String, Locale>, SimpleDateFormat>().also {
-        dateFormatCache.set(it)
-    }
-    val formatter = cache.getOrPut(pattern to locale) { SimpleDateFormat(pattern, locale) }
-    return formatter.format(Date(timestampMs))
-}
-
 internal fun formatMessageTime(timestampMs: Long): String =
-    formatWithCachedDatePattern(timestampMs, "HH:mm")
+    SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestampMs))
 
-internal fun formatSessionDate(timestampMs: Long): String =
-    formatWithCachedDatePattern(timestampMs, "MMM d")
-
-private fun bucketSessionsByDate(
-    sessions: List<ChatSessionSummary>,
-    nowMs: Long = System.currentTimeMillis()
-): List<Pair<String, List<ChatSessionSummary>>> {
-    if (sessions.isEmpty()) return emptyList()
-    val cal = Calendar.getInstance().apply {
-        timeInMillis = nowMs
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
-    val startOfToday = cal.timeInMillis
-    val startOfYesterday = startOfToday - 86_400_000L
-    val startOf7Days = startOfToday - 7L * 86_400_000L
-
-    val today = mutableListOf<ChatSessionSummary>()
-    val yesterday = mutableListOf<ChatSessionSummary>()
-    val week = mutableListOf<ChatSessionSummary>()
-    val older = mutableListOf<ChatSessionSummary>()
-
-    sessions.forEach { s ->
-        when {
-            s.updatedAt >= startOfToday -> today.add(s)
-            s.updatedAt >= startOfYesterday -> yesterday.add(s)
-            s.updatedAt >= startOf7Days -> week.add(s)
-            else -> older.add(s)
-        }
-    }
-
-    return buildList {
-        if (today.isNotEmpty()) add("Today" to today)
-        if (yesterday.isNotEmpty()) add("Yesterday" to yesterday)
-        if (week.isNotEmpty()) add("Previous 7 days" to week)
-        if (older.isNotEmpty()) add("Older" to older)
+internal fun formatSessionDate(timestampMs: Long): String {
+    val now = Calendar.getInstance()
+    val then = Calendar.getInstance().apply { timeInMillis = timestampMs }
+    return when {
+        now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
+            now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) -> "Today"
+        now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
+            now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR) == 1 -> "Yesterday"
+        else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(timestampMs))
     }
 }

@@ -40,7 +40,7 @@ export interface PortalReleaseFeed {
 export const GITHUB_REPO_OWNER = "smukulsaini369090-hub";
 export const GITHUB_REPO_NAME = "JARVIS";
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}`;
-export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases?per_page=8`;
+export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases?per_page=30`;
 export const RELEASE_SIGNING_CERT_SHA256 =
   "65bd8241aaadea94aba32179e4d89892788ee5e3d0f794ea15e499b5686b983d";
 

@@ -1,51 +1,31 @@
 package com.maxai.jarvis.ui
 
 import android.content.Intent
-import androidx.core.net.toUri
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,23 +34,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.maxai.jarvis.ui.components.GroupedInsetContainer
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.maxai.jarvis.ui.components.IconWell
 import com.maxai.jarvis.ui.components.MaxAiFieldDefaults
+import com.maxai.jarvis.ui.design.MaxErrorBanner
+import com.maxai.jarvis.ui.design.MaxPrimaryButton
+import com.maxai.jarvis.ui.design.MaxSecondaryButton
+import com.maxai.jarvis.ui.design.MaxTopBar
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.VisualVibe
+import com.maxai.jarvis.ui.theme.VisualVibe.spatialCard
 import com.maxai.jarvis.ui.viewmodel.SuggestionUiState
 import com.maxai.jarvis.ui.viewmodel.SuggestionViewModel
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SuggestionScreen(
     onBack: () -> Unit,
@@ -83,237 +67,164 @@ fun SuggestionScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var text by rememberSaveable { mutableStateOf("") }
 
-    fun launchSuggestionEmail(content: String) {
-        val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
+    fun launchEmail(content: String) {
+        val intent = Intent(Intent.ACTION_SENDTO).apply {
             data = "mailto:$SUPPORT_EMAIL_ADDRESS".toUri()
             putExtra(Intent.EXTRA_SUBJECT, "[MAX AI Feature Suggestion]")
             putExtra(Intent.EXTRA_TEXT, content.trim())
         }
-        val launched = runCatching {
-            context.startActivity(Intent.createChooser(emailIntent, "Send suggestion via email"))
+        val ok = runCatching {
+            context.startActivity(Intent.createChooser(intent, "Send suggestion via email"))
         }.isSuccess
-        if (!launched) {
-            coroutineScope.launch {
-                snackbarHostState.showSnackbar("No email app installed to dispatch suggestion")
-            }
+        if (!ok) {
+            coroutineScope.launch { snackbarHostState.showSnackbar("No email app installed to send suggestion") }
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = Color.Transparent,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Suggest Features",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.size(MaxSpacing.touchTargetMin)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Navigate back",
-                            tint = colors.textPrimary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    titleContentColor = colors.textPrimary
-                )
+    Box(modifier = Modifier.fillMaxSize()) {
+        VisualVibe.LiquidBackground()
+        Column(modifier = Modifier.fillMaxSize()) {
+            MaxTopBar(
+                title = "Suggest Features",
+                subtitle = "Safety-reviewed feedback before dispatch",
+                onBack = onBack
             )
-        }
-    ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            VisualVibe.LiquidBackground()
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.lg),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                GroupedInsetContainer(
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                Column(
                     modifier = Modifier
                         .widthIn(max = MaxSpacing.readingMaxWidth)
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(MaxSpacing.lg),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lightbulb,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = colors.accentText
-                        )
-
-                        Text(
-                            text = "What should MAX AI do next?",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textPrimary
-                        )
-
-                        Text(
-                            text = "Describe ideas for new voice commands, integrations, or chat workflows. Safety checks run via Gemini before preparing your email draft.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary
-                        )
-
-                        OutlinedTextField(
-                            value = text,
-                            onValueChange = { if (uiState is SuggestionUiState.Idle) text = it },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 140.dp),
-                            placeholder = {
-                                Text("Example: Summarize long WhatsApp threads before asking whether to reply")
-                            },
-                            enabled = uiState is SuggestionUiState.Idle,
-                            shape = RoundedCornerShape(MaxRadii.control),
-                            colors = MaxAiFieldDefaults.outlinedColors()
-                        )
-
-                        when (val current = uiState) {
-                            is SuggestionUiState.Idle -> {
-                                Button(
-                                    onClick = { viewModel.submitSuggestion(text) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 52.dp),
-                                    shape = RoundedCornerShape(MaxRadii.control),
-                                    enabled = text.isNotBlank(),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.accent,
-                                        contentColor = colors.onAccent
-                                    )
-                                ) {
-                                    Text("Validate & Prepare Suggestion", fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                            is SuggestionUiState.Submitting -> {
-                                CircularProgressIndicator(color = colors.accent)
+                    when (val state = uiState) {
+                        is SuggestionUiState.Success -> {
+                            ResultView(
+                                title = "Suggestion Approved",
+                                message = "Your idea passed safety screening. Open your email app to send it directly to the developer.",
+                                isSuccess = true,
+                                primaryLabel = "Send via Email",
+                                onPrimary = { launchEmail(state.approvedSuggestion.ifBlank { text }) },
+                                secondaryLabel = "Write Another",
+                                onSecondary = { text = ""; viewModel.resetState() }
+                            )
+                        }
+                        is SuggestionUiState.Blocked -> {
+                            ResultView(
+                                title = "Suggestion Blocked",
+                                message = "This text triggered our safety screening. Please revise and try again.",
+                                isSuccess = false,
+                                primaryLabel = "Edit Suggestion",
+                                onPrimary = viewModel::resetState
+                            )
+                        }
+                        is SuggestionUiState.Error -> {
+                            MaxErrorBanner(
+                                message = state.message,
+                                actionLabel = "Edit",
+                                onAction = viewModel::resetState
+                            )
+                        }
+                        else -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .spatialCard(shape = RoundedCornerShape(MaxRadii.group))
+                                    .padding(MaxSpacing.lg),
+                                verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+                            ) {
+                                IconWell(
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    containerColor = colors.accentSubtle,
+                                    tint = colors.accentText,
+                                    size = 44.dp,
+                                    iconSize = 22.dp
+                                )
                                 Text(
-                                    text = "Checking with Gemini safety filter...",
+                                    text = "What should MAX AI learn next?",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "Describe a voice workflow, app integration, or quality-of-life improvement. Suggestions are PII-screened locally before email handoff.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.textSecondary
                                 )
-                            }
-                            is SuggestionUiState.Success -> {
-                                ResultView(
-                                    icon = Icons.Rounded.CheckCircle,
-                                    title = "Approved for Sending",
-                                    message = "Your feedback passed validation. Tap below to open your email client and send it to support.",
-                                    color = colors.success,
-                                    onReset = {
-                                        text = ""
-                                        viewModel.resetState()
-                                    }
+                                OutlinedTextField(
+                                    value = text,
+                                    onValueChange = { text = it },
+                                    label = { Text("Your suggestion") },
+                                    minLines = 4,
+                                    maxLines = 8,
+                                    colors = MaxAiFieldDefaults.outlinedColors(colors),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                                Button(
-                                    onClick = { launchSuggestionEmail(current.approvedSuggestion) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 52.dp),
-                                    shape = RoundedCornerShape(MaxRadii.control),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.accent,
-                                        contentColor = colors.onAccent
-                                    )
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(MaxSpacing.sm))
-                                    Text("Send via Email App", fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                            is SuggestionUiState.Blocked -> {
-                                ResultView(
-                                    icon = Icons.Rounded.Warning,
-                                    title = "Content Filtered",
-                                    message = "This suggestion triggered content safety guidelines and was not prepared for sending.",
-                                    color = colors.dangerText,
-                                    onReset = { viewModel.resetState() }
+                                MaxPrimaryButton(
+                                    text = "Check & Prepare",
+                                    icon = Icons.AutoMirrored.Rounded.Send,
+                                    isLoading = state is SuggestionUiState.Submitting,
+                                    enabled = text.trim().length >= 5,
+                                    onClick = { viewModel.submitSuggestion(text) },
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                            }
-                            is SuggestionUiState.Error -> {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(MaxRadii.control),
-                                    color = colors.dangerContainer
-                                ) {
-                                    Text(
-                                        text = current.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.onDangerContainer,
-                                        modifier = Modifier.padding(MaxSpacing.md)
-                                    )
-                                }
-                                if (text.isNotBlank()) {
-                                    OutlinedButton(
-                                        onClick = { launchSuggestionEmail(text) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = MaxSpacing.touchTargetMin),
-                                        shape = RoundedCornerShape(MaxRadii.control),
-                                        border = BorderStroke(1.dp, colors.borderStrong)
-                                    ) {
-                                        Text("Send Directly via Email Instead", color = colors.textPrimary)
-                                    }
-                                }
-                                TextButton(
-                                    onClick = { viewModel.resetState() },
-                                    modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-                                ) {
-                                    Text("Edit & Retry", color = colors.accentText)
-                                }
                             }
                         }
                     }
+                    Spacer(Modifier.height(MaxSpacing.lg))
                 }
             }
         }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(MaxSpacing.lg)
+        )
     }
 }
 
 @Composable
 fun ResultView(
-    icon: ImageVector,
     title: String,
     message: String,
-    color: Color,
-    onReset: () -> Unit
+    isSuccess: Boolean,
+    primaryLabel: String,
+    onPrimary: () -> Unit,
+    secondaryLabel: String? = null,
+    onSecondary: (() -> Unit)? = null
 ) {
     val colors = MaxTheme.colors
     Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .spatialCard(shape = RoundedCornerShape(MaxRadii.bento))
+            .padding(MaxSpacing.xxl),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)
+        verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
     ) {
-        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(44.dp))
-        Text(title, fontWeight = FontWeight.SemiBold, color = color, style = MaterialTheme.typography.titleLarge)
+        IconWell(
+            icon = if (isSuccess) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+            containerColor = if (isSuccess) colors.successContainer else colors.dangerContainer,
+            tint = if (isSuccess) colors.success else colors.dangerText,
+            size = 56.dp,
+            iconSize = 28.dp
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textPrimary
+        )
         Text(
             text = message,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary
         )
-        TextButton(
-            onClick = onReset,
-            modifier = Modifier.defaultMinSize(minHeight = MaxSpacing.touchTargetMin)
-        ) {
-            Text("Write Another", color = colors.accentText)
+        MaxPrimaryButton(text = primaryLabel, onClick = onPrimary, modifier = Modifier.fillMaxWidth())
+        if (!secondaryLabel.isNullOrBlank() && onSecondary != null) {
+            MaxSecondaryButton(text = secondaryLabel, onClick = onSecondary, modifier = Modifier.fillMaxWidth())
         }
     }
 }

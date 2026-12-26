@@ -18,10 +18,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
-    primary = MaxPalette.Cobalt600,
+    primary = MaxPalette.Indigo600,
     onPrimary = MaxPalette.Paper000,
-    primaryContainer = MaxPalette.Cobalt900,
-    onPrimaryContainer = MaxPalette.Cobalt100,
+    primaryContainer = MaxPalette.Indigo900,
+    onPrimaryContainer = MaxPalette.Indigo100,
     secondary = MaxPalette.Slate300,
     onSecondary = MaxPalette.Obsidian950,
     secondaryContainer = MaxPalette.Obsidian800,
@@ -49,11 +49,22 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainerHighest = MaxPalette.Obsidian750
 )
 
+private val OledColorScheme = DarkColorScheme.copy(
+    background = MaxPalette.Oled000,
+    surface = MaxPalette.Oled100,
+    surfaceVariant = MaxPalette.Oled200,
+    surfaceContainerLowest = MaxPalette.Oled000,
+    surfaceContainerLow = MaxPalette.Oled100,
+    surfaceContainer = MaxPalette.Oled200,
+    surfaceContainerHigh = MaxPalette.Oled300,
+    surfaceContainerHighest = MaxPalette.Oled400
+)
+
 private val LightColorScheme = lightColorScheme(
-    primary = MaxPalette.Cobalt600,
+    primary = MaxPalette.Indigo600,
     onPrimary = MaxPalette.Paper000,
-    primaryContainer = MaxPalette.Cobalt100,
-    onPrimaryContainer = MaxPalette.Cobalt800,
+    primaryContainer = MaxPalette.Indigo100,
+    onPrimaryContainer = MaxPalette.Indigo800,
     secondary = MaxPalette.Ink600,
     onSecondary = MaxPalette.Paper000,
     secondaryContainer = MaxPalette.Paper200,
@@ -61,10 +72,10 @@ private val LightColorScheme = lightColorScheme(
     tertiary = MaxPalette.Emerald700,
     onTertiary = MaxPalette.Paper000,
     tertiaryContainer = MaxPalette.Emerald100,
-    onTertiaryContainer = MaxPalette.Emerald700,
-    background = MaxPalette.Paper000,
+    onTertiaryContainer = MaxPalette.Emerald800,
+    background = MaxPalette.Paper050,
     onBackground = MaxPalette.Ink900,
-    surface = MaxPalette.Paper050,
+    surface = MaxPalette.Paper000,
     onSurface = MaxPalette.Ink900,
     surfaceVariant = MaxPalette.Paper100,
     onSurfaceVariant = MaxPalette.Ink700,
@@ -94,9 +105,10 @@ object MaxTheme {
 }
 
 enum class MaxThemeMode(val storageValue: String, val label: String) {
-    SYSTEM("SYSTEM", "Match system"),
-    DARK("DARK", "OLED dark"),
-    LIGHT("LIGHT", "Daylight");
+    SYSTEM("SYSTEM", "System"),
+    DARK("DARK", "Obsidian"),
+    LIGHT("LIGHT", "Daylight"),
+    OLED("OLED", "True OLED");
 
     companion object {
         fun fromStorage(raw: String?): MaxThemeMode {
@@ -110,6 +122,7 @@ fun MAXAITheme(
     themeMode: MaxThemeMode = MaxThemeMode.SYSTEM,
     darkTheme: Boolean = when (themeMode) {
         MaxThemeMode.SYSTEM -> isSystemInDarkTheme()
+        MaxThemeMode.OLED -> true
         MaxThemeMode.DARK -> true
         MaxThemeMode.LIGHT -> false
     },
@@ -117,25 +130,33 @@ fun MAXAITheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val baseMaxColors = if (darkTheme) DarkMaxColors else LightMaxColors
+    val isOled = themeMode == MaxThemeMode.OLED && darkTheme
+    val baseMaxColors = when {
+        isOled -> OledMaxColors
+        darkTheme -> DarkMaxColors
+        else -> LightMaxColors
+    }
 
-    val colorScheme = remember(context, dynamicColor, darkTheme) {
+    val colorScheme = remember(context, dynamicColor, darkTheme, isOled) {
         when {
             dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                val dynamic = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                if (isOled) dynamic.copy(background = MaxPalette.Oled000, surfaceContainerLowest = MaxPalette.Oled000) else dynamic
             }
+            isOled -> OledColorScheme
             darkTheme -> DarkColorScheme
             else -> LightColorScheme
         }
     }
 
-    val resolvedMaxColors = remember(colorScheme, baseMaxColors, dynamicColor) {
+    val resolvedMaxColors = remember(colorScheme, baseMaxColors, dynamicColor, isOled) {
         if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             baseMaxColors.copy(
-                background = colorScheme.background,
+                background = if (isOled) MaxPalette.Oled000 else colorScheme.background,
                 surface = colorScheme.surface,
                 surfaceRaised = colorScheme.surfaceContainer,
                 surfaceElevated = colorScheme.surfaceContainerHigh,
+                surfaceHighest = colorScheme.surfaceContainerHighest,
                 textPrimary = colorScheme.onSurface,
                 textSecondary = colorScheme.onSurfaceVariant,
                 accent = colorScheme.primary,
