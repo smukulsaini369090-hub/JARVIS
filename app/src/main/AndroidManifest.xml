@@ -91,7 +91,7 @@
             android:theme="@style/Theme.MAXAI"
             android:launchMode="singleTask"
             android:taskAffinity=""
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize|stateHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

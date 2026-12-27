@@ -72,11 +72,12 @@ import com.maxai.jarvis.ui.components.ReadinessChecklistBanner
 import com.maxai.jarvis.ui.components.SettingsReadinessSheetContent
 import com.maxai.jarvis.ui.components.copyPlainText
 import com.maxai.jarvis.ui.graphics.AuroraEdgeGlow
+import com.maxai.jarvis.ui.studio.StudioAmbientBackdrop
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
 import com.maxai.jarvis.ui.theme.MaxColors
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
-import com.maxai.jarvis.ui.theme.VisualVibe
 import com.maxai.jarvis.ui.viewmodel.AssistantStage
 import com.maxai.jarvis.ui.viewmodel.ChatMessageItem
 import com.maxai.jarvis.ui.viewmodel.ChatViewModel
@@ -268,7 +269,7 @@ fun ChatScreen(
 
         val workspaceContent: @Composable () -> Unit = {
             Box(modifier = Modifier.fillMaxSize()) {
-                VisualVibe.LiquidBackground()
+                StudioAmbientBackdrop(subtle = true)
                 if (!uiState.isSystemEdgeGlowShowing && uiState.voiceStatus !is MaxAiStatus.Idle) {
                     AuroraEdgeGlow(status = uiState.voiceStatus)
                 }
@@ -422,13 +423,14 @@ fun ChatScreen(
     }
 
     if (showReadinessSheet) {
+        val studioTokens = rememberStudioTokens()
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showReadinessSheet = false },
             sheetState = sheetState,
-            containerColor = colors.surface,
+            containerColor = studioTokens.sheetSurface,
             scrimColor = colors.scrim,
-            shape = RoundedCornerShape(topStart = MaxRadii.sheet, topEnd = MaxRadii.sheet)
+            shape = RoundedCornerShape(topStart = studioTokens.cardRadius, topEnd = studioTokens.cardRadius)
         ) {
             SettingsReadinessSheetContent(
                 hasGeminiKey = uiState.readiness.hasGeminiKey,

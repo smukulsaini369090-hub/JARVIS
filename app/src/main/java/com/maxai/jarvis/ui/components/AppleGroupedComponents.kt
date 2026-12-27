@@ -52,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.maxai.jarvis.ui.studio.StudioGlassCard
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
 import com.maxai.jarvis.ui.theme.MaxPalette
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
@@ -154,14 +156,12 @@ fun ThemeSwatchPicker(
     onSelectMode: (MaxThemeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val haptic = LocalHapticFeedback.current
 
-    GroupedInsetContainer(modifier = modifier) {
+    StudioGlassCard(modifier = modifier, contentPadding = 12.dp) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(MaxSpacing.md),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
         ) {
             MaxThemeMode.entries.forEach { mode ->
@@ -195,7 +195,7 @@ fun ThemeSwatchPicker(
                             .clip(RoundedCornerShape(MaxRadii.control))
                             .border(
                                 width = if (isSelected) 2.dp else 0.75.dp,
-                                color = if (isSelected) colors.accent else colors.borderHairline,
+                                color = if (isSelected) s.accentEnd else s.borderSubtle,
                                 shape = RoundedCornerShape(MaxRadii.control)
                             )
                     ) {
@@ -204,7 +204,7 @@ fun ThemeSwatchPicker(
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = "Selected",
-                                tint = colors.accentText,
+                                tint = s.accentEnd,
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(4.dp)
@@ -221,7 +221,7 @@ fun ThemeSwatchPicker(
                         },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) colors.accentText else colors.textSecondary,
+                        color = if (isSelected) s.accentEnd else s.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -235,38 +235,38 @@ fun ThemeSwatchPicker(
 private fun ThemeMiniPreview(mode: MaxThemeMode) {
     when (mode) {
         MaxThemeMode.OLED -> MiniCanvas(
-            bg = MaxPalette.Oled000,
-            card = MaxPalette.Oled200,
-            bar = MaxPalette.Indigo500,
+            bg = MaxPalette.StudioDarkBg,
+            card = MaxPalette.StudioDarkCard,
+            bar = MaxPalette.StudioDarkAccentEnd,
             ink = MaxPalette.Slate300
         )
         MaxThemeMode.DARK -> MiniCanvas(
             bg = MaxPalette.Obsidian950,
-            card = MaxPalette.Obsidian850,
-            bar = MaxPalette.Indigo500,
+            card = MaxPalette.StudioDarkCard,
+            bar = MaxPalette.StudioDarkAccentStart,
             ink = MaxPalette.Slate300
         )
         MaxThemeMode.LIGHT -> MiniCanvas(
-            bg = MaxPalette.Paper050,
+            bg = MaxPalette.StudioLightBg,
             card = MaxPalette.Paper000,
-            bar = MaxPalette.Indigo600,
+            bar = MaxPalette.StudioLightAccentStart,
             ink = MaxPalette.Ink600
         )
         MaxThemeMode.SYSTEM -> {
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     MiniCanvas(
-                        bg = MaxPalette.Obsidian950,
-                        card = MaxPalette.Obsidian850,
-                        bar = MaxPalette.Indigo500,
+                        bg = MaxPalette.StudioDarkBg,
+                        card = MaxPalette.StudioDarkCard,
+                        bar = MaxPalette.StudioDarkAccentStart,
                         ink = MaxPalette.Slate300
                     )
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     MiniCanvas(
-                        bg = MaxPalette.Paper050,
+                        bg = MaxPalette.StudioLightBg,
                         card = MaxPalette.Paper000,
-                        bar = MaxPalette.Indigo600,
+                        bar = MaxPalette.StudioLightAccentStart,
                         ink = MaxPalette.Ink600
                     )
                 }

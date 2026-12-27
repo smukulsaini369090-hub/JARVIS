@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +31,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -59,7 +59,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -77,6 +76,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,12 +88,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -112,31 +115,28 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.maxai.jarvis.BuildConfig
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.ui.components.AppUpdateDialog
-import com.maxai.jarvis.ui.components.GroupedInsetContainer
-import com.maxai.jarvis.ui.components.GroupedInsetDivider
-import com.maxai.jarvis.ui.components.GroupedSectionFooter
-import com.maxai.jarvis.ui.components.GroupedSectionHeader
-import com.maxai.jarvis.ui.components.IconWell
 import com.maxai.jarvis.ui.components.RestrictedSettingsGuideCard
 import com.maxai.jarvis.ui.components.SettingsReadinessSheetContent
-import com.maxai.jarvis.ui.components.StatusPillBadge
 import com.maxai.jarvis.ui.components.ThemeSwatchPicker
 import com.maxai.jarvis.ui.components.iosPressScale
-import com.maxai.jarvis.ui.design.MaxBentoTile
-import com.maxai.jarvis.ui.design.MaxDestructiveButton
-import com.maxai.jarvis.ui.design.MaxPrimaryButton
-import com.maxai.jarvis.ui.design.MaxSearchField
-import com.maxai.jarvis.ui.design.MaxSecondaryButton
 import com.maxai.jarvis.ui.settings.GroupedSettingsNavRow
 import com.maxai.jarvis.ui.settings.GroupedSettingsToggleRow
 import com.maxai.jarvis.ui.settings.UserMonogramAvatar
+import com.maxai.jarvis.ui.studio.StudioAmbientBackdrop
+import com.maxai.jarvis.ui.studio.StudioBrandMarkTile
+import com.maxai.jarvis.ui.studio.StudioDivider
+import com.maxai.jarvis.ui.studio.StudioGlassCard
+import com.maxai.jarvis.ui.studio.StudioGradientButton
+import com.maxai.jarvis.ui.studio.StudioReveal
+import com.maxai.jarvis.ui.studio.StudioSearchBar
+import com.maxai.jarvis.ui.studio.StudioSectionLabel
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
+import com.maxai.jarvis.ui.studio.studioGlassSurface
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxTypographyExtras
 import com.maxai.jarvis.ui.theme.MotionSpecs
-import com.maxai.jarvis.ui.theme.VisualVibe
-import com.maxai.jarvis.ui.theme.VisualVibe.spatialCard
 import com.maxai.jarvis.ui.viewmodel.SettingsUpdateState
 import com.maxai.jarvis.ui.viewmodel.SettingsViewModel
 import com.maxai.jarvis.util.CompatibilityManager
@@ -148,9 +148,10 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
- * Spatial v2.0 MAX AI Command Hub & Settings Control Center.
- * Features an atmospheric readiness hero ring, 2x2 live Bento status grid, 4-mode theme swatch
- * picker (System / True OLED / Obsidian / Daylight), and adaptive dual-pane tablet support.
+ * Studio DNA Settings Hub calibrated 1:1 with SplashScreen.kt and JarvisAuthScreen.kt:
+ * Obsidian pitch-black AMOLED (#000000) with Violet/Champagne orbs in dark mode,
+ * Warm Porcelain Alabaster (#F8F7F4) with Indigo/Sky orbs in light mode,
+ * single-level floating glass cards with 1dp top specular rim, and calm breathing room.
  */
 @OptIn(ExperimentalMaterial3AdaptiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -308,7 +309,14 @@ fun SettingsListPane(
 ) {
     val context = LocalContext.current
     val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+    }
     val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
     val rawUserName by settingsViewModel.preferenceManager.userName.collectAsStateWithLifecycle(initialValue = "MAX User")
     val userName = rawUserName.orEmpty().ifBlank { "MAX User" }
@@ -345,7 +353,7 @@ fun SettingsListPane(
             .fillMaxSize()
             .testTag("settings_screen")
     ) {
-        VisualVibe.LiquidBackground()
+        StudioAmbientBackdrop()
 
         LazyColumn(
             modifier = Modifier
@@ -354,92 +362,94 @@ fun SettingsListPane(
                 .navigationBarsPadding()
                 .testTag("settings_list"),
             contentPadding = PaddingValues(
-                start = MaxSpacing.screenHorizontal,
-                end = MaxSpacing.screenHorizontal,
-                top = MaxSpacing.md,
-                bottom = MaxSpacing.xxxl
+                start = 20.dp,
+                end = 20.dp,
+                top = 18.dp,
+                bottom = 40.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Brand Header
+            // Uncluttered Studio Brand Header
             item(key = "header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = MaxSpacing.xs, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "MAX AI Settings",
-                            style = MaxTypographyExtras.HeroGreeting,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textPrimary,
-                            modifier = Modifier.semantics { heading() }
-                        )
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME} · ${settingsViewModel.channelName.replaceFirstChar { it.uppercase() }}",
-                            style = MaxTypographyExtras.TabularLabel,
-                            color = colors.textMuted
-                        )
-                    }
-                    Surface(
-                        onClick = onNavigateToProfile,
-                        shape = CircleShape,
-                        color = colors.surface.copy(alpha = 0f),
-                        modifier = Modifier.size(48.dp)
+                StudioReveal(delayMillis = 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        UserMonogramAvatar(displayName = userName, modifier = Modifier.fillMaxSize())
+                        StudioBrandMarkTile(tileSize = 44.dp, cornerRadius = 14.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "MAX AI Settings",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = s.textPrimary,
+                                modifier = Modifier.semantics { heading() }
+                            )
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME} · ${settingsViewModel.channelName.replaceFirstChar { it.uppercase() }}",
+                                style = MaxTypographyExtras.TabularLabel,
+                                color = s.textMuted
+                            )
+                        }
+                        Surface(
+                            onClick = onNavigateToProfile,
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            UserMonogramAvatar(displayName = userName, modifier = Modifier.fillMaxSize())
+                        }
                     }
                 }
             }
 
-            // Atmospheric Hero Launch & Readiness Card
+            // Single Centerpiece Studio Glass Hero
             item(key = "hero") {
-                SettingsHeroCard(
-                    readyCount = coreCount,
-                    totalCount = 5,
-                    hasGeminiKey = hasGeminiKey,
-                    onOpenChat = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onNavigateToChat()
-                    },
-                    onReviewReadiness = {
-                        settingsViewModel.reopenReadinessChecklist()
-                        showReadinessSheet = true
-                    }
-                )
+                StudioReveal(delayMillis = 50) {
+                    StudioHeroCard(
+                        readyCount = coreCount,
+                        totalCount = 5,
+                        hasGeminiKey = hasGeminiKey,
+                        onOpenChat = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onNavigateToChat()
+                        },
+                        onReviewReadiness = {
+                            settingsViewModel.reopenReadinessChecklist()
+                            showReadinessSheet = true
+                        }
+                    )
+                }
             }
 
-            // Search bar
+            // Whisper-quiet Search Well
             item(key = "search") {
-                MaxSearchField(
+                StudioSearchBar(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
                     placeholder = "Search settings, models, guides..."
                 )
             }
 
-            // Notice banner
+            // Transient notice
             item(key = "notice") {
                 AnimatedVisibility(visible = !noticeText.isNullOrBlank(), enter = fadeIn(), exit = fadeOut()) {
-                    Surface(
-                        onClick = { noticeText = null },
-                        shape = RoundedCornerShape(MaxRadii.card),
-                        color = colors.accentSubtle,
-                        border = BorderStroke(0.75.dp, colors.accent.copy(alpha = 0.28f)),
-                        modifier = Modifier.fillMaxWidth()
+                    StudioGlassCard(
+                        cornerRadius = 16.dp,
+                        activeRim = true,
+                        contentPadding = 14.dp,
+                        modifier = Modifier.clickable { noticeText = null }
                     ) {
                         Text(
                             text = noticeText.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.onAccentSubtle,
-                            modifier = Modifier.padding(MaxSpacing.md)
+                            color = s.textPrimary
                         )
                     }
                 }
             }
 
-            // Restricted settings guide (shown only when relevant)
             if (status.showRestrictedSettingsHelp && normalizedQuery.isEmpty()) {
                 item(key = "restricted") {
                     RestrictedSettingsGuideCard(
@@ -448,96 +458,98 @@ fun SettingsListPane(
                 }
             }
 
-            // 2x2 Spatial Bento System Status Grid
+            // Clean 2x2 Studio Status Grid (zero nested pill clutter)
             if (matches("system status", "accessibility", "microphone", "overlay", "notification")) {
                 item(key = "status_header") {
-                    GroupedSectionHeader("System Status")
+                    StudioSectionLabel("System Status")
                 }
                 item(key = "bento_grid") {
-                    Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                        ) {
-                            MaxBentoTile(
-                                title = "Accessibility Service",
-                                value = if (status.isServiceEnabled) "Active" else "Off",
-                                caption = if (status.isServiceEnabled) "Automation ready" else "Tap to enable",
-                                icon = Icons.Rounded.AccessibilityNew,
-                                isActive = status.isServiceEnabled,
-                                onClick = { safeStartActivity(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            MaxBentoTile(
-                                title = "Microphone",
-                                value = if (status.hasMicrophonePermission) "Allowed" else "Off",
-                                caption = if (status.hasMicrophonePermission) "Voice ready" else "Tap to grant",
-                                icon = Icons.Rounded.Mic,
-                                isActive = status.hasMicrophonePermission,
-                                onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                        ) {
-                            MaxBentoTile(
-                                title = "Floating Overlay",
-                                value = if (status.hasOverlayPermission) "Active" else "Off",
-                                caption = if (status.hasOverlayPermission) "Bubble enabled" else "Optional pill",
-                                icon = Icons.Rounded.Layers,
-                                isActive = status.hasOverlayPermission,
-                                onClick = {
-                                    safeStartActivity(
-                                        context,
-                                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri())
-                                    )
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            MaxBentoTile(
-                                title = "Notifications",
-                                value = if (status.hasNotificationAccess) "Active" else "Off",
-                                caption = if (status.hasNotificationAccess) "Read & reply" else "Optional access",
-                                icon = Icons.Rounded.NotificationsActive,
-                                isActive = status.hasNotificationAccess,
-                                onClick = { safeStartActivity(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-                                modifier = Modifier.weight(1f)
-                            )
+                    StudioReveal(delayMillis = 90) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                StudioStatusTile(
+                                    title = "Accessibility Service",
+                                    isActive = status.isServiceEnabled,
+                                    statusLabel = if (status.isServiceEnabled) "Active" else "Off",
+                                    icon = Icons.Rounded.AccessibilityNew,
+                                    onClick = { safeStartActivity(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StudioStatusTile(
+                                    title = "Microphone",
+                                    isActive = status.hasMicrophonePermission,
+                                    statusLabel = if (status.hasMicrophonePermission) "Allowed" else "Off",
+                                    icon = Icons.Rounded.Mic,
+                                    onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                StudioStatusTile(
+                                    title = "Floating Overlay",
+                                    isActive = status.hasOverlayPermission,
+                                    statusLabel = if (status.hasOverlayPermission) "Active" else "Off",
+                                    icon = Icons.Rounded.Layers,
+                                    onClick = {
+                                        safeStartActivity(
+                                            context,
+                                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri())
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StudioStatusTile(
+                                    title = "Notifications",
+                                    isActive = status.hasNotificationAccess,
+                                    statusLabel = if (status.hasNotificationAccess) "Active" else "Off",
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    onClick = { safeStartActivity(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Intelligence & AI Models
+            // Intelligence & Memory
             if (matches("ai", "gemini", "model", "byok", "offline", "knowledge", "memory", "suggestion")) {
-                item(key = "ai_hdr") { GroupedSectionHeader("Intelligence & Memory") }
+                item(key = "ai_hdr") { StudioSectionLabel("Intelligence & Memory") }
                 item(key = "ai_group") {
-                    GroupedInsetContainer {
+                    StudioGlassCard {
                         GroupedSettingsNavRow(
                             title = "AI Providers & Models",
-                            subtitle = if (hasGeminiKey) "Gemini active · multi-tier failover & offline models" else "Add free Gemini key or local LLM",
+                            subtitle = if (hasGeminiKey) "Gemini active · failover & offline models" else "Add free Gemini key or local LLM",
                             icon = Icons.Rounded.Key,
-                            iconBg = if (hasGeminiKey) colors.successContainer else colors.accentSubtle,
-                            iconTint = if (hasGeminiKey) colors.success else colors.accentText,
+                            iconBg = if (hasGeminiKey) colors.successContainer else s.wellFocused,
+                            iconTint = if (hasGeminiKey) colors.success else s.accentEnd,
                             isSelected = selectedDetailKey == "gemini",
                             statusDotColor = if (hasGeminiKey) colors.success else colors.warning,
                             onClick = onNavigateToGemini
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Knowledge Base",
-                            subtitle = "Personal facts and local encrypted context",
+                            subtitle = "Encrypted local facts & memory",
                             icon = Icons.Rounded.Psychology,
+                            iconBg = s.wellFocused,
+                            iconTint = s.accentStart,
                             isSelected = selectedDetailKey == "knowledge",
                             onClick = onNavigateToKnowledgeBase
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Smart Suggestions",
-                            subtitle = "Share ideas with safety-checked AI review",
+                            subtitle = "AI-screened feedback & ideas",
                             icon = Icons.Rounded.AutoAwesome,
+                            iconBg = s.wellFocused,
+                            iconTint = s.accentEnd,
                             isSelected = selectedDetailKey == "suggestions",
                             onClick = onNavigateToSuggestions
                         )
@@ -546,13 +558,13 @@ fun SettingsListPane(
             }
 
             // Voice & Automation
-            if (matches("voice", "wake word", "hey max", "command library", "workflow", "macro", "battery", "oem")) {
-                item(key = "auto_hdr") { GroupedSectionHeader("Voice & Automation") }
+            if (matches("voice", "wake word", "hey max", "command library", "workflow", "macro")) {
+                item(key = "auto_hdr") { StudioSectionLabel("Voice & Automation") }
                 item(key = "auto_group") {
-                    GroupedInsetContainer {
+                    StudioGlassCard {
                         GroupedSettingsToggleRow(
                             title = "\"Hey Max\" Wake Word",
-                            description = if (status.isWakeWordEnabled) "Offline Vosk listener active" else "Hands-free trigger (offline)",
+                            description = if (status.isWakeWordEnabled) "Offline Vosk listener active" else "Hands-free trigger",
                             icon = Icons.Rounded.RecordVoiceOver,
                             isGranted = status.isWakeWordEnabled,
                             onClick = {
@@ -561,26 +573,32 @@ fun SettingsListPane(
                                 )
                             }
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Command Library",
-                            subtitle = "Built-in actions & custom taught workflows",
+                            subtitle = "Built-in actions & custom workflows",
                             icon = Icons.AutoMirrored.Rounded.LibraryBooks,
+                            iconBg = s.wellFocused,
+                            iconTint = s.textPrimary,
                             isSelected = selectedDetailKey == "library",
                             onClick = onNavigateToLibrary
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Teach Custom Workflow",
-                            subtitle = "Record taps once and replay anytime by voice",
+                            subtitle = "Record taps once, replay by voice",
                             icon = Icons.Rounded.GraphicEq,
+                            iconBg = s.wellFocused,
+                            iconTint = s.accentStart,
                             onClick = onCreateCustomCommand
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Voice Input Settings",
-                            subtitle = "Select default system digital assistant",
+                            subtitle = "System digital assistant",
                             icon = Icons.Rounded.Tune,
+                            iconBg = s.wellFocused,
+                            iconTint = s.textSecondary,
                             isExternal = true,
                             onClick = { safeStartActivity(context, Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) }
                         )
@@ -588,9 +606,9 @@ fun SettingsListPane(
                 }
             }
 
-            // Appearance (4-mode Swatch Picker)
+            // Appearance
             if (matches("appearance", "theme", "oled", "dark", "light", "dynamic color", "material you")) {
-                item(key = "theme_hdr") { GroupedSectionHeader("Appearance") }
+                item(key = "theme_hdr") { StudioSectionLabel("Appearance") }
                 item(key = "theme_picker") {
                     ThemeSwatchPicker(
                         selectedMode = status.themeMode,
@@ -599,10 +617,10 @@ fun SettingsListPane(
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     item(key = "dyn_color") {
-                        GroupedInsetContainer {
+                        StudioGlassCard {
                             GroupedSettingsToggleRow(
                                 title = "Material You Accent",
-                                description = "Match accent color to your wallpaper palette",
+                                description = "Match system wallpaper palette",
                                 icon = Icons.Rounded.Palette,
                                 isGranted = status.isDynamicColorEnabled,
                                 onClick = settingsViewModel::toggleDynamicColor
@@ -614,15 +632,15 @@ fun SettingsListPane(
 
             // Device & Reliability
             if (matches("battery", "oem", "compatibility", "write settings", "system")) {
-                item(key = "dev_hdr") { GroupedSectionHeader("Device & Reliability") }
+                item(key = "dev_hdr") { StudioSectionLabel("Device & Reliability") }
                 item(key = "dev_group") {
-                    GroupedInsetContainer {
+                    StudioGlassCard {
                         GroupedSettingsNavRow(
                             title = "Battery Optimization",
-                            subtitle = if (status.isIgnoringBatteryOptimizations) "Unrestricted background mode" else "Tap to keep wake-word alive on ${OEMManager.getDeviceBrand()}",
+                            subtitle = if (status.isIgnoringBatteryOptimizations) "Unrestricted background mode" else "Keep alive on ${OEMManager.getDeviceBrand()}",
                             icon = Icons.Rounded.BatteryChargingFull,
-                            iconBg = if (status.isIgnoringBatteryOptimizations) colors.successContainer else colors.surfaceElevated,
-                            iconTint = if (status.isIgnoringBatteryOptimizations) colors.success else colors.textSecondary,
+                            iconBg = if (status.isIgnoringBatteryOptimizations) colors.successContainer else s.wellFocused,
+                            iconTint = if (status.isIgnoringBatteryOptimizations) colors.success else s.textSecondary,
                             isExternal = true,
                             onClick = {
                                 if (!OEMManager.openAutostartSettings(context)) {
@@ -630,11 +648,13 @@ fun SettingsListPane(
                                 }
                             }
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Write System Settings",
-                            subtitle = if (status.hasWriteSettings) "Granted for brightness & screen timeout" else "Optional for brightness commands",
+                            subtitle = if (status.hasWriteSettings) "Granted for brightness" else "Optional for brightness control",
                             icon = Icons.Rounded.Tune,
+                            iconBg = s.wellFocused,
+                            iconTint = s.textSecondary,
                             statusDotColor = if (status.hasWriteSettings) colors.success else null,
                             isExternal = true,
                             onClick = {
@@ -644,68 +664,80 @@ fun SettingsListPane(
                                 )
                             }
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Compatibility Report",
-                            subtitle = "Hardware tier, ABI & local LLM eligibility",
+                            subtitle = "Hardware tier & local LLM check",
                             icon = Icons.Rounded.Speed,
+                            iconBg = s.wellFocused,
+                            iconTint = s.textSecondary,
                             onClick = { showCompatibilityDialog = true }
                         )
                     }
                 }
             }
 
-            // Account, Support & Legal
+            // Support & Privacy
             if (matches("profile", "update", "help and support", "privacy", "terms", "share", "portal", "wipe")) {
-                item(key = "acc_hdr") { GroupedSectionHeader("Support & Privacy") }
+                item(key = "acc_hdr") { StudioSectionLabel("Support & Privacy") }
                 item(key = "acc_group") {
-                    GroupedInsetContainer {
+                    StudioGlassCard {
                         GroupedSettingsNavRow(
                             title = "Profile & Activity",
                             subtitle = userName,
                             icon = Icons.Rounded.Person,
+                            iconBg = s.wellFocused,
+                            iconTint = s.accentEnd,
                             isSelected = selectedDetailKey == "profile",
                             onClick = onNavigateToProfile
                         )
                         if (settingsViewModel.canSelfUpdate) {
-                            GroupedInsetDivider()
+                            StudioDivider()
                             val updateSub = when (val st = updateState) {
                                 SettingsUpdateState.Checking -> "Checking GitHub Releases..."
                                 is SettingsUpdateState.Available -> "Update available: ${st.release.tagName}"
                                 is SettingsUpdateState.UpToDate -> "Up to date (${st.currentVersion})"
                                 is SettingsUpdateState.Error -> st.message
-                                SettingsUpdateState.Idle -> "Signed OTA updates from GitHub Releases"
+                                SettingsUpdateState.Idle -> "Signed OTA updates"
                             }
                             GroupedSettingsNavRow(
                                 title = "Check for Updates",
                                 subtitle = updateSub,
                                 icon = Icons.Rounded.SystemUpdateAlt,
+                                iconBg = s.wellFocused,
+                                iconTint = s.accentStart,
                                 onClick = { settingsViewModel.checkForUpdatesManually() }
                             )
                         }
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Help and support",
-                            subtitle = "Setup guide, OEM tips & diagnostic reports",
+                            subtitle = "Setup guide & diagnostic reports",
                             icon = Icons.AutoMirrored.Rounded.HelpOutline,
+                            iconBg = s.wellFocused,
+                            iconTint = s.textSecondary,
                             isSelected = selectedDetailKey == "help",
                             onClick = onNavigateToHelp
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Setup Guides Portal",
-                            subtitle = "Open online documentation",
+                            subtitle = "Open online docs",
                             icon = Icons.Rounded.Info,
+                            iconBg = s.wellFocused,
+                            iconTint = s.textSecondary,
                             isExternal = true,
                             onClick = {
                                 safeStartActivity(context, Intent(Intent.ACTION_VIEW, "${settingsViewModel.portalBaseUrl}/guides".toUri()))
                             }
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Share MAX AI",
-                            subtitle = "Send download portal link",
+                            subtitle = "Send download link",
                             icon = Icons.Rounded.Share,
+                            iconBg = s.wellFocused,
+                            iconTint = s.textSecondary,
                             isExternal = true,
                             onClick = {
                                 val share = Intent(Intent.ACTION_SEND).apply {
@@ -715,34 +747,63 @@ fun SettingsListPane(
                                 safeStartActivity(context, Intent.createChooser(share, "Share MAX AI"))
                             }
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Privacy Policy",
-                            subtitle = "Local-first storage & PII masking disclosure",
+                            subtitle = "Local storage & PII masking",
                             icon = Icons.Rounded.Policy,
+                            iconBg = s.wellFocused,
+                            iconTint = s.textSecondary,
                             isSelected = selectedDetailKey == "privacy",
                             onClick = onNavigateToPrivacy
                         )
-                        GroupedInsetDivider()
+                        StudioDivider()
                         GroupedSettingsNavRow(
                             title = "Terms of Service",
-                            subtitle = "BYOK usage terms & user responsibilities",
+                            subtitle = "BYOK terms",
                             icon = Icons.Rounded.Description,
+                            iconBg = s.wellFocused,
+                            iconTint = s.textSecondary,
                             isSelected = selectedDetailKey == "terms",
                             onClick = onNavigateToTerms
                         )
                     }
                 }
                 item(key = "wipe_section") {
-                    Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.xs)) {
-                        MaxDestructiveButton(
-                            text = "Erase Local Memory",
-                            icon = Icons.Rounded.DeleteForever,
-                            onClick = { showWipeConfirmDialog = true },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        GroupedSectionFooter(
-                            "Clears encrypted chat history, knowledge entries, and cached state while keeping downloaded offline models."
+                    Column(
+                        modifier = Modifier.padding(top = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showWipeConfirmDialog = true
+                            },
+                            shape = RoundedCornerShape(s.ctaRadius),
+                            color = colors.dangerContainer.copy(alpha = 0.42f),
+                            border = BorderStroke(0.75.dp, colors.dangerText.copy(alpha = 0.28f)),
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.DeleteForever, null, tint = colors.dangerText, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text(
+                                    text = "Erase Local Memory",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.dangerText
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Clears encrypted chats and knowledge while keeping offline models.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = s.textMuted
                         )
                     }
                 }
@@ -755,9 +816,9 @@ fun SettingsListPane(
         ModalBottomSheet(
             onDismissRequest = { showReadinessSheet = false },
             sheetState = sheetState,
-            containerColor = colors.surface,
+            containerColor = s.sheetSurface,
             scrimColor = colors.scrim,
-            shape = RoundedCornerShape(topStart = MaxRadii.sheet, topEnd = MaxRadii.sheet)
+            shape = RoundedCornerShape(topStart = s.cardRadius, topEnd = s.cardRadius)
         ) {
             SettingsReadinessSheetContent(
                 hasGeminiKey = hasGeminiKey,
@@ -790,10 +851,10 @@ fun SettingsListPane(
     if (showWipeConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showWipeConfirmDialog = false },
-            containerColor = colors.surfaceElevated,
+            containerColor = s.sheetSurface,
             titleContentColor = colors.dangerText,
-            textContentColor = colors.textSecondary,
-            shape = RoundedCornerShape(MaxRadii.card),
+            textContentColor = s.textSecondary,
+            shape = RoundedCornerShape(s.cardRadius),
             title = { Text("Erase all local memory?") },
             text = { Text("This wipes encrypted conversations, custom knowledge, and saved session state. Downloaded offline models remain untouched.") },
             confirmButton = {
@@ -810,7 +871,7 @@ fun SettingsListPane(
             },
             dismissButton = {
                 TextButton(onClick = { showWipeConfirmDialog = false }) {
-                    Text("Cancel", color = colors.textSecondary)
+                    Text("Cancel", color = s.textSecondary)
                 }
             }
         )
@@ -829,95 +890,170 @@ fun SettingsListPane(
 }
 
 @Composable
-private fun SettingsHeroCard(
+private fun StudioHeroCard(
     readyCount: Int,
     totalCount: Int,
     hasGeminiKey: Boolean,
     onOpenChat: () -> Unit,
     onReviewReadiness: () -> Unit
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val progress by animateFloatAsState(
         targetValue = (readyCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f),
         animationSpec = MotionSpecs.settleSpring(MaxTheme.reducedMotion),
-        label = "health_ring"
+        label = "studio_health_ring"
     )
-    val accent = colors.accent
-    val accent2 = colors.accentSecondary
-    val track = colors.surfaceElevated
+    val track = s.wellFocused
+    val start = s.accentStart
+    val end = s.accentEnd
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .spatialCard(
-                shape = RoundedCornerShape(MaxRadii.bento + 2.dp),
-                containerColor = colors.surface,
-                highlightBorder = colors.accent.copy(alpha = 0.24f)
-            )
-            .padding(MaxSpacing.lg),
-        verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-        ) {
-            Box(modifier = Modifier.size(62.dp), contentAlignment = Alignment.Center) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val stroke = 6.dp.toPx()
-                    drawCircle(color = track, style = Stroke(width = stroke))
-                    drawArc(
-                        brush = Brush.sweepGradient(listOf(accent, accent2, accent)),
-                        startAngle = -90f,
-                        sweepAngle = 360f * progress,
-                        useCenter = false,
-                        style = Stroke(width = stroke, cap = StrokeCap.Round)
+    StudioGlassCard(activeRim = true, contentPadding = 20.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(modifier = Modifier.size(62.dp), contentAlignment = Alignment.Center) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val stroke = 5.5.dp.toPx()
+                        drawCircle(color = track, style = Stroke(width = stroke))
+                        drawArc(
+                            brush = Brush.sweepGradient(listOf(start, end, start)),
+                            startAngle = -90f,
+                            sweepAngle = 360f * progress,
+                            useCenter = false,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                    }
+                    Text(
+                        text = "$readyCount/$totalCount",
+                        style = MaxTypographyExtras.TabularMetric,
+                        color = s.textPrimary
                     )
                 }
-                Text(
-                    text = "$readyCount/$totalCount",
-                    style = MaxTypographyExtras.TabularMetric,
-                    color = colors.textPrimary
-                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (readyCount == totalCount) "ALL SYSTEMS READY" else "SETUP IN PROGRESS",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = s.accentEnd
+                    )
+                    Text(
+                        text = if (hasGeminiKey) "MAX AI workspace is live" else "Connect a free key or local model",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = s.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                StatusPillBadge(
-                    label = if (readyCount == totalCount) "All Systems Ready" else "Setup In Progress",
-                    containerColor = if (readyCount == totalCount) colors.successContainer else colors.accentSubtle,
-                    contentColor = if (readyCount == totalCount) colors.onSuccessContainer else colors.onAccentSubtle,
-                    icon = Icons.Rounded.VerifiedUser
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                StudioGradientButton(
+                    text = "Open MAX AI Chat",
+                    icon = Icons.AutoMirrored.Rounded.Chat,
+                    onClick = onOpenChat,
+                    modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = if (hasGeminiKey) "MAX AI workspace is ready" else "Connect a free AI key or local model",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                TextButton(
+                    onClick = onReviewReadiness,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = "Checklist",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = s.textSecondary
+                    )
+                }
             }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-        ) {
-            MaxPrimaryButton(
-                text = "Open MAX AI Chat",
-                icon = Icons.AutoMirrored.Rounded.Chat,
-                onClick = onOpenChat,
-                modifier = Modifier.weight(1f)
-            )
-            MaxSecondaryButton(
-                text = "Checklist",
-                onClick = onReviewReadiness
-            )
         }
     }
 }
 
 @Composable
+private fun StudioStatusTile(
+    title: String,
+    isActive: Boolean,
+    statusLabel: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val s = rememberStudioTokens()
+    val colors = MaxTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val source = remember { MutableInteractionSource() }
+    val statusColor = if (isActive) colors.success else s.textMuted
+
+    Column(
+        modifier = modifier
+            .defaultMinSize(minHeight = 104.dp)
+            .iosPressScale(source)
+            .studioGlassSurface(
+                tokens = s,
+                cornerRadius = 20.dp,
+                activeRim = isActive
+            )
+            .clickable(
+                interactionSource = source,
+                indication = androidx.compose.material3.ripple(),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            )
+            .padding(16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isActive) s.accentEnd else s.textSecondary,
+                modifier = Modifier.size(21.dp)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(statusColor)
+                )
+                Text(
+                    text = statusLabel,
+                    style = MaxTypographyExtras.TabularLabel,
+                    color = statusColor
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+            color = s.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 fun CommandLibraryCard(onClick: () -> Unit = {}) {
-    GroupedInsetContainer {
+    StudioGlassCard {
         GroupedSettingsNavRow(
             title = "Command Library",
             subtitle = "Browse built-in actions & custom macros",
@@ -929,7 +1065,7 @@ fun CommandLibraryCard(onClick: () -> Unit = {}) {
 
 @Composable
 fun CompatibilityReportCard(onClick: () -> Unit) {
-    GroupedInsetContainer {
+    StudioGlassCard {
         GroupedSettingsNavRow(
             title = "Compatibility Report",
             subtitle = "Inspect device tier & local LLM support",
@@ -942,7 +1078,7 @@ fun CompatibilityReportCard(onClick: () -> Unit) {
 @Composable
 fun OEMOptimizationCard(isIgnoringBattery: Boolean) {
     val context = LocalContext.current
-    GroupedInsetContainer {
+    StudioGlassCard {
         GroupedSettingsNavRow(
             title = "OEM Background Optimization",
             subtitle = if (isIgnoringBattery) "Battery unrestricted" else OEMManager.getOptimizationGuidance(),
@@ -957,20 +1093,21 @@ fun OEMOptimizationCard(isIgnoringBattery: Boolean) {
 fun CompatibilityDetailsDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val tier = remember(context) { CompatibilityManager.getPerformanceTier(context).name }
     val llmOk = remember(context) { CompatibilityManager.isLlmSupported(context) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.surfaceElevated,
-        titleContentColor = colors.textPrimary,
-        textContentColor = colors.textSecondary,
-        shape = RoundedCornerShape(MaxRadii.card),
+        containerColor = s.sheetSurface,
+        titleContentColor = s.textPrimary,
+        textContentColor = s.textSecondary,
+        shape = RoundedCornerShape(s.cardRadius),
         title = { Text("Device Compatibility Report") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Device: ${Build.MANUFACTURER} ${Build.MODEL}", style = MaterialTheme.typography.bodyMedium)
-                Text("Android API: ${Build.VERSION.SDK_INT}", style = MaxTypographyExtras.TabularLabel, color = colors.textSecondary)
+                Text("Android API: ${Build.VERSION.SDK_INT}", style = MaxTypographyExtras.TabularLabel, color = s.textSecondary)
                 Text("Performance Tier: $tier", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     "On-Device LLM Eligible: ${if (llmOk) "Yes (LiteRT / MediaPipe)" else "Limited RAM/API"}",
@@ -981,7 +1118,7 @@ fun CompatibilityDetailsDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = colors.accentText, fontWeight = FontWeight.SemiBold)
+                Text("Close", color = s.accentEnd, fontWeight = FontWeight.SemiBold)
             }
         }
     )
@@ -989,7 +1126,7 @@ fun CompatibilityDetailsDialog(onDismiss: () -> Unit) {
 
 @Composable
 fun StatusCard(title: String, status: String, icon: ImageVector, isActive: Boolean, onClick: () -> Unit) {
-    MaxBentoTile(title = title, value = status, icon = icon, isActive = isActive, onClick = onClick)
+    StudioStatusTile(title = title, isActive = isActive, statusLabel = status, icon = icon, onClick = onClick)
 }
 
 @Composable
@@ -1002,41 +1139,46 @@ fun WelcomeDetailPane(
     onNavigateToChat: () -> Unit = {},
     onNavigateToGemini: () -> Unit = {}
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        VisualVibe.LiquidBackground()
+        StudioAmbientBackdrop(subtle = true)
         Column(
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .padding(MaxSpacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            IconWell(
-                icon = Icons.Rounded.AutoAwesome,
-                containerColor = colors.accentSubtle,
-                tint = colors.accentText,
-                size = 64.dp,
-                iconSize = 30.dp
-            )
+            StudioBrandMarkTile(tileSize = 72.dp, cornerRadius = 22.dp)
             Text(
                 text = "MAX AI Command Center",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary
+                color = s.textPrimary
             )
             Text(
-                text = "Select any section on the left or launch a new encrypted conversation.",
+                text = "Select any section on the left or open an encrypted conversation.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary
+                color = s.textSecondary
             )
-            Spacer(Modifier.height(MaxSpacing.xs))
-            Row(horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
-                MaxPrimaryButton(text = "Open Chat", onClick = onNavigateToChat)
-                MaxSecondaryButton(text = "AI Setup", onClick = onNavigateToGemini)
+            Spacer(Modifier.height(4.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioGradientButton(text = "Open Chat", onClick = onNavigateToChat)
+                TextButton(
+                    onClick = onNavigateToGemini,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(s.ctaRadius))
+                        .border(0.75.dp, s.borderSubtle, RoundedCornerShape(s.ctaRadius))
+                ) {
+                    Text("AI Setup", color = s.textPrimary, fontWeight = FontWeight.Medium)
+                }
             }
         }
     }
