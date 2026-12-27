@@ -74,12 +74,15 @@ import com.maxai.jarvis.ui.components.formatMessageTime
 import com.maxai.jarvis.ui.components.iosPressScale
 import com.maxai.jarvis.ui.graphics.AudioReactiveOrb
 import com.maxai.jarvis.ui.resolveChatTopBarDotColor
+import com.maxai.jarvis.ui.studio.StudioBrandMarkTile
+import com.maxai.jarvis.ui.studio.StudioMiniMark
+import com.maxai.jarvis.ui.studio.StudioReveal
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
+import com.maxai.jarvis.ui.studio.studioGlassSurface
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxTypographyExtras
-import com.maxai.jarvis.ui.theme.VisualVibe.floatingChromeGlass
-import com.maxai.jarvis.ui.theme.VisualVibe.spatialCard
 import com.maxai.jarvis.ui.viewmodel.AssistantStage
 import com.maxai.jarvis.ui.viewmodel.ChatMessageItem
 import com.maxai.jarvis.ui.viewmodel.ChatRole
@@ -100,6 +103,7 @@ internal fun SpatialChatTopBar(
     onOpenReadiness: () -> Unit
 ) {
     val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val haptic = LocalHapticFeedback.current
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -107,14 +111,14 @@ internal fun SpatialChatTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.sm)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 56.dp)
-                .floatingChromeGlass(shape = RoundedCornerShape(MaxRadii.pill))
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .studioGlassSurface(tokens = s, cornerRadius = 28.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -126,12 +130,12 @@ internal fun SpatialChatTopBar(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(CircleShape)
-                    .background(colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.7f else 0.85f))
+                    .background(s.well)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back to Settings",
-                    tint = colors.textPrimary,
+                    tint = s.textPrimary,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -221,7 +225,7 @@ internal fun SpatialChatTopBar(
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
-                    containerColor = colors.surfaceElevated
+                    containerColor = s.sheetSurface
                 ) {
                     DropdownMenuItem(
                         text = { Text("AI Providers & Models", color = colors.textPrimary) },
@@ -253,7 +257,7 @@ internal fun SpatialWelcomeCanvas(
     onOpenGeminiSetup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val icons = listOf(
         Icons.Rounded.AutoAwesome,
         Icons.Rounded.Code,
@@ -261,89 +265,92 @@ internal fun SpatialWelcomeCanvas(
         Icons.Rounded.Bolt
     )
 
-    Column(
-        modifier = modifier
-            .widthIn(max = MaxSpacing.readingMaxWidth)
-            .fillMaxWidth()
-            .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xl),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
-    ) {
-        Spacer(Modifier.height(MaxSpacing.sm))
-        Box(contentAlignment = Alignment.Center) {
-            AudioReactiveOrb(
-                status = voiceStatus,
-                orbSize = 86.dp
-            )
-        }
+    StudioReveal(delayMillis = 0, modifier = modifier) {
         Column(
+            modifier = Modifier
+                .widthIn(max = MaxSpacing.readingMaxWidth)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Text(
-                text = "How can I help today?",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = if (hasApiKey) {
-                    "Encrypted local chat with smart multi-tier cloud & offline failover."
+            Spacer(Modifier.height(4.dp))
+            Box(contentAlignment = Alignment.Center) {
+                if (voiceStatus is com.maxai.jarvis.overlay.MaxAiStatus.Idle) {
+                    StudioBrandMarkTile(tileSize = 76.dp, cornerRadius = 24.dp)
                 } else {
-                    "Add a free Gemini key or download an on-device model to start chatting."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary,
-                textAlign = TextAlign.Center
-            )
-        }
-
-        if (!hasApiKey) {
-            Surface(
-                shape = CircleShape,
-                color = colors.accentSubtle,
-                border = BorderStroke(0.75.dp, colors.accent.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onOpenGeminiSetup)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = MaxSpacing.lg, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                ) {
-                    Icon(Icons.Rounded.Key, null, tint = colors.accentText, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = "Configure AI Provider",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onAccentSubtle
-                    )
+                    AudioReactiveOrb(status = voiceStatus, orbSize = 86.dp)
                 }
             }
-        }
-
-        if (starterPrompts.isNotEmpty()) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(top = MaxSpacing.sm),
-                verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                starterPrompts.take(4).chunked(2).forEachIndexed { rowIdx, pair ->
+                Text(
+                    text = "How can I help today?",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = s.textPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = if (hasApiKey) {
+                        "Encrypted local chat with cloud & offline failover."
+                    } else {
+                        "Add a free Gemini key or download an offline model."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = s.textSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            if (!hasApiKey) {
+                Surface(
+                    shape = CircleShape,
+                    color = s.pillActive,
+                    border = BorderStroke(0.75.dp, s.borderTopSpecular.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenGeminiSetup)
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        pair.forEachIndexed { colIdx, item ->
-                            val icon = icons[(rowIdx * 2 + colIdx) % icons.size]
-                            StarterPromptCard(
-                                prompt = item,
-                                icon = icon,
-                                onClick = { onSelectPrompt(item.prompt) },
-                                modifier = Modifier.weight(1f)
-                            )
+                        Icon(Icons.Rounded.Key, null, tint = s.accentEnd, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Configure AI Provider",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = s.textPrimary
+                        )
+                    }
+                }
+            }
+
+            if (starterPrompts.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    starterPrompts.take(4).chunked(2).forEachIndexed { rowIdx, pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEachIndexed { colIdx, item ->
+                                val icon = icons[(rowIdx * 2 + colIdx) % icons.size]
+                                StarterPromptCard(
+                                    prompt = item,
+                                    icon = icon,
+                                    onClick = { onSelectPrompt(item.prompt) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -358,13 +365,14 @@ private fun StarterPromptCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val haptic = LocalHapticFeedback.current
     val source = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .defaultMinSize(minHeight = 96.dp)
-            .spatialCard(shape = RoundedCornerShape(MaxRadii.card))
+            .defaultMinSize(minHeight = 98.dp)
+            .iosPressScale(source)
+            .studioGlassSurface(tokens = s, cornerRadius = 20.dp)
             .clickable(
                 interactionSource = source,
                 indication = androidx.compose.material3.ripple()
@@ -372,30 +380,29 @@ private fun StarterPromptCard(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .iosPressScale(source)
-            .padding(MaxSpacing.md),
+            .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = colors.accentText,
+            tint = s.accentEnd,
             modifier = Modifier.size(18.dp)
         )
-        Spacer(Modifier.height(MaxSpacing.sm))
+        Spacer(Modifier.height(10.dp))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = prompt.title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
+                color = s.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = prompt.prompt,
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.textMuted,
+                color = s.textMuted,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -415,12 +422,14 @@ internal fun SpatialMessageRow(
     modifier: Modifier = Modifier
 ) {
     val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val isUser = message.role == ChatRole.USER
+    val userShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = MaxSpacing.screenHorizontal, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.Center
     ) {
         if (isUser) {
@@ -431,35 +440,25 @@ internal fun SpatialMessageRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(
-                            RoundedCornerShape(
-                                topStart = MaxRadii.card + 2.dp,
-                                topEnd = MaxRadii.card + 2.dp,
-                                bottomStart = MaxRadii.card + 2.dp,
-                                bottomEnd = MaxRadii.inner
-                            )
-                        )
+                        .clip(userShape)
                         .background(
-                            Brush.linearGradient(
-                                listOf(colors.accent, colors.accent.copy(alpha = 0.88f))
-                            )
+                            if (s.isDark) {
+                                Brush.linearGradient(listOf(s.userBubbleBg, s.cardSurface))
+                            } else {
+                                Brush.linearGradient(listOf(s.accentStart, s.accentEnd))
+                            }
                         )
                         .border(
                             0.75.dp,
-                            colors.glassRimTop.copy(alpha = 0.25f),
-                            RoundedCornerShape(
-                                topStart = MaxRadii.card + 2.dp,
-                                topEnd = MaxRadii.card + 2.dp,
-                                bottomStart = MaxRadii.card + 2.dp,
-                                bottomEnd = MaxRadii.inner
-                            )
+                            Brush.verticalGradient(listOf(s.borderTopSpecular, Color.Transparent)),
+                            userShape
                         )
-                        .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Text(
                         text = message.content,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = colors.onAccent
+                        color = s.userBubbleText
                     )
                 }
                 Row(
@@ -469,7 +468,7 @@ internal fun SpatialMessageRow(
                     Text(
                         text = formatMessageTime(message.timestamp),
                         style = MaxTypographyExtras.TabularLabel,
-                        color = colors.textMuted
+                        color = s.textMuted
                     )
                     MessageActionIcon(Icons.Rounded.ContentCopy, "Copy message", onCopy)
                     MessageActionIcon(Icons.Rounded.Edit, "Edit prompt", onEdit)
@@ -480,43 +479,41 @@ internal fun SpatialMessageRow(
                 modifier = Modifier
                     .widthIn(max = MaxSpacing.readingMaxWidth)
                     .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (message.isError) colors.dangerContainer else colors.accentSubtle
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (message.isError) Icons.Rounded.ErrorOutline else Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = if (message.isError) colors.dangerText else colors.accentText,
-                            modifier = Modifier.size(13.dp)
-                        )
+                    if (message.isError) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(colors.dangerContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.ErrorOutline, null, tint = colors.dangerText, modifier = Modifier.size(14.dp))
+                        }
+                    } else {
+                        StudioMiniMark()
                     }
                     Text(
                         text = if (message.isError) "MAX AI · Needs attention" else "MAX AI",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (message.isError) colors.dangerText else colors.textPrimary
+                        color = if (message.isError) colors.dangerText else s.textPrimary
                     )
                     if (!message.modelUsed.isNullOrBlank()) {
                         Surface(
                             shape = CircleShape,
-                            color = colors.surfaceElevated
+                            color = s.well,
+                            border = BorderStroke(0.5.dp, s.borderSubtle)
                         ) {
                             Text(
                                 text = message.modelUsed,
                                 style = MaxTypographyExtras.TabularLabel,
-                                color = colors.textMuted,
+                                color = s.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -532,12 +529,10 @@ internal fun SpatialMessageRow(
                         .then(
                             if (message.isError) {
                                 Modifier
-                                    .spatialCard(
-                                        shape = RoundedCornerShape(MaxRadii.card),
-                                        containerColor = colors.dangerContainer,
-                                        highlightBorder = colors.dangerText.copy(alpha = 0.28f)
-                                    )
-                                    .padding(MaxSpacing.md)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(colors.dangerContainer)
+                                    .border(0.75.dp, colors.dangerText.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
+                                    .padding(14.dp)
                             } else {
                                 Modifier
                             }
@@ -620,20 +615,20 @@ internal fun SpatialFollowUpRow(
     modifier: Modifier = Modifier
 ) {
     if (prompts.isEmpty()) return
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val haptic = LocalHapticFeedback.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = MaxSpacing.screenHorizontal, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         prompts.forEach { prompt ->
             Surface(
                 shape = CircleShape,
-                color = colors.surfaceRaised,
-                border = BorderStroke(0.75.dp, colors.borderHairline),
+                color = s.well,
+                border = BorderStroke(0.75.dp, s.borderSubtle),
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable {
@@ -644,10 +639,10 @@ internal fun SpatialFollowUpRow(
                 Text(
                     text = prompt,
                     style = MaterialTheme.typography.labelMedium,
-                    color = colors.textSecondary,
+                    color = s.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = MaxSpacing.md, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             }
         }

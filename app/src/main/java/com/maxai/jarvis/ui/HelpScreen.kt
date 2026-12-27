@@ -108,7 +108,7 @@ fun HelpScreen(
                         description = if (accessibilityOn) {
                             "Accessibility Service is active. Screen navigation and custom workflows are ready."
                         } else {
-                            "On Android 13+ sideloaded builds, tap App Info -> Allow restricted settings before toggling Accessibility."
+                            "On Android 13+ sideloaded builds, tap App Info → Allow restricted settings before toggling Accessibility."
                         },
                         icon = Icons.Rounded.AccessibilityNew,
                         actionLabel = if (accessibilityOn) null else "Open Settings",

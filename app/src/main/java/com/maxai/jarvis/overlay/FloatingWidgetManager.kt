@@ -29,9 +29,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import com.maxai.jarvis.MaxAiAccessibilityService
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.util.ServiceUtils
-import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.util.PreferenceManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
@@ -289,7 +289,7 @@ class FloatingWidgetManager @Inject constructor(
 
 @Composable
 private fun FloatingTriggerBubble() {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     Box(
         modifier = Modifier
             .defaultMinSize(
@@ -298,7 +298,7 @@ private fun FloatingTriggerBubble() {
             )
             .size(MaxSpacing.touchTargetMin)
             .background(
-                color = colors.surfaceElevated,
+                color = s.sheetSurface,
                 shape = CircleShape
             ),
         contentAlignment = Alignment.Center
@@ -308,7 +308,7 @@ private fun FloatingTriggerBubble() {
             val insetRadius = (size.minDimension - strokePx) / 2f
             drawCircle(
                 brush = androidx.compose.ui.graphics.Brush.sweepGradient(
-                    colors = listOf(colors.accent, colors.accentSecondary, colors.accent)
+                    colors = listOf(s.accentStart, s.accentEnd, s.accentStart)
                 ),
                 radius = insetRadius,
                 style = Stroke(width = strokePx)
@@ -317,7 +317,7 @@ private fun FloatingTriggerBubble() {
         Icon(
             imageVector = Icons.Rounded.AutoAwesome,
             contentDescription = "Activate MAX AI",
-            tint = colors.accentText,
+            tint = s.accentEnd,
             modifier = Modifier.size(22.dp)
         )
     }

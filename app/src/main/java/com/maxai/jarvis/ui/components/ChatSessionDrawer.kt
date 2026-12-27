@@ -65,8 +65,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.maxai.jarvis.data.db.ChatSessionSummary
 import com.maxai.jarvis.ui.design.MaxEmptyState
-import com.maxai.jarvis.ui.design.MaxPrimaryButton
-import com.maxai.jarvis.ui.design.MaxSearchField
+import com.maxai.jarvis.ui.studio.StudioGradientButton
+import com.maxai.jarvis.ui.studio.StudioSearchBar
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
@@ -90,14 +91,14 @@ fun ChatSessionsDrawerSheetContent(
     onRenameSession: (String, String) -> Unit,
     onDeleteSession: (String) -> Unit
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     if (isPermanent) {
         PermanentDrawerSheet(
             modifier = Modifier
                 .width(308.dp)
-                .border(0.75.dp, colors.borderHairline),
-            drawerContainerColor = colors.surface,
-            drawerContentColor = colors.textPrimary
+                .border(0.75.dp, s.borderSubtle),
+            drawerContainerColor = s.sheetSurface,
+            drawerContentColor = s.textPrimary
         ) {
             DrawerInnerContent(
                 sessions = sessions,
@@ -114,9 +115,9 @@ fun ChatSessionsDrawerSheetContent(
     } else {
         ModalDrawerSheet(
             modifier = Modifier.width(312.dp),
-            drawerShape = RoundedCornerShape(topEnd = MaxRadii.sheet, bottomEnd = MaxRadii.sheet),
-            drawerContainerColor = colors.surface,
-            drawerContentColor = colors.textPrimary
+            drawerShape = RoundedCornerShape(topEnd = s.cardRadius, bottomEnd = s.cardRadius),
+            drawerContainerColor = s.sheetSurface,
+            drawerContentColor = s.textPrimary
         ) {
             DrawerInnerContent(
                 sessions = sessions,
@@ -198,14 +199,14 @@ private fun DrawerInnerContent(
             }
         }
 
-        MaxPrimaryButton(
+        StudioGradientButton(
             text = "New conversation",
             icon = Icons.Rounded.Add,
             onClick = onNewChat,
             modifier = Modifier.fillMaxWidth()
         )
 
-        MaxSearchField(
+        StudioSearchBar(
             query = searchQuery,
             onQueryChange = onSearchQueryChange,
             placeholder = "Search conversations..."
@@ -369,15 +370,16 @@ private fun SessionCardItem(
     onRequestDelete: () -> Unit
 ) {
     val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val haptic = LocalHapticFeedback.current
     var menuExpanded by remember { mutableStateOf(false) }
 
     val container by animateColorAsState(
-        targetValue = if (isActive) colors.accentSubtle.copy(alpha = if (colors.isDark) 0.72f else 0.75f) else Color.Transparent,
+        targetValue = if (isActive) s.pillActive else Color.Transparent,
         animationSpec = MotionSpecs.iosInteractiveSpring(MaxTheme.reducedMotion),
         label = "session_bg"
     )
-    val border = if (isActive) BorderStroke(0.75.dp, colors.accent.copy(alpha = 0.36f)) else null
+    val border = if (isActive) BorderStroke(0.75.dp, s.borderTopSpecular.copy(alpha = 0.6f)) else null
 
     Surface(
         modifier = Modifier

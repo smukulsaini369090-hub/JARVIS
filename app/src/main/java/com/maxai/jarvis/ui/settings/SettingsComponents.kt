@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.maxai.jarvis.ui.components.IconWell
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MotionSpecs
@@ -62,10 +63,11 @@ fun GroupedSettingsNavRow(
     modifier: Modifier = Modifier
 ) {
     val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val haptic = LocalHapticFeedback.current
     var lastClickAt by remember { mutableLongStateOf(0L) }
     val rowBg by animateColorAsState(
-        targetValue = if (isSelected) colors.accentSubtle.copy(alpha = 0.62f) else Color.Transparent,
+        targetValue = if (isSelected) s.pillActive else Color.Transparent,
         animationSpec = MotionSpecs.iosInteractiveSpring(MaxTheme.reducedMotion),
         label = "grouped_nav_row_bg"
     )
@@ -101,14 +103,14 @@ fun GroupedSettingsNavRow(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
-                color = if (isSelected) colors.onAccentSubtle else colors.textPrimary,
+                color = s.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (isSelected) colors.onAccentSubtle.copy(alpha = 0.85f) else colors.textSecondary,
+                color = s.textSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -126,7 +128,7 @@ fun GroupedSettingsNavRow(
         Icon(
             imageVector = if (isExternal) Icons.AutoMirrored.Rounded.OpenInNew else Icons.Rounded.ChevronRight,
             contentDescription = null,
-            tint = if (isSelected) colors.accentText else colors.textMuted,
+            tint = if (isSelected) s.accentEnd else s.textMuted,
             modifier = Modifier.size(if (isExternal) 16.dp else 18.dp)
         )
     }
@@ -142,9 +144,10 @@ fun GroupedSettingsToggleRow(
     modifier: Modifier = Modifier
 ) {
     val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val haptic = LocalHapticFeedback.current
-    val iconBg = if (isGranted) colors.successContainer else colors.surfaceElevated
-    val iconTint = if (isGranted) colors.success else colors.textMuted
+    val iconBg = if (isGranted) colors.successContainer else s.wellFocused
+    val iconTint = if (isGranted) colors.success else s.textMuted
 
     Row(
         modifier = modifier
@@ -187,11 +190,11 @@ fun GroupedSettingsToggleRow(
             checked = isGranted,
             onCheckedChange = null,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = colors.onAccent,
-                checkedTrackColor = colors.accent,
-                uncheckedThumbColor = colors.textSecondary,
-                uncheckedTrackColor = colors.surfaceElevated,
-                uncheckedBorderColor = colors.borderStrong
+                checkedThumbColor = s.ctaText,
+                checkedTrackColor = s.accentStart,
+                uncheckedThumbColor = s.textSecondary,
+                uncheckedTrackColor = s.wellFocused,
+                uncheckedBorderColor = s.borderSubtle
             )
         )
     }
@@ -202,7 +205,7 @@ fun UserMonogramAvatar(
     displayName: String,
     modifier: Modifier = Modifier
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val initials = remember(displayName) {
         displayName.trim()
             .split(Regex("\\s+"))
@@ -213,13 +216,13 @@ fun UserMonogramAvatar(
             .ifEmpty { "M" }
     }
     Surface(
-        modifier = modifier.border(1.dp, colors.accent.copy(alpha = 0.28f), CircleShape),
+        modifier = modifier.border(1.dp, s.borderTopSpecular.copy(alpha = 0.7f), CircleShape),
         shape = CircleShape,
         color = Color.Transparent
     ) {
         Box(
             modifier = Modifier.background(
-                Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.25f), colors.accentSecondary.copy(alpha = 0.18f)))
+                Brush.linearGradient(listOf(s.accentStart.copy(alpha = 0.28f), s.accentEnd.copy(alpha = 0.22f)))
             ),
             contentAlignment = Alignment.Center
         ) {
@@ -227,7 +230,7 @@ fun UserMonogramAvatar(
                 text = initials,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary
+                color = s.textPrimary
             )
         }
     }

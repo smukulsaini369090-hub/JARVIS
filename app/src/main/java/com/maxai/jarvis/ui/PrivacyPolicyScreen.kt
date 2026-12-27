@@ -69,7 +69,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                     )
                     LegalCardSection(
                         title = "6. Your Control & Data Erasure",
-                        body = "You can erase all local chat history, knowledge entries, and cached state anytime from Settings -> Erase Local Memory, or uninstall the app to remove all local app data."
+                        body = "You can erase all local chat history, knowledge entries, and cached state anytime from Settings → Erase Local Memory, or uninstall the app to remove all local app data."
                     )
                     Text(
                         text = "Questions? Contact support@maxaiassistant.com.",

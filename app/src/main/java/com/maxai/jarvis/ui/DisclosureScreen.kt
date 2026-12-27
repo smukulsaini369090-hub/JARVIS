@@ -1,36 +1,26 @@
 package com.maxai.jarvis.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -38,15 +28,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.maxai.jarvis.ui.components.GroupedInsetContainer
-import com.maxai.jarvis.ui.components.GroupedInsetDivider
 import com.maxai.jarvis.ui.components.IconWell
 import com.maxai.jarvis.ui.design.MaxPrimaryButton
 import com.maxai.jarvis.ui.design.MaxSecondaryButton
-import com.maxai.jarvis.ui.theme.MaxRadii
+import com.maxai.jarvis.ui.studio.StudioAmbientBackdrop
+import com.maxai.jarvis.ui.studio.StudioBrandMarkTile
+import com.maxai.jarvis.ui.studio.StudioDivider
+import com.maxai.jarvis.ui.studio.StudioGlassCard
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
 import com.maxai.jarvis.ui.theme.MaxSpacing
-import com.maxai.jarvis.ui.theme.MaxTheme
-import com.maxai.jarvis.ui.theme.VisualVibe
 
 /**
  * Spatial v2.0 Prominent Disclosure screen preserving required Play/Android consent copy
@@ -57,17 +47,16 @@ fun DisclosureScreen(
     onAgree: () -> Unit,
     onExit: () -> Unit
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     Box(
         modifier = Modifier
             .fillMaxSize()
             .testTag("disclosure_screen")
     ) {
-        VisualVibe.LiquidBackground()
+        StudioAmbientBackdrop()
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
                 .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -77,24 +66,12 @@ fun DisclosureScreen(
                     .widthIn(max = MaxSpacing.readingMaxWidth)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xl),
+                    .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xxl)
+                    .padding(top = MaxSpacing.xxl),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(MaxSpacing.lg)
+                verticalArrangement = Arrangement.spacedBy(MaxSpacing.xl)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(MaxRadii.card + 2.dp))
-                        .background(Brush.linearGradient(listOf(colors.accent, colors.accentSecondary))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VerifiedUser,
-                        contentDescription = null,
-                        tint = colors.onAccent,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
+                StudioBrandMarkTile(tileSize = 68.dp, cornerRadius = 22.dp)
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -104,37 +81,37 @@ fun DisclosureScreen(
                         text = "Prominent Disclosure",
                         style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary,
+                        color = s.textPrimary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.semantics { heading() }
                     )
                     Text(
                         text = "MAX AI runs locally on your phone. Review what optional Android permissions enable before continuing.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
+                        color = s.textSecondary,
                         textAlign = TextAlign.Center
                     )
                 }
 
-                GroupedInsetContainer {
+                StudioGlassCard(activeRim = true) {
                     DisclosureRow(
                         icon = Icons.Rounded.AccessibilityNew,
                         title = "Accessibility Service (Optional)",
                         body = "Reads active screen text only when executing your voice commands or recording custom workflows. Banking & sensitive apps are automatically halted."
                     )
-                    GroupedInsetDivider()
+                    StudioDivider(startInset = 68.dp)
                     DisclosureRow(
                         icon = Icons.Rounded.Mic,
                         title = "Microphone & Offline Wake Word",
                         body = "Listens locally via Vosk for \"Hey Max\" and captures dictation strictly when you activate voice control."
                     )
-                    GroupedInsetDivider()
+                    StudioDivider(startInset = 68.dp)
                     DisclosureRow(
                         icon = Icons.Rounded.NotificationsActive,
                         title = "Notification Access (Optional)",
                         body = "Lets MAX AI summarize and reply to incoming messages by voice. Sensitive clipboard items are skipped."
                     )
-                    GroupedInsetDivider()
+                    StudioDivider(startInset = 68.dp)
                     DisclosureRow(
                         icon = Icons.Rounded.Lock,
                         title = "Local SQLCipher Encryption",
@@ -145,7 +122,7 @@ fun DisclosureScreen(
                 Text(
                     text = "You can disable any permission anytime in Android Settings or erase all local memory inside MAX AI Settings.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted,
+                    color = s.textMuted,
                     textAlign = TextAlign.Center
                 )
             }
@@ -178,7 +155,7 @@ private fun DisclosureRow(
     title: String,
     body: String
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -188,8 +165,8 @@ private fun DisclosureRow(
     ) {
         IconWell(
             icon = icon,
-            containerColor = colors.accentSubtle,
-            tint = colors.accentText,
+            containerColor = s.wellFocused,
+            tint = s.accentEnd,
             size = 36.dp,
             iconSize = 19.dp
         )
@@ -198,12 +175,12 @@ private fun DisclosureRow(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary
+                color = s.textPrimary
             )
             Text(
                 text = body,
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary
+                color = s.textSecondary
             )
         }
     }

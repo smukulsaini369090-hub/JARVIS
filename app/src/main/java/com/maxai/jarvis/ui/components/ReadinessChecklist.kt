@@ -1,7 +1,8 @@
 package com.maxai.jarvis.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,11 +47,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.maxai.jarvis.ui.design.MaxPrimaryButton
 import com.maxai.jarvis.ui.design.MaxSecondaryButton
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
+import com.maxai.jarvis.ui.studio.studioGlassSurface
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxTypographyExtras
-import com.maxai.jarvis.ui.theme.VisualVibe.spatialCard
 import com.maxai.jarvis.ui.viewmodel.JarvisReadiness
 import com.maxai.jarvis.util.OEMManager
 
@@ -62,7 +64,7 @@ fun ReadinessChecklistBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val pending = buildList {
         if (!readiness.hasGeminiKey) add("Cloud key")
         if (!readiness.hasMicrophonePermission) add("Mic")
@@ -70,62 +72,55 @@ fun ReadinessChecklistBanner(
     }
     if (pending.isEmpty() && !showRestrictedSettingsHint) return
 
-    Surface(
+    Row(
         modifier = modifier
             .widthIn(max = MaxSpacing.readingMaxWidth)
             .fillMaxWidth()
-            .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xs),
-        shape = RoundedCornerShape(MaxRadii.card),
-        color = colors.surfaceRaised,
-        border = BorderStroke(0.75.dp, colors.borderHairline)
+            .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.xs)
+            .studioGlassSurface(tokens = s, cornerRadius = 20.dp)
+            .padding(start = MaxSpacing.md, end = 6.dp, top = MaxSpacing.sm, bottom = MaxSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = MaxSpacing.md, end = 6.dp, top = MaxSpacing.sm, bottom = MaxSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-        ) {
-            IconWell(
-                icon = Icons.Rounded.Tune,
-                containerColor = colors.accentSubtle,
-                tint = colors.accentText,
-                size = 34.dp,
-                iconSize = 17.dp
+        IconWell(
+            icon = Icons.Rounded.Tune,
+            containerColor = s.wellFocused,
+            tint = s.accentEnd,
+            size = 34.dp,
+            iconSize = 17.dp
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = "Setup Readiness",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = s.textPrimary
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = "Setup Readiness",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = if (pending.isNotEmpty()) {
-                        "Remaining: ${pending.joinToString(" · ")}"
-                    } else {
-                        "Allow Restricted Settings if Android blocks toggles."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
-                )
-            }
-            Surface(
-                onClick = onOpenChecklist,
-                shape = CircleShape,
-                color = colors.accentSubtle
-            ) {
-                Text(
-                    text = "Review",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onAccentSubtle,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Rounded.Close, "Dismiss checklist", tint = colors.textMuted, modifier = Modifier.size(16.dp))
-            }
+            Text(
+                text = if (pending.isNotEmpty()) {
+                    "Remaining: ${pending.joinToString(" · ")}"
+                } else {
+                    "Allow Restricted Settings if Android blocks toggles."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = s.textSecondary
+            )
+        }
+        Surface(
+            onClick = onOpenChecklist,
+            shape = CircleShape,
+            color = s.pillActive
+        ) {
+            Text(
+                text = "Review",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = s.textPrimary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Rounded.Close, "Dismiss checklist", tint = s.textMuted, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -136,14 +131,13 @@ fun RestrictedSettingsGuideCard(
     modifier: Modifier = Modifier
 ) {
     val colors = MaxTheme.colors
+    val shape = RoundedCornerShape(MaxRadii.card)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .spatialCard(
-                shape = RoundedCornerShape(MaxRadii.card),
-                containerColor = colors.warningContainer,
-                highlightBorder = colors.warningText.copy(alpha = 0.28f)
-            )
+            .clip(shape)
+            .background(colors.warningContainer, shape)
+            .border(0.75.dp, colors.warningText.copy(alpha = 0.28f), shape)
             .padding(MaxSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
     ) {
@@ -160,7 +154,7 @@ fun RestrictedSettingsGuideCard(
             )
         }
         Text(
-            text = "On Android 13+, open App Info -> tap the top-right menu -> select \"Allow restricted settings\" before enabling Accessibility or Notification Access.",
+            text = "On Android 13+, open App Info → tap the top-right menu → select \"Allow restricted settings\" before enabling Accessibility or Notification Access.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.onWarningContainer.copy(alpha = 0.9f)
         )
@@ -181,51 +175,46 @@ fun ReadinessExtrasSection(
     onOpenAppInfo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val s = rememberStudioTokens()
     val colors = MaxTheme.colors
     val brand = OEMManager.getDeviceBrand()
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
     ) {
-        Surface(
-            onClick = onOpenAutostartSettings,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(MaxRadii.card),
-            color = colors.surfaceRaised,
-            border = BorderStroke(0.75.dp, colors.borderHairline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 56.dp)
+                .studioGlassSurface(tokens = s, cornerRadius = 20.dp)
+                .clickable(onClick = onOpenAutostartSettings)
+                .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 56.dp)
-                    .padding(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-            ) {
-                IconWell(
-                    icon = Icons.Rounded.BatteryChargingFull,
-                    containerColor = if (isIgnoringBatteryOptimizations) colors.successContainer else colors.surfaceElevated,
-                    tint = if (isIgnoringBatteryOptimizations) colors.success else colors.textSecondary
+            IconWell(
+                icon = Icons.Rounded.BatteryChargingFull,
+                containerColor = if (isIgnoringBatteryOptimizations) colors.successContainer else s.wellFocused,
+                tint = if (isIgnoringBatteryOptimizations) colors.success else s.textSecondary
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = if (isIgnoringBatteryOptimizations) "Battery unrestricted" else "$brand background startup",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = s.textPrimary
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = if (isIgnoringBatteryOptimizations) "Battery unrestricted" else "$brand background startup",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = if (isIgnoringBatteryOptimizations) {
-                            "Wake-word service is allowed to stay responsive."
-                        } else {
-                            "Prevent OS battery killers from stopping Hey Max."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
-                Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                Text(
+                    text = if (isIgnoringBatteryOptimizations) {
+                        "Wake-word service is allowed to stay responsive."
+                    } else {
+                        "Prevent OS battery killers from stopping Hey Max."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = s.textSecondary
+                )
             }
+            Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = s.textMuted, modifier = Modifier.size(16.dp))
         }
 
         if (showRestrictedSettingsHelp) {
@@ -338,31 +327,32 @@ private fun ReadinessRowItem(
     actionLabel: String,
     onAction: () -> Unit
 ) {
+    val s = rememberStudioTokens()
     val colors = MaxTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .spatialCard(shape = RoundedCornerShape(MaxRadii.card), containerColor = colors.surfaceRaised)
+            .studioGlassSurface(tokens = s, cornerRadius = 20.dp)
             .padding(MaxSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
     ) {
         IconWell(
             icon = icon,
-            containerColor = if (isDone) colors.successContainer else colors.surfaceElevated,
-            tint = if (isDone) colors.success else colors.textMuted
+            containerColor = if (isDone) colors.successContainer else s.wellFocused,
+            tint = if (isDone) colors.success else s.textMuted
         )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
-                color = colors.textPrimary
+                color = s.textPrimary
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary
+                color = s.textSecondary
             )
         }
         if (isDone) {

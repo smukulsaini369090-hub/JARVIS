@@ -67,6 +67,8 @@ private data class OrbPalette(
 @Composable
 private fun rememberOrbPalette(status: MaxAiStatus): OrbPalette {
     val themeColors = MaxTheme.colors
+    val idleInner = if (themeColors.isDark) MaxPalette.StudioDarkAccentStart else MaxPalette.StudioSplashIndigo
+    val idleOuter = if (themeColors.isDark) MaxPalette.StudioDarkAccentEnd else MaxPalette.StudioSplashSky
     // Key on status::class so live RMS ticks within Listening/Dictating/Processing never invalidate brushes.
     return remember(status::class, themeColors) {
         when (status) {
@@ -81,9 +83,9 @@ private fun rememberOrbPalette(status: MaxAiStatus): OrbPalette {
                 ring = MaxPalette.Emerald400.copy(alpha = 0.7f)
             )
             is MaxAiStatus.Processing, is MaxAiStatus.Executing -> OrbPalette(
-                inner = MaxPalette.AuroraIndigo,
-                outer = MaxPalette.AuroraSky,
-                ring = MaxPalette.AuroraIndigo.copy(alpha = 0.68f)
+                inner = idleInner,
+                outer = idleOuter,
+                ring = idleInner.copy(alpha = 0.68f)
             )
             is MaxAiStatus.Error -> OrbPalette(
                 inner = MaxPalette.AuroraCoral,
@@ -91,9 +93,9 @@ private fun rememberOrbPalette(status: MaxAiStatus): OrbPalette {
                 ring = MaxPalette.AuroraCoral.copy(alpha = 0.7f)
             )
             else -> OrbPalette(
-                inner = MaxPalette.AuroraIndigo,
-                outer = MaxPalette.AuroraSky.copy(alpha = 0.65f),
-                ring = themeColors.accentText.copy(alpha = 0.42f)
+                inner = idleInner,
+                outer = idleOuter.copy(alpha = 0.72f),
+                ring = idleOuter.copy(alpha = 0.44f)
             )
         }
     }

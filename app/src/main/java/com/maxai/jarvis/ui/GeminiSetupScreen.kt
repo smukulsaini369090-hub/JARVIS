@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,8 +80,6 @@ import com.maxai.jarvis.data.security.FallbackProviderConfig
 import com.maxai.jarvis.data.security.GeminiKeyManager
 import com.maxai.jarvis.data.security.SecondaryProviderPreset
 import com.maxai.jarvis.ui.components.GeminiSetupSecretViewModel
-import com.maxai.jarvis.ui.components.GroupedInsetContainer
-import com.maxai.jarvis.ui.components.GroupedInsetDivider
 import com.maxai.jarvis.ui.components.GroupedSectionHeader
 import com.maxai.jarvis.ui.components.IconWell
 import com.maxai.jarvis.ui.components.LocalModelCatalogCard
@@ -93,6 +92,9 @@ import com.maxai.jarvis.ui.design.MaxPrimaryButton
 import com.maxai.jarvis.ui.design.MaxSecondaryButton
 import com.maxai.jarvis.ui.design.MaxSegmentedBar
 import com.maxai.jarvis.ui.design.MaxTopBar
+import com.maxai.jarvis.ui.studio.StudioDivider
+import com.maxai.jarvis.ui.studio.StudioGlassCard
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
@@ -144,6 +146,7 @@ fun GeminiSetupScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val coroutineScope = rememberCoroutineScope()
     val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val secretState = rememberSecretViewModel { GeminiSetupSecretViewModel() }
@@ -288,45 +291,41 @@ fun GeminiSetupScreen(
                     verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
                 ) {
                     // 6-Tier Live Failover Visualizer
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .spatialCard(shape = RoundedCornerShape(MaxRadii.bento))
-                            .padding(MaxSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "6-Tier Failover Pipeline",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textPrimary
-                            )
-                            StatusPillBadge(
-                                label = "₹0 BYOK",
-                                containerColor = colors.accentSubtle,
-                                contentColor = colors.onAccentSubtle
-                            )
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FailoverTierChip("T0 Local Cmd", active = true)
-                            FailoverTierChip("T1 Primary Key", active = hasCustomKey)
-                            FailoverTierChip(
-                                label = if (coolingBackupCount > 0) "T2 Backups (${backupKeysMasked.size}, $coolingBackupCount cool)" else "T2 Backups (${backupKeysMasked.size})",
-                                active = backupKeysMasked.isNotEmpty()
-                            )
-                            FailoverTierChip(
-                                label = if (isFallbackCoolingDown) "T3 Fallback (cool)" else "T3 Fallback",
-                                active = isFallbackConfigured
-                            )
-                            FailoverTierChip("T4 Offline LLM", active = hasReadyLocalModel)
+                    StudioGlassCard(activeRim = hasCustomKey, contentPadding = MaxSpacing.lg) {
+                        Column(verticalArrangement = Arrangement.spacedBy(MaxSpacing.sm)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "6-Tier Failover Pipeline",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = s.textPrimary
+                                )
+                                StatusPillBadge(
+                                    label = "₹0 BYOK",
+                                    containerColor = s.pillActive,
+                                    contentColor = s.accentEnd
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FailoverTierChip("T0 Local Cmd", active = true)
+                                FailoverTierChip("T1 Primary Key", active = hasCustomKey)
+                                FailoverTierChip(
+                                    label = if (coolingBackupCount > 0) "T2 Backups (${backupKeysMasked.size}, $coolingBackupCount cool)" else "T2 Backups (${backupKeysMasked.size})",
+                                    active = backupKeysMasked.isNotEmpty()
+                                )
+                                FailoverTierChip(
+                                    label = if (isFallbackCoolingDown) "T3 Fallback (cool)" else "T3 Fallback",
+                                    active = isFallbackConfigured
+                                )
+                                FailoverTierChip("T4 Offline LLM", active = hasReadyLocalModel)
+                            }
                         }
                     }
 
@@ -467,9 +466,15 @@ fun GeminiSetupScreen(
                                         color = colors.textSecondary
                                     )
                                 } else {
-                                    GroupedInsetContainer(containerColor = colors.surfaceElevated.copy(alpha = 0.45f)) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(s.wellRadius))
+                                            .background(s.well)
+                                            .border(0.75.dp, s.borderSubtle, RoundedCornerShape(s.wellRadius))
+                                    ) {
                                         backupKeysMasked.forEachIndexed { idx, masked ->
-                                            if (idx > 0) GroupedInsetDivider(startInset = MaxSpacing.lg)
+                                            if (idx > 0) StudioDivider(startInset = MaxSpacing.lg)
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -480,7 +485,7 @@ fun GeminiSetupScreen(
                                                 Text(
                                                     text = "#${idx + 1} · $masked",
                                                     style = MaxTypographyExtras.TabularLabel,
-                                                    color = colors.textPrimary
+                                                    color = s.textPrimary
                                                 )
                                                 IconButton(
                                                     onClick = {
@@ -588,8 +593,8 @@ fun GeminiSetupScreen(
                                             },
                                             label = { Text(preset.displayName) },
                                             colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = colors.accentSubtle,
-                                                selectedLabelColor = colors.onAccentSubtle
+                                                selectedContainerColor = s.pillActive,
+                                                selectedLabelColor = s.accentEnd
                                             )
                                         )
                                     }
@@ -688,15 +693,15 @@ fun GeminiSetupScreen(
     if (showSecurityInfoDialog) {
         AlertDialog(
             onDismissRequest = { showSecurityInfoDialog = false },
-            containerColor = colors.surfaceElevated,
-            titleContentColor = colors.textPrimary,
-            textContentColor = colors.textSecondary,
-            shape = RoundedCornerShape(MaxRadii.card),
+            containerColor = s.sheetSurface,
+            titleContentColor = s.textPrimary,
+            textContentColor = s.textSecondary,
+            shape = RoundedCornerShape(s.cardRadius),
             title = { Text("Hardware Key Encryption") },
             text = { Text("Vault: $encryptionInfoText\n\nAPI keys are never sent to MAX AI servers and never stored in plain SavedState Bundles.") },
             confirmButton = {
                 TextButton(onClick = { showSecurityInfoDialog = false }) {
-                    Text("Got it", color = colors.accentText, fontWeight = FontWeight.SemiBold)
+                    Text("Got it", color = s.accentEnd, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -706,10 +711,11 @@ fun GeminiSetupScreen(
 @Composable
 private fun FailoverTierChip(label: String, active: Boolean) {
     val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     Surface(
         shape = CircleShape,
-        color = if (active) colors.successContainer else colors.surfaceElevated,
-        border = BorderStroke(0.75.dp, if (active) colors.success.copy(alpha = 0.32f) else colors.borderHairline)
+        color = if (active) colors.successContainer else s.well,
+        border = BorderStroke(0.75.dp, if (active) colors.success.copy(alpha = 0.34f) else s.borderSubtle)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -719,12 +725,12 @@ private fun FailoverTierChip(label: String, active: Boolean) {
             Box(
                 modifier = Modifier
                     .size(6.dp)
-                    .background(if (active) colors.success else colors.textMuted, CircleShape)
+                    .background(if (active) colors.success else s.textMuted, CircleShape)
             )
             Text(
                 text = label,
                 style = MaxTypographyExtras.TabularLabel,
-                color = if (active) colors.onSuccessContainer else colors.textSecondary
+                color = if (active) colors.onSuccessContainer else s.textSecondary
             )
         }
     }

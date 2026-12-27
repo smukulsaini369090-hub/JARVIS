@@ -22,23 +22,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -51,14 +43,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,18 +55,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.maxai.jarvis.ui.components.iosPressScale
 import com.maxai.jarvis.ui.components.shimmerEffect
+import com.maxai.jarvis.ui.studio.StudioDivider
+import com.maxai.jarvis.ui.studio.StudioGlassCard
+import com.maxai.jarvis.ui.studio.StudioGradientButton
+import com.maxai.jarvis.ui.studio.StudioSearchBar
+import com.maxai.jarvis.ui.studio.StudioTopPillBar
+import com.maxai.jarvis.ui.studio.rememberStudioTokens
+import com.maxai.jarvis.ui.studio.studioGlassSurface
 import com.maxai.jarvis.ui.theme.MaxRadii
 import com.maxai.jarvis.ui.theme.MaxSpacing
 import com.maxai.jarvis.ui.theme.MaxTheme
 import com.maxai.jarvis.ui.theme.MaxTypographyExtras
 import com.maxai.jarvis.ui.theme.MotionSpecs
-import com.maxai.jarvis.ui.theme.VisualVibe.floatingChromeGlass
-import com.maxai.jarvis.ui.theme.VisualVibe.spatialCard
 
-/**
- * Spatial floating top navigation bar with frosted chrome separation, 48dp circular back pill,
- * crisp title/subtitle, and optional trailing actions.
- */
 @Composable
 fun MaxTopBar(
     title: String,
@@ -85,91 +75,14 @@ fun MaxTopBar(
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit = {}
-) {
-    val colors = MaxTheme.colors
-    val haptic = LocalHapticFeedback.current
+) = StudioTopPillBar(
+    title = title,
+    subtitle = subtitle,
+    onBack = onBack,
+    modifier = modifier,
+    trailing = trailing
+)
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = Color.Transparent
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = MaxSpacing.screenHorizontal, vertical = MaxSpacing.sm)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 56.dp)
-                    .floatingChromeGlass(shape = RoundedCornerShape(MaxRadii.pill))
-                    .padding(horizontal = MaxSpacing.sm, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-            ) {
-                if (onBack != null) {
-                    val backSource = remember { MutableInteractionSource() }
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onBack()
-                        },
-                        interactionSource = backSource,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .iosPressScale(backSource)
-                            .clip(CircleShape)
-                            .background(colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.72f else 0.88f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                } else {
-                    Spacer(Modifier.width(MaxSpacing.xs))
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    content = trailing
-                )
-            }
-        }
-    }
-}
-
-/**
- * Spatial Bento Tile for dashboard status metrics, quick actions, and live indicators.
- */
 @Composable
 fun MaxBentoTile(
     title: String,
@@ -180,32 +93,17 @@ fun MaxBentoTile(
     modifier: Modifier = Modifier,
     caption: String? = null
 ) {
+    val s = rememberStudioTokens()
     val colors = MaxTheme.colors
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
-    val bgColor by animateColorAsState(
-        targetValue = if (isActive) {
-            colors.accentSubtle.copy(alpha = if (colors.isDark) 0.50f else 0.45f)
-        } else {
-            colors.surface
-        },
-        animationSpec = MotionSpecs.iosInteractiveSpring(MaxTheme.reducedMotion),
-        label = "bento_bg"
-    )
-    val rimColor = if (isActive) colors.accent.copy(alpha = 0.42f) else colors.borderHairline
-    val iconBg = if (isActive) colors.accent else colors.surfaceElevated
-    val iconTint = if (isActive) colors.onAccent else colors.textSecondary
-    val pillColor = if (isActive) colors.successContainer else colors.surfaceElevated
-    val pillText = if (isActive) colors.onSuccessContainer else colors.textMuted
+    val statusColor = if (isActive) colors.success else s.textMuted
 
     Column(
         modifier = modifier
-            .defaultMinSize(minHeight = 112.dp)
-            .spatialCard(
-                shape = RoundedCornerShape(MaxRadii.bento),
-                containerColor = bgColor,
-                highlightBorder = rimColor
-            )
+            .defaultMinSize(minHeight = 108.dp)
+            .iosPressScale(interactionSource)
+            .studioGlassSurface(tokens = s, cornerRadius = 20.dp, activeRim = isActive)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
@@ -214,8 +112,7 @@ fun MaxBentoTile(
                     onClick()
                 }
             )
-            .iosPressScale(interactionSource)
-            .padding(MaxSpacing.lg),
+            .padding(16.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
@@ -223,60 +120,22 @@ fun MaxBentoTile(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(MaxRadii.iconWell))
-                    .background(iconBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(pillColor)
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = value,
-                    style = MaxTypographyExtras.TabularLabel,
-                    color = pillText,
-                    maxLines = 1
-                )
+            Icon(icon, null, tint = if (isActive) s.accentEnd else s.textSecondary, modifier = Modifier.size(21.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(statusColor))
+                Text(value, style = MaxTypographyExtras.TabularLabel, color = statusColor, maxLines = 1)
             }
         }
         Spacer(Modifier.height(MaxSpacing.md))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = s.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!caption.isNullOrBlank()) {
-                Text(
-                    text = caption,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(caption, style = MaterialTheme.typography.bodySmall, color = s.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-/**
- * Branded spatial segmented control with GPU sliding pill indicator (zero SubcomposeLayout lag).
- */
 @Composable
 fun MaxSegmentedBar(
     options: List<String>,
@@ -285,7 +144,7 @@ fun MaxSegmentedBar(
     modifier: Modifier = Modifier
 ) {
     if (options.isEmpty()) return
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val haptic = LocalHapticFeedback.current
     val safeIndex = selectedIndex.coerceIn(0, options.lastIndex)
     val slideFraction by animateFloatAsState(
@@ -293,14 +152,15 @@ fun MaxSegmentedBar(
         animationSpec = MotionSpecs.iosInteractiveSpring(MaxTheme.reducedMotion),
         label = "segmented_slide"
     )
+    val outerShape = RoundedCornerShape(s.wellRadius + 2.dp)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp)
-            .clip(RoundedCornerShape(MaxRadii.control + 4.dp))
-            .background(colors.surfaceElevated)
-            .border(0.75.dp, colors.borderHairline, RoundedCornerShape(MaxRadii.control + 4.dp))
+            .clip(outerShape)
+            .background(s.well, outerShape)
+            .border(0.75.dp, s.borderSubtle, outerShape)
             .padding(4.dp)
     ) {
         val segmentWidth = maxWidth / options.size
@@ -308,21 +168,24 @@ fun MaxSegmentedBar(
             modifier = Modifier
                 .width(segmentWidth)
                 .fillMaxHeight()
-                .graphicsLayer {
-                    translationX = size.width * slideFraction
-                }
-                .clip(RoundedCornerShape(MaxRadii.control))
-                .background(if (colors.isDark) colors.surfaceHighest else colors.surface)
-                .border(0.75.dp, colors.borderHairline, RoundedCornerShape(MaxRadii.control))
+                .graphicsLayer { translationX = size.width * slideFraction }
+                .clip(RoundedCornerShape(s.wellRadius - 2.dp))
+                .background(s.pillActive)
+                .border(0.75.dp, s.borderTopSpecular.copy(alpha = 0.55f), RoundedCornerShape(s.wellRadius - 2.dp))
         )
         Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
             options.forEachIndexed { index, label ->
                 val selected = index == safeIndex
+                val textColor by animateColorAsState(
+                    targetValue = if (selected) s.textPrimary else s.textMuted,
+                    animationSpec = MotionSpecs.iosInteractiveSpring(MaxTheme.reducedMotion),
+                    label = "seg_txt"
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(MaxRadii.control))
+                        .clip(RoundedCornerShape(s.wellRadius - 2.dp))
                         .selectable(
                             selected = selected,
                             role = Role.Tab,
@@ -339,7 +202,7 @@ fun MaxSegmentedBar(
                         text = label,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) colors.textPrimary else colors.textMuted,
+                        color = textColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -349,68 +212,13 @@ fun MaxSegmentedBar(
     }
 }
 
-/**
- * Spatial pill search input with clear affordance and >= 48dp touch height.
- */
 @Composable
 fun MaxSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier
-) {
-    val colors = MaxTheme.colors
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(MaxRadii.pill))
-            .background(if (colors.isDark) colors.surfaceRaised else colors.surface)
-            .border(0.75.dp, colors.borderStrong, RoundedCornerShape(MaxRadii.pill))
-            .padding(horizontal = MaxSpacing.lg, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(MaxSpacing.sm)
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = null,
-            tint = colors.textMuted,
-            modifier = Modifier.size(19.dp)
-        )
-        Box(modifier = Modifier.weight(1f)) {
-            if (query.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
-                cursorBrush = SolidColor(colors.accentText),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        if (query.isNotEmpty()) {
-            IconButton(
-                onClick = { onQueryChange("") },
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Clear search",
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-        }
-    }
-}
+) = StudioSearchBar(query = query, onQueryChange = onQueryChange, placeholder = placeholder, modifier = modifier)
 
 @Composable
 fun MaxPrimaryButton(
@@ -421,51 +229,20 @@ fun MaxPrimaryButton(
     isLoading: Boolean = false,
     icon: ImageVector? = null
 ) {
-    val colors = MaxTheme.colors
-    val haptic = LocalHapticFeedback.current
-    val source = remember { MutableInteractionSource() }
-    Button(
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        enabled = enabled && !isLoading,
-        interactionSource = source,
-        shape = RoundedCornerShape(MaxRadii.control + 4.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = colors.accent,
-            contentColor = colors.onAccent,
-            disabledContainerColor = colors.surfaceElevated,
-            disabledContentColor = colors.textMuted
-        ),
-        contentPadding = PaddingValues(horizontal = MaxSpacing.xl, vertical = MaxSpacing.md),
-        modifier = modifier
-            .defaultMinSize(minHeight = 50.dp)
-            .iosPressScale(source, enabled = enabled && !isLoading)
-    ) {
-        if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-                color = colors.onAccent
-            )
-        } else {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(MaxSpacing.sm))
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+    val s = rememberStudioTokens()
+    if (isLoading) {
+        val shape = RoundedCornerShape(s.ctaRadius)
+        Box(
+            modifier = modifier
+                .defaultMinSize(minHeight = 52.dp)
+                .clip(shape)
+                .background(Brush.horizontalGradient(listOf(s.accentStart, s.accentEnd)), shape),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = s.ctaText)
         }
+    } else {
+        StudioGradientButton(text = text, onClick = onClick, modifier = modifier, enabled = enabled, icon = icon)
     }
 }
 
@@ -477,7 +254,7 @@ fun MaxSecondaryButton(
     enabled: Boolean = true,
     icon: ImageVector? = null
 ) {
-    val colors = MaxTheme.colors
+    val s = rememberStudioTokens()
     val haptic = LocalHapticFeedback.current
     val source = remember { MutableInteractionSource() }
     OutlinedButton(
@@ -487,34 +264,23 @@ fun MaxSecondaryButton(
         },
         enabled = enabled,
         interactionSource = source,
-        shape = RoundedCornerShape(MaxRadii.control + 4.dp),
-        border = BorderStroke(0.75.dp, colors.borderStrong),
+        shape = RoundedCornerShape(s.ctaRadius),
+        border = BorderStroke(0.75.dp, s.borderSubtle),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (colors.isDark) colors.surfaceRaised else colors.surface,
-            contentColor = colors.textPrimary,
-            disabledContentColor = colors.textMuted
+            containerColor = s.wellFocused,
+            contentColor = s.textPrimary,
+            disabledContentColor = s.textMuted
         ),
-        contentPadding = PaddingValues(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .iosPressScale(source, enabled = enabled)
     ) {
         if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colors.accentText,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(MaxSpacing.sm))
+            Icon(icon, null, tint = s.accentEnd, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -526,6 +292,7 @@ fun MaxDestructiveButton(
     enabled: Boolean = true,
     icon: ImageVector? = null
 ) {
+    val s = rememberStudioTokens()
     val colors = MaxTheme.colors
     val haptic = LocalHapticFeedback.current
     val source = remember { MutableInteractionSource() }
@@ -536,39 +303,25 @@ fun MaxDestructiveButton(
         },
         enabled = enabled,
         interactionSource = source,
-        shape = RoundedCornerShape(MaxRadii.control + 4.dp),
-        border = BorderStroke(0.75.dp, colors.dangerText.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(s.ctaRadius),
+        border = BorderStroke(0.75.dp, colors.dangerText.copy(alpha = 0.28f)),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = colors.dangerContainer.copy(alpha = 0.55f),
+            containerColor = colors.dangerContainer.copy(alpha = 0.45f),
             contentColor = colors.dangerText
         ),
-        contentPadding = PaddingValues(horizontal = MaxSpacing.lg, vertical = MaxSpacing.md),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .iosPressScale(source, enabled = enabled)
     ) {
         if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colors.dangerText,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(MaxSpacing.sm))
+            Icon(icon, null, tint = colors.dangerText, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/**
- * 5-State Empty View (`initial` vs `filtered`) with crisp icon well, headline, copy, and optional CTA.
- */
 @Composable
 fun MaxEmptyState(
     icon: ImageVector,
@@ -578,59 +331,31 @@ fun MaxEmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    val colors = MaxTheme.colors
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .spatialCard(shape = RoundedCornerShape(MaxRadii.bento))
-            .padding(horizontal = MaxSpacing.xxl, vertical = MaxSpacing.xxxl),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MaxSpacing.md)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(MaxRadii.card))
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            colors.accent.copy(alpha = if (colors.isDark) 0.24f else 0.14f),
-                            colors.accentSecondary.copy(alpha = if (colors.isDark) 0.18f else 0.10f)
-                        )
-                    )
-                ),
-            contentAlignment = Alignment.Center
+    val s = rememberStudioTokens()
+    StudioGlassCard(modifier = modifier, contentPadding = 28.dp) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colors.accentText,
-                modifier = Modifier.size(26.dp)
-            )
-        }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.textPrimary,
-            textAlign = TextAlign.Center
-        )
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary,
-            textAlign = TextAlign.Center
-        )
-        if (!actionLabel.isNullOrBlank() && onAction != null) {
-            Spacer(Modifier.height(MaxSpacing.xs))
-            MaxPrimaryButton(text = actionLabel, onClick = onAction)
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .studioGlassSurface(tokens = s, cornerRadius = 18.dp, containerColor = s.wellFocused),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = s.accentEnd, modifier = Modifier.size(25.dp))
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = s.textPrimary, textAlign = TextAlign.Center)
+            Text(description, style = MaterialTheme.typography.bodyMedium, color = s.textSecondary, textAlign = TextAlign.Center)
+            if (!actionLabel.isNullOrBlank() && onAction != null) {
+                Spacer(Modifier.height(4.dp))
+                StudioGradientButton(text = actionLabel, onClick = onAction)
+            }
         }
     }
 }
 
-/**
- * Structured error banner (`What + Why + Fix`) with optional Retry CTA.
- */
 @Composable
 fun MaxErrorBanner(
     message: String,
@@ -642,37 +367,23 @@ fun MaxErrorBanner(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .spatialCard(
-                shape = RoundedCornerShape(MaxRadii.card),
-                containerColor = colors.dangerContainer,
-                highlightBorder = colors.dangerText.copy(alpha = 0.28f)
-            )
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.dangerContainer)
+            .border(0.75.dp, colors.dangerText.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
             .padding(MaxSpacing.lg),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MaxSpacing.md)
     ) {
-        Icon(
-            imageVector = Icons.Rounded.ErrorOutline,
-            contentDescription = null,
-            tint = colors.dangerText,
-            modifier = Modifier.size(22.dp)
-        )
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.onDangerContainer,
-            modifier = Modifier.weight(1f)
-        )
+        Icon(Icons.Rounded.ErrorOutline, null, tint = colors.dangerText, modifier = Modifier.size(22.dp))
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = colors.onDangerContainer, modifier = Modifier.weight(1f))
         if (!actionLabel.isNullOrBlank() && onAction != null) {
             Surface(
                 shape = CircleShape,
                 color = colors.dangerText.copy(alpha = 0.16f),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onAction)
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onAction)
             ) {
                 Text(
-                    text = actionLabel,
+                    actionLabel,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.dangerText,
@@ -683,9 +394,6 @@ fun MaxErrorBanner(
     }
 }
 
-/**
- * Zero-CLS GPU shimmer skeleton block for loading states.
- */
 @Composable
 fun MaxLoadingSkeleton(
     height: Dp = 72.dp,
@@ -704,22 +412,19 @@ fun MaxLoadingSkeleton(
 @Composable
 fun MaxCardSection(
     modifier: Modifier = Modifier,
-    containerColor: Color = if (MaxTheme.colors.isDark) MaxTheme.colors.surfaceRaised else MaxTheme.colors.surface,
+    containerColor: Color = rememberStudioTokens().cardSurface,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val s = rememberStudioTokens()
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .spatialCard(shape = RoundedCornerShape(MaxRadii.group), containerColor = containerColor),
+            .studioGlassSurface(tokens = s, cornerRadius = s.cardRadius, containerColor = containerColor),
         content = content
     )
 }
 
 @Composable
 fun MaxHairline(startInset: Dp = 0.dp, modifier: Modifier = Modifier) {
-    HorizontalDivider(
-        modifier = modifier.padding(start = startInset),
-        thickness = 0.75.dp,
-        color = MaxTheme.colors.dividerInset
-    )
+    StudioDivider(startInset = startInset, modifier = modifier)
 }

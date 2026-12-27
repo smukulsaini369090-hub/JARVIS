@@ -27,8 +27,8 @@ android {
         }
         val releaseVersionCode = (project.findProperty("RELEASE_VERSION_CODE") as? String)?.toIntOrNull()
             ?: derivedVersionCode
-        versionCode = releaseVersionCode ?: 10102
-        versionName = releaseVersionName ?: "1.1.2"
+        versionCode = releaseVersionCode ?: 10103
+        versionName = releaseVersionName ?: "1.1.3"
 
         val localProps = Properties().apply {
             val localFile = rootProject.file("local.properties")

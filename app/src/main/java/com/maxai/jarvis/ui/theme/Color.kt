@@ -95,6 +95,47 @@ object MaxPalette {
     // Scrims
     val ScrimDark = Color(0xCC020408)
     val ScrimLight = Color(0x8C0D1117)
+
+    // Studio DNA tokens mirrored exactly from JarvisAuthTheme.kt + SplashScreen.kt
+    val StudioDarkBg = Color(0xFF000000)
+    val StudioDarkOrbPrimary = Color(0x388B5CF6)
+    val StudioDarkOrbSecondary = Color(0x24E5C07B)
+    val StudioDarkCard = Color(0xEB0C0C0F)
+    val StudioDarkWell = Color(0x0AFFFFFF)
+    val StudioDarkWellFocused = Color(0x12FFFFFF)
+    val StudioDarkPillActive = Color(0x29C4B5FD)
+    val StudioDarkAccentSubtleSolid = Color(0xFF292735)
+    val StudioDarkBorder = Color(0x14FFFFFF)
+    val StudioDarkRimTop = Color(0x42E5C07B)
+    val StudioDarkAccentStart = Color(0xFFA78BFA)
+    val StudioDarkAccentEnd = Color(0xFFE5C07B)
+    val StudioDarkCtaText = Color(0xFF060609)
+    val StudioDarkUserBubble = Color(0xFF1A1626)
+    val StudioDarkTextSecondary = Color(0xB8FFFFFF)
+    val StudioDarkTextMuted = Color(0x8CFFFFFF)
+    val StudioDarkSheet = Color(0xF509090C)
+
+    val StudioLightBg = Color(0xFFF8F7F4)
+    val StudioLightOrbPrimary = Color(0x296366F1)
+    val StudioLightOrbSecondary = Color(0x2938BDF8)
+    val StudioLightCard = Color(0xE8FFFFFF)
+    val StudioLightWell = Color(0x0B0F172A)
+    val StudioLightWellFocused = Color(0xFFFDFDFF)
+    val StudioLightPillActive = Color(0xFFFFFFFF)
+    val StudioLightBorder = Color(0x170F172A)
+    val StudioLightRimTop = Color(0xF2FFFFFF)
+    val StudioLightAccentStart = Color(0xFF4F46E5)
+    val StudioLightAccentEnd = Color(0xFF0369A1)
+    val StudioLightCtaText = Color(0xFFFFFFFF)
+    val StudioLightShadow = Color(0x1F0F172A)
+    val StudioLightInkPrimary = Color(0xFF0F172A)
+    val StudioLightInkSecondary = Color(0xFF475569)
+    val StudioLightInkMuted = Color(0xFF526075)
+    val StudioLightSheet = Color(0xF7FFFFFF)
+
+    // Splash mark gradient stops mirrored from SplashScreen.kt
+    val StudioSplashIndigo = Color(0xFF6366F1)
+    val StudioSplashSky = Color(0xFF38BDF8)
 }
 
 /**
@@ -150,24 +191,24 @@ data class MaxColors(
 val DarkMaxColors = MaxColors(
     isDark = true,
     isOled = false,
-    background = MaxPalette.Obsidian950,
-    surface = MaxPalette.Obsidian900,
-    surfaceRaised = MaxPalette.Obsidian850,
-    surfaceElevated = MaxPalette.Obsidian800,
-    surfaceHighest = MaxPalette.Obsidian750,
-    textPrimary = MaxPalette.Slate50,
-    textSecondary = MaxPalette.Slate300,
-    textMuted = MaxPalette.Slate450,
-    accent = MaxPalette.Indigo600,
-    onAccent = MaxPalette.Paper000,
-    accentText = MaxPalette.Indigo400,
-    accentSubtle = MaxPalette.Indigo900,
-    onAccentSubtle = MaxPalette.Indigo100,
-    accentSecondary = MaxPalette.AuroraSky,
-    borderHairline = MaxPalette.Slate50.copy(alpha = 0.08f),
-    borderStrong = MaxPalette.Slate50.copy(alpha = 0.16f),
+    background = MaxPalette.StudioDarkBg,
+    surface = MaxPalette.StudioDarkCard,
+    surfaceRaised = MaxPalette.Obsidian900,
+    surfaceElevated = MaxPalette.Obsidian850,
+    surfaceHighest = MaxPalette.Obsidian800,
+    textPrimary = MaxPalette.Paper000,
+    textSecondary = MaxPalette.StudioDarkTextSecondary,
+    textMuted = MaxPalette.StudioDarkTextMuted,
+    accent = MaxPalette.StudioDarkAccentStart,
+    onAccent = MaxPalette.StudioDarkCtaText,
+    accentText = MaxPalette.StudioDarkAccentEnd,
+    accentSubtle = MaxPalette.StudioDarkAccentSubtleSolid,
+    onAccentSubtle = MaxPalette.Paper000,
+    accentSecondary = MaxPalette.StudioDarkAccentEnd,
+    borderHairline = MaxPalette.StudioDarkBorder,
+    borderStrong = MaxPalette.Slate50.copy(alpha = 0.18f),
     success = MaxPalette.Emerald400,
-    onSuccess = MaxPalette.Obsidian950,
+    onSuccess = MaxPalette.StudioDarkCtaText,
     successContainer = MaxPalette.Emerald900,
     onSuccessContainer = MaxPalette.Emerald100,
     warning = MaxPalette.Amber400,
@@ -180,54 +221,54 @@ val DarkMaxColors = MaxColors(
     dangerContainer = MaxPalette.Crimson900,
     onDangerContainer = MaxPalette.Crimson100,
     codeBackground = MaxPalette.ObsidianCode,
-    codeKeyword = MaxPalette.SyntaxDarkKeyword,
+    codeKeyword = MaxPalette.StudioDarkAccentStart,
     codeString = MaxPalette.SyntaxDarkString,
-    codeComment = MaxPalette.Slate450,
-    codeNumber = MaxPalette.SyntaxDarkNumber,
+    codeComment = MaxPalette.StudioDarkTextMuted,
+    codeNumber = MaxPalette.StudioDarkAccentEnd,
     codeType = MaxPalette.SyntaxDarkType,
     scrim = MaxPalette.ScrimDark,
-    glassFillTop = MaxPalette.Obsidian800.copy(alpha = 0.84f),
-    glassFillBottom = MaxPalette.Obsidian900.copy(alpha = 0.92f),
-    glassRimTop = MaxPalette.Slate50.copy(alpha = 0.22f),
-    glassRimBottom = MaxPalette.Slate50.copy(alpha = 0.05f),
-    dividerInset = MaxPalette.Slate50.copy(alpha = 0.07f)
+    glassFillTop = MaxPalette.StudioDarkCard,
+    glassFillBottom = MaxPalette.StudioDarkSheet,
+    glassRimTop = MaxPalette.StudioDarkRimTop,
+    glassRimBottom = MaxPalette.StudioDarkBorder,
+    dividerInset = MaxPalette.StudioDarkBorder
 )
 
 val OledMaxColors = DarkMaxColors.copy(
     isOled = true,
-    background = MaxPalette.Oled000,
-    surface = MaxPalette.Oled100,
-    surfaceRaised = MaxPalette.Oled200,
-    surfaceElevated = MaxPalette.Oled300,
-    surfaceHighest = MaxPalette.Oled400,
+    background = MaxPalette.StudioDarkBg,
+    surface = MaxPalette.StudioDarkCard,
+    surfaceRaised = MaxPalette.Oled100,
+    surfaceElevated = MaxPalette.Oled200,
+    surfaceHighest = MaxPalette.Oled300,
     codeBackground = MaxPalette.Oled100,
-    borderHairline = MaxPalette.Slate50.copy(alpha = 0.10f),
+    borderHairline = MaxPalette.StudioDarkBorder,
     borderStrong = MaxPalette.Slate50.copy(alpha = 0.19f),
-    glassFillTop = MaxPalette.Oled200.copy(alpha = 0.86f),
-    glassFillBottom = MaxPalette.Oled100.copy(alpha = 0.94f),
-    glassRimTop = MaxPalette.Slate50.copy(alpha = 0.24f),
-    glassRimBottom = MaxPalette.Slate50.copy(alpha = 0.06f),
-    dividerInset = MaxPalette.Slate50.copy(alpha = 0.09f)
+    glassFillTop = MaxPalette.StudioDarkCard,
+    glassFillBottom = MaxPalette.StudioDarkSheet,
+    glassRimTop = MaxPalette.StudioDarkRimTop,
+    glassRimBottom = MaxPalette.StudioDarkBorder,
+    dividerInset = MaxPalette.StudioDarkBorder
 )
 
 val LightMaxColors = MaxColors(
     isDark = false,
     isOled = false,
-    background = MaxPalette.Paper050,
+    background = MaxPalette.StudioLightBg,
     surface = MaxPalette.Paper000,
-    surfaceRaised = MaxPalette.Paper000,
+    surfaceRaised = MaxPalette.StudioLightCard,
     surfaceElevated = MaxPalette.Paper100,
     surfaceHighest = MaxPalette.Paper200,
-    textPrimary = MaxPalette.Ink900,
-    textSecondary = MaxPalette.Ink700,
-    textMuted = MaxPalette.Ink600,
-    accent = MaxPalette.Indigo600,
-    onAccent = MaxPalette.Paper000,
-    accentText = MaxPalette.Indigo700,
+    textPrimary = MaxPalette.StudioLightInkPrimary,
+    textSecondary = MaxPalette.StudioLightInkSecondary,
+    textMuted = MaxPalette.StudioLightInkMuted,
+    accent = MaxPalette.StudioLightAccentStart,
+    onAccent = MaxPalette.StudioLightCtaText,
+    accentText = MaxPalette.StudioLightAccentStart,
     accentSubtle = MaxPalette.Indigo100,
     onAccentSubtle = MaxPalette.Indigo800,
-    accentSecondary = MaxPalette.Indigo500,
-    borderHairline = MaxPalette.Ink900.copy(alpha = 0.08f),
+    accentSecondary = MaxPalette.StudioLightAccentEnd,
+    borderHairline = MaxPalette.StudioLightBorder,
     borderStrong = MaxPalette.Ink900.copy(alpha = 0.16f),
     success = MaxPalette.Emerald700,
     onSuccess = MaxPalette.Paper000,
@@ -243,17 +284,17 @@ val LightMaxColors = MaxColors(
     dangerContainer = MaxPalette.Crimson100,
     onDangerContainer = MaxPalette.Crimson700,
     codeBackground = MaxPalette.PaperCode,
-    codeKeyword = MaxPalette.Indigo700,
+    codeKeyword = MaxPalette.StudioLightAccentStart,
     codeString = MaxPalette.Emerald700,
-    codeComment = MaxPalette.Ink600,
+    codeComment = MaxPalette.StudioLightInkMuted,
     codeNumber = MaxPalette.Amber800,
-    codeType = MaxPalette.SyntaxLightType,
+    codeType = MaxPalette.StudioLightAccentEnd,
     scrim = MaxPalette.ScrimLight,
-    glassFillTop = MaxPalette.Paper000.copy(alpha = 0.88f),
-    glassFillBottom = MaxPalette.Paper050.copy(alpha = 0.94f),
-    glassRimTop = MaxPalette.Paper000.copy(alpha = 0.96f),
-    glassRimBottom = MaxPalette.Ink900.copy(alpha = 0.10f),
-    dividerInset = MaxPalette.Ink900.copy(alpha = 0.07f)
+    glassFillTop = MaxPalette.StudioLightCard,
+    glassFillBottom = MaxPalette.StudioLightSheet,
+    glassRimTop = MaxPalette.StudioLightRimTop,
+    glassRimBottom = MaxPalette.StudioLightBorder,
+    dividerInset = MaxPalette.StudioLightBorder
 )
 
 /**
